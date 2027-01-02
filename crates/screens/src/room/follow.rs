@@ -2,6 +2,8 @@
 //! when a follow pass or refusal changes state.
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::entity::PhoneDifferenceRow;
+use centraid_vault::commands::follow::same_field;
 
 use super::blocks::{self, Confirm};
 use super::door::Door;
@@ -13,12 +15,25 @@ use crate::strings::{Locale, fill, follow as words, shared};
 
 const EN: Locale = Locale::En;
 
+pub(super) fn take_stated(
+    entity: &str,
+    source: &PhoneDifferenceRow,
+    field: &str,
+    item: Option<&str>,
+) -> Handler {
+    let mut input = serde_json::json!({"entity":entity, "field":field, "origin":source.origin_id});
+    if let Some(key) = item {
+        input["item_key"] = key.into();
+    }
+    Handler::Act(Act::new("follow.take_stated", input))
+}
+
 /// Show only fields the phone stated that differ from the member's current values.
 pub fn phone_says(
     sel: &mut Sel,
     door: &dyn Door,
     entity_id: &str,
-    source: &centraid_domain::apps::entity::PhoneDifferenceRow,
+    source: &PhoneDifferenceRow,
     current: &[(&str, String, serde_json::Value)],
 ) -> Option<wire::RoomBlock> {
     let stated: serde_json::Value = serde_json::from_str(&source.stated).ok()?;
@@ -39,7 +54,9 @@ pub fn phone_says(
         }) else {
             continue;
         };
-        if comparable(value) == comparable(mine) {
+        if same_field(Some(mine), Some(value))
+            || (value.is_array() && mine.is_array() && comparable(value) == comparable(mine))
+        {
             continue;
         }
         let phone = display_value(door, key, value);
@@ -50,10 +67,7 @@ pub fn phone_says(
             label,
             &phone,
             &held,
-            Handler::Act(Act::new(
-                "follow.take_stated",
-                serde_json::json!({ "entity": entity_id, "field": key, "origin": source.origin_id }),
-            )),
+            take_stated(entity_id, source, key, None),
         ));
     }
     (!fields.is_empty()).then(|| {
@@ -71,7 +85,7 @@ pub fn phone_says(
 pub fn still_has(
     sel: &mut Sel,
     entity_id: &str,
-    source: &centraid_domain::apps::entity::PhoneDifferenceRow,
+    source: &PhoneDifferenceRow,
     held: &serde_json::Value,
 ) -> Option<wire::RoomBlock> {
     use centraid_vault::commands::contact_point::reach_key;
@@ -104,15 +118,7 @@ pub fn still_has(
             "",
             &value,
             "",
-            Handler::Act(Act::new(
-                "follow.take_stated",
-                serde_json::json!({
-                    "entity": entity_id,
-                    "field": "points",
-                    "item_key": format!("{kind}:{key}"),
-                    "origin": source.origin_id,
-                }),
-            )),
+            take_stated(entity_id, source, "points", Some(&format!("{kind}:{key}"))),
         ));
     }
     (!fields.is_empty()).then(|| {
@@ -125,17 +131,12 @@ pub fn still_has(
     })
 }
 
-/// The followed contacts store is enrolled but its last answer blocked reading or only part was read.
-pub fn unchecked(door: &dyn Door, system: &str) -> bool {
-    status(door, system).is_some_and(|status| {
-        status.enrolled
-            && (matches!(
-                wire::FollowGrant::try_from(status.blocked).unwrap_or_default(),
-                wire::FollowGrant::Refused
-                    | wire::FollowGrant::Restricted
-                    | wire::FollowGrant::Unavailable
-            ) || status.incomplete)
-    })
+pub(super) fn contact_notice(door: &dyn Door) -> Option<String> {
+    let status = status(door, "contacts").filter(|s| s.enrolled)?;
+    if status.blocked != 0 {
+        return Some(words::phone_unchecked(EN));
+    }
+    partial(&status, "contacts")
 }
 
 fn comparable(value: &serde_json::Value) -> String {
@@ -213,11 +214,7 @@ fn display_item(door: &dyn Door, field: &str, item: &serde_json::Value) -> Strin
     if field == "reminders"
         && let Some(minutes) = item.as_i64()
     {
-        return if minutes == 0 {
-            "At the time".to_owned()
-        } else {
-            format!("{minutes} min before")
-        };
+        return super::notify_words::lead(minutes, "At the time");
     }
     display_value(door, field, item)
 }
@@ -259,11 +256,17 @@ pub(super) fn fell_short(status: &wire::FollowStatus) -> bool {
 /// The sentence a partial or doubted pass leaves, in the words every store shares.
 #[must_use]
 pub fn partial(status: &wire::FollowStatus, system: &str) -> Option<String> {
-    if status.doubted > 0 {
+    if system == "contacts" && status.blocked != 0 {
+        None
+    } else if status.doubted > 0 {
         Some(fill(
             &words::doubted_status(EN),
             &[("source", &source(system))],
         ))
+    } else if system == "contacts" && status.limited {
+        Some(words::contacts_limited(EN))
+    } else if system == "contacts" && fell_short(status) {
+        Some(words::contacts_incomplete(EN))
     } else if fell_short(status) {
         Some(fill(
             &words::incomplete_status(EN),
@@ -305,20 +308,21 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     let tag = |verb: &str| Handler::Tag(format!("follow:{verb}:{system}"));
     let mut rows = Vec::new();
     let blocked = wire::FollowGrant::try_from(status.blocked).unwrap_or_default();
-    if blocked == wire::FollowGrant::Unavailable {
-        let mut row = blocks::menu_item(
-            &mut b.sel,
-            &format!("more/follow-{slug}"),
-            &with_store(words::unavailable_row(EN)),
-            tag("note"),
-        );
-        row.secondary = String::new();
-        rows.push(row);
+    if blocked == wire::FollowGrant::Unavailable && system != "files" {
+        rows.push(wire::RoomMenuItem {
+            selector_id: b.sel.anchor(format!("more/follow-{slug}")),
+            label: with_store(words::unavailable_row(EN)),
+            ..wire::RoomMenuItem::default()
+        });
     } else if let Some(state) = blocked_state(blocked) {
         let mut row = blocks::menu_item(
             &mut b.sel,
             &format!("more/follow-{slug}"),
-            &with_store(words::off_row(EN)),
+            &if system == "files" {
+                words::files_off_row(EN)
+            } else {
+                with_store(words::off_row(EN))
+            },
             if state == State::Refused {
                 tag("settings")
             } else {
@@ -335,16 +339,7 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
                 tag("settings"),
             ));
         }
-    } else if status.enrolled && system == "files" {
-        let mut row = blocks::menu_item(
-            &mut b.sel,
-            &format!("more/follow-{slug}"),
-            &words::following_files_row(EN),
-            tag("note"),
-        );
-        row.secondary = partial(&status, system).unwrap_or_else(|| words::following_meta(EN));
-        rows.push(row);
-    } else if status.enrolled {
+    } else if status.enrolled && system != "files" {
         let mut row = blocks::menu_item(
             &mut b.sel,
             &format!("more/follow-{slug}"),
@@ -358,7 +353,9 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
             &mut b.sel,
             &format!("more/follow-{slug}"),
             &if system == "files" {
-                words::follow_files_row(EN)
+                crate::strings::docs::add_connect_folder(EN)
+            } else if system == "health" {
+                super::health::connect_label(b.door)
             } else {
                 with_store(words::follow_row(EN))
             },
@@ -368,8 +365,10 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
                 tag("enrol")
             },
         );
-        row.secondary = if system == "files" {
-            fill(&words::connect_meta(EN), &[("items", &items_word(system))])
+        row.secondary = if blocked == wire::FollowGrant::Unavailable {
+            words::files_unavailable_row(EN)
+        } else if system == "files" {
+            partial(&status, system).unwrap_or_else(|| super::docs::folder_hint(b.door))
         } else {
             words::not_connected(EN)
         };
@@ -378,7 +377,11 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     rows
 }
 
-fn ask(door: &dyn Door, verb: wire::FollowVerb, system: &str) -> Result<(), super::door::Refused> {
+pub(super) fn ask(
+    door: &dyn Door,
+    verb: wire::FollowVerb,
+    system: &str,
+) -> Result<(), super::door::Refused> {
     door.call(&wire::Request {
         kind: Some(wire::request::Kind::Follow(wire::FollowRequest {
             verb: verb as i32,
@@ -464,7 +467,7 @@ impl RoomScreen for StorePage {
         let status = status(b.door, system).unwrap_or_default();
         let name = store(b.door, system);
         let title = if system == "files" {
-            words::following_files_row(EN)
+            crate::strings::docs::followed_title(EN)
         } else {
             name.clone()
         };
@@ -494,7 +497,13 @@ impl RoomScreen for StorePage {
                 };
                 content.push(blocks::prose(&guidance));
             }
-            content.push(access_off.unwrap_or_else(|| blocks::prose(&words::follow_meta(EN))));
+            content.push(access_off.unwrap_or_else(|| {
+                if system == "calendar" {
+                    blocks::prose(&words::calendar_meta(EN))
+                } else {
+                    blocks::prose(&words::follow_meta(EN))
+                }
+            }));
             let stop = blocks::row(
                 &mut b.sel,
                 "store/stop",
@@ -541,7 +550,9 @@ fn bring_in(b: &mut Build<'_>, system: &str) -> wire::RoomBlock {
         &mut b.sel,
         "store/enrol",
         &if files {
-            words::follow_files_row(EN)
+            crate::strings::docs::add_connect_folder(EN)
+        } else if system == "health" {
+            super::health::connect_label(b.door)
         } else {
             words::connect(EN)
         },
@@ -791,11 +802,13 @@ impl RoomScreen for StopConfirm {
                 ..Default::default()
             })),
         };
+        // Disconnecting removes the folder from the list used to resolve its name.
+        let name = self.name(e.door);
         match e.door.call(&request) {
             Ok(_) => Outcome {
                 nav: Nav::Pop,
                 status: Some(Status {
-                    sentence: fill(&words::stopped_status(EN), &[("store", &self.name(e.door))]),
+                    sentence: fill(&words::stopped_status(EN), &[("store", &name)]),
                     undo: false,
                     refused: false,
                     seq: 0,

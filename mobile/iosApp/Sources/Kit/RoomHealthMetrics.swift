@@ -174,6 +174,6 @@ private struct RoomHealthMetricCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+        .kitCard()
     }
 }

@@ -23,6 +23,7 @@
 //!   (uncompressed) archive, in a folder per notebook, so a vault round-trips.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use crate::portable::zip::ZipWriter;
 
@@ -396,8 +397,7 @@ pub fn referenced_assets(body: &str) -> Vec<String> {
                 || lower.starts_with("https://")
                 || lower.starts_with("mailto:")
                 || raw_path.starts_with('#');
-            let clean = raw_path
-                .replace("%20", " ")
+            let clean = read_address(raw_path)
                 .trim_start_matches("./")
                 .trim_start_matches('/')
                 .to_owned();
@@ -408,6 +408,35 @@ pub fn referenced_assets(body: &str) -> Vec<String> {
         }
     }
     refs
+}
+
+/// The file a Markdown address names, its `%20`s read.
+pub(super) fn read_address(address: &str) -> String {
+    let bytes = address.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = address
+            .get(at + 1..at + 3)
+            .filter(|_| bytes[at] == b'%')
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        out.push(hex.unwrap_or(bytes[at]));
+        at += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).unwrap_or_else(|_| address.to_owned())
+}
+
+/// A path as a Markdown link names it.
+pub(super) fn written_address(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        if c.is_ascii() && !c.is_ascii_alphanumeric() && !"/-_.~!',;:@&=+$".contains(c) {
+            let _ = write!(out, "%{:02X}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -572,10 +601,30 @@ pub fn markdown_of_with_properties(
     mood: Option<&str>,
     properties: Option<&serde_json::Value>,
 ) -> String {
+    markdown_for_stem(
+        &file_stem(title),
+        title,
+        body,
+        tags,
+        journal_on,
+        mood,
+        properties,
+    )
+}
+
+pub(super) fn markdown_for_stem(
+    stem: &str,
+    title: &str,
+    body: &str,
+    tags: &[String],
+    journal_on: Option<&str>,
+    mood: Option<&str>,
+    properties: Option<&serde_json::Value>,
+) -> String {
     let mut out = String::new();
     // The title is the file's name, and a name loses what a file system refuses and is cut short:
     // when it would not read back as the title, the file says the title itself.
-    let named = file_stem(title) != title.trim();
+    let named = stem != title.trim();
     // A body beginning with a BOM is normalized by the importer before it checks
     // for front matter. An empty header keeps the body from being reinterpreted.
     let body_needs_front_matter =

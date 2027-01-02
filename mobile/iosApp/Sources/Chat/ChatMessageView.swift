@@ -11,7 +11,7 @@ struct ChatMessageEnvironment {
 }
 
 /// ONE MESSAGE, AS THE PARTS SAY (`ChatMessageParts`): the member's question in a tinted bubble, or the
-/// answer as prose at the full width with the work line above it and the sources and actions under it.
+/// answer: a sentence, at most one thing under it, then its keys.
 struct ChatMessageView: View, Equatable {
     let message: Centraid_Core_V1_RoomChatMessage
     let env: ChatMessageEnvironment
@@ -22,7 +22,7 @@ struct ChatMessageView: View, Equatable {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(ChatMessageParts.of(message), id: \.self) { part in
                 partView(part)
             }
@@ -32,37 +32,92 @@ struct ChatMessageView: View, Equatable {
         .allowsHitTesting(!message.dimmed)
     }
 
+    private var onTap: (String) -> Void { env.callbacks.tap }
+
     @ViewBuilder
     private func partView(_ part: ChatMessagePart) -> some View {
         switch part {
         case .question:
-            ChatQuestionBubble(text: message.text)
-                .contextMenu { ChatMessageMenu(message: message, env: env) }
+            ChatQuestionBubble(text: message.text).modifier(ChatHold(message: message, env: env))
         case .editField:
             ChatEditField(edit: message.edit, callbacks: env.callbacks)
         case .versions:
-            ChatVersionsRow(versions: message.versions, onTap: env.callbacks.tap)
-        case .work:
-            ChatWorkLine(work: message.work)
-        case .answer:
-            ChatAnswerBody(message: message, onTap: env.callbacks.tap)
-                .contextMenu { ChatMessageMenu(message: message, env: env) }
+            ChatVersionsRow(versions: message.versions, onTap: onTap)
+        case .looking:
+            ChatLookingLine(text: message.looking)
+        case .talk:
+            ChatTalk(message: message, onTap: onTap).modifier(ChatHold(message: message, env: env))
+        case .items:
+            ChatSourcesView(items: message.items, onTap: onTap)
+        case .change:
+            ChatChangeView(change: message.change, onTap: onTap)
         case .status:
             KitWrapLayout(spacing: 6, lineSpacing: 4) {
                 ForEach(Array(message.chips.enumerated()), id: \.offset) { _, chip in
-                    RoomChipView(chip: chip, onTap: env.callbacks.tap)
+                    RoomChipView(chip: chip, onTap: onTap)
                 }
             }
-        case .sources:
-            ChatSourcesView(items: message.items, onTap: env.callbacks.tap)
-        case .change:
-            ChatChangeView(change: message.change, onTap: env.callbacks.tap)
-        case .replyChips:
-            ChatReplyChips(choices: message.replyChips, onTap: env.callbacks.tap)
         case .ended:
-            ChatEndedLine(ended: message.ended, onTap: env.callbacks.tap)
-        case .actions:
-            ChatActionRow(message: message, env: env)
+            ChatEndedLine(ended: message.ended, onTap: onTap)
+        default:
+            replyPart(part)
+        }
+    }
+
+    /// The rows, "Show more" and "Add something" are one card, drawn with the first of them.
+    @ViewBuilder
+    private func replyPart(_ part: ChatMessagePart) -> some View {
+        let reply = message.reply
+        switch part {
+        case .lead:
+            lead
+        case .graph:
+            ChatGraphView(graph: reply.graph, onTap: onTap)
+        case .rows:
+            ChatRowsCard(reply: reply, onTap: onTap)
+        case .more where reply.rows.isEmpty:
+            ChatRowsCard(reply: reply, onTap: onTap)
+        case .add where reply.rows.isEmpty && !reply.hasMore:
+            ChatRowsCard(reply: reply, onTap: onTap)
+        case .photos:
+            ChatPhotosView(photos: reply.photos, onTap: onTap)
+        case .faces:
+            ChatFacesView(faces: reply.faces, onTap: onTap)
+        case .source:
+            ChatSourceLine(source: reply.source, onTap: onTap)
+        case .note:
+            ChatNoteLine(text: reply.note)
+        case .buttons:
+            ChatButtons(buttons: reply.buttons, onTap: onTap)
+        default:
+            EmptyView()
+        }
+    }
+
+    private var lead: some View {
+        let several = message.hasChange && message.change.rows.count > 1 && message.change.hasDismiss
+        let face = message.reply.hasFace ? message.reply.face : nil
+        return HStack(alignment: .top, spacing: 8) {
+            ChatLeadView(line: message.reply.lead, face: face, onTap: onTap)
+                .modifier(ChatHold(message: message, env: env))
+            if several { ChatDismissKey(action: message.change.dismiss, onTap: onTap) }
+        }
+    }
+}
+
+/// Copy, Read aloud, Try again and Share: on a long press, and as actions of the words for a screen reader.
+private struct ChatHold: ViewModifier {
+    let message: Centraid_Core_V1_RoomChatMessage
+    let env: ChatMessageEnvironment
+
+    func body(content: Content) -> some View {
+        if message.streaming || ChatMenu.entries(message).isEmpty {
+            content
+        } else {
+            content
+                .contentShape(Rectangle())
+                .contextMenu { ChatMessageMenu(message: message, env: env) }
+                .accessibilityActions { ChatMessageMenu(message: message, env: env, icons: false) }
         }
     }
 }
@@ -111,80 +166,22 @@ struct ChatQuestionBubble: View {
     }
 }
 
-/// "Looking in Money…" while it reads, "Looked in Calendar and People" after; a tap shows the steps.
-struct ChatWorkLine: View {
-    let work: Centraid_Core_V1_RoomChatWork
-    @State private var open = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if work.steps.isEmpty {
-                line
-            } else {
-                Button { withAnimation { open.toggle() } } label: { line }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityValue(open ? "1" : "0")
-            }
-            if open {
-                ForEach(Array(work.steps.enumerated()), id: \.offset) { _, step in
-                    Text(step)
-                        .kitScaledFont(13)
-                        .foregroundStyle(Surface.meta)
-                        .padding(.leading, 21)
-                }
-            }
-        }
-        .accessibilityIdentifier("chat-work")
-    }
-
-    private var line: some View {
-        HStack(spacing: 7) {
-            if work.running {
-                KitSpinner(size: 14).accessibilityHidden(true)
-            } else {
-                CentraidIconView(iconKey: "Layers", tint: Surface.meta, size: 14).accessibilityHidden(true)
-            }
-            Text(work.label).kitScaledFont(13).foregroundStyle(Surface.meta)
-            if !work.steps.isEmpty {
-                CentraidIconView(iconKey: open ? "ChevronDown" : "ChevronRight", tint: Surface.meta.opacity(0.7), size: 12)
-                    .accessibilityHidden(true)
-            }
-        }
-        .frame(minHeight: 28, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-}
-
-/// The answer: prose, code and tables, no bubble and no card. A growing answer is read once when it
+/// The model's own words: prose and code, no bubble and no card. A growing answer is read once when it
 /// ends, not word by word.
-struct ChatAnswerBody: View {
+private struct ChatTalk: View {
     let message: Centraid_Core_V1_RoomChatMessage
     let onTap: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if message.parts.isEmpty {
-                plain
-            } else {
-                ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
-                    partView(part)
-                }
+            ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
+                partView(part)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: message.streaming ? .ignore : .contain)
         .accessibilityLabel(message.streaming ? "" : message.text)
         .accessibilityHidden(message.streaming)
-    }
-
-    private var plain: some View {
-        let body = Text(verbatim: message.text).foregroundColor(Surface.ink)
-        let dot = Text(verbatim: message.streaming ? " \u{25CF}" : "").font(.system(size: 9)).foregroundColor(Surface.meta)
-        return Text("\(body)\(dot)")
-            .kitScaledFont(16)
-            .lineSpacing(5)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -212,37 +209,8 @@ struct ChatAnswerBody: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
             .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        } else if !part.rows.isEmpty {
-            ChatTable(part: part)
         } else {
-            KitRichText(lines: part.prose, onTap: onTap)
-        }
-    }
-}
-
-struct ChatReplyChips: View {
-    let choices: [Centraid_Core_V1_RoomAction]
-    let onTap: (String) -> Void
-
-    var body: some View {
-        if !choices.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(choices, id: \.selectorID) { choice in
-                        Button { onTap(choice.selectorID) } label: {
-                            Text(choice.label)
-                                .kitScaledFont(14)
-                                .foregroundStyle(Surface.ink)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 44)
-                                .background(Capsule().stroke(Surface.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!choice.enabled)
-                        .accessibilityIdentifier(choice.selectorID)
-                    }
-                }
-            }
+            KitRichText(lines: part.prose, face: .talk, onTap: onTap)
         }
     }
 }
@@ -375,65 +343,11 @@ struct ChatEditField: View {
     }
 }
 
-/// The row under the latest finished answer: Copy, Try again, Read aloud, More. Icons only, each a 44-point key.
-struct ChatActionRow: View {
-    let message: Centraid_Core_V1_RoomChatMessage
-    let env: ChatMessageEnvironment
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) { keys }
-            KitWrapLayout(spacing: 0, lineSpacing: 0) { keys }
-        }
-        .padding(.leading, -12)
-    }
-
-    @ViewBuilder
-    private var keys: some View {
-        ForEach(message.actions.prefix(1), id: \.selectorID) { actionKey($0) }
-        if !message.readAloudLabel.isEmpty, !env.dictating {
-            let reading = env.reader.key == message.key
-            iconKey(reading ? "Stop" : "Volume", label: reading ? message.stopReadingLabel : message.readAloudLabel, id: "chat-read-aloud", enabled: true) {
-                env.reader.toggle(message)
-            }
-        }
-        ForEach(message.actions.dropFirst(), id: \.selectorID) { actionKey($0) }
-        if !ChatMenu.entries(message).isEmpty {
-            Menu {
-                ChatMessageMenu(message: message, env: env)
-            } label: {
-                CentraidIconView(iconKey: "MoreHoriz", tint: Surface.meta, size: 18, strokeWidth: 2)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(KitWords.BAND_MORE)
-            .accessibilityIdentifier("chat-more")
-        }
-    }
-
-    private func actionKey(_ action: Centraid_Core_V1_RoomAction) -> some View {
-        iconKey(action.icon, label: action.label, id: action.selectorID, enabled: action.enabled) {
-            env.callbacks.tap(action.selectorID)
-        }
-    }
-
-    private func iconKey(_ icon: String, label: String, id: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            CentraidIconView(iconKey: icon, tint: Surface.meta, size: 18, strokeWidth: 2)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id)
-    }
-}
-
 /// The long-press menu, in `ChatMenu`'s order; Rust's entries tap its selectors, the others run here.
 struct ChatMessageMenu: View {
     let message: Centraid_Core_V1_RoomChatMessage
     let env: ChatMessageEnvironment
+    var icons = true
 
     var body: some View {
         ForEach(Array(ChatMenu.entries(message).enumerated()), id: \.offset) { _, entry in
@@ -447,6 +361,8 @@ struct ChatMessageMenu: View {
                 }
             case .selectText:
                 Button { env.selectText(message.text) } label: { item(message.selectTextLabel, icon: "TextStyle") }
+            case .readAloud where env.dictating:
+                EmptyView()
             case .readAloud:
                 Button { env.reader.toggle(message) } label: {
                     item(env.reader.key == message.key ? message.stopReadingLabel : message.readAloudLabel,
@@ -460,50 +376,10 @@ struct ChatMessageMenu: View {
 
     @ViewBuilder
     private func item(_ label: String, icon: String) -> some View {
-        if let image = RoomMenuContent.menuIcon(icon) {
+        if icons, let image = RoomMenuContent.menuIcon(icon) {
             Label { Text(label) } icon: { Image(uiImage: image) }
         } else {
             Text(label)
-        }
-    }
-}
-
-private struct ChatTable: View {
-    let part: Centraid_Core_V1_RoomChatPart
-
-    private var wide: Bool { (part.rows.first?.cells.count ?? 0) > 3 }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        Group {
-            if wide {
-                ScrollView(.horizontal) { grid }
-            } else {
-                grid
-            }
-        }
-        .background(Surface.card, in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Surface.line, lineWidth: CentraidGeometry.hairline))
-    }
-
-    private var grid: some View {
-        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-            ForEach(Array(part.rows.enumerated()), id: \.offset) { index, row in
-                if index > 0 {
-                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline)
-                }
-                GridRow {
-                    ForEach(Array(row.cells.enumerated()), id: \.offset) { column, cell in
-                        Text(verbatim: cell)
-                            .kitScaledFont(15, weight: index == 0 ? .semibold : .regular)
-                            .multilineTextAlignment(part.rightColumns.contains(UInt32(column)) ? .trailing : .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .frame(minWidth: wide ? 120 : nil, maxWidth: wide ? 200 : .infinity, alignment: part.rightColumns.contains(UInt32(column)) ? .trailing : .leading)
-                    }
-                }
-            }
         }
     }
 }

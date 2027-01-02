@@ -61,13 +61,25 @@ fn keep(door: &dyn Door, seen: &Seen) -> Outcome {
 /// Each person who may be someone already here, once, with who that is.
 fn doubles(b: &mut Build<'_>, seen: &Seen) -> Result<Vec<reads::Double>, String> {
     let mut twins = BTreeSet::new();
-    Ok(b.run(&reads::DOUBLES, &Args::new())
-        .map_err(|refused| refused.0)?
-        .rows
-        .into_iter()
-        .filter(|double| !seen.apart.contains(&pair(&double.held, &double.twin)))
-        .filter(|double| twins.insert(double.twin.clone()))
-        .collect())
+    let mut found = Vec::new();
+    let mut args = Args::new();
+    loop {
+        let page = b.run(&reads::DOUBLES, &args).map_err(|refused| refused.0)?;
+        for double in page.rows {
+            if !seen.apart.contains(&pair(&double.held, &double.twin))
+                && twins.insert(double.twin.clone())
+            {
+                found.push(double);
+                if found.len() == reads::DOUBLES.decl.bound {
+                    return Ok(found);
+                }
+            }
+        }
+        let Some(next) = page.next else {
+            return Ok(found);
+        };
+        args = Args::new().after(next);
+    }
 }
 
 fn merge(double: &reads::Double) -> Handler {

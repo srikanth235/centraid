@@ -6,6 +6,7 @@ language-model parameters of a Hugging Face model of the same architecture. The 
 
 DEQUANTISING (ggml's reference): a Q4_0 block is 32 values in 18 bytes: a float16 scale `d`, then 16 bytes. Value j < 16 is the LOW nibble
 of byte j, value j >= 16 the HIGH nibble of byte j-16, and each is `(nibble - 8) * d`. Q8_0 is a float16 scale and 32 int8s: `q * d`.
+Q4_K is 256 values in 144 bytes (f16 `d` and `dmin`, 12 packed 6-bit scale/min bytes, 128 nibble bytes).
 F32, F16 and BF16 are read as they are. Any other type is refused by name (a file that quantises something else needs that type added here).
 
 THE CONVERTER'S REWRITES, UNDONE (llama.cpp `Qwen3NextModel.modify_tensors` at the pinned commit; the 0.8B has 16 key and 16 value heads in
@@ -13,7 +14,7 @@ its linear-attention layers, so the converter's V-head reorder does not run and 
   ssm_a            = -exp(A_log)          -> A_log = log(-ssm_a)
   ssm_conv1d       = conv1d.squeeze()     -> conv1d = unsqueeze(1)
   every *norm.weight except linear_attn.norm.weight is stored +1 -> subtract 1
-`token_embd` is the (tied) embedding, Q8_0 in the phone's file; there is no separate output matrix.
+`token_embd` is the (tied) embedding, Q8_0 or Q4_K in the phone's file; there is no separate output matrix.
 
 WHAT IS PROVEN OFFLINE: the block arithmetic, by exact equality on hand-built blocks; the name map and the inverse rewrites, on a model of the
 real architecture. WHAT IS NOT: that a real file's dequantised weights make the trainer's logits equal llama.cpp's. `check_against` prints the
@@ -33,10 +34,12 @@ if TYPE_CHECKING:
     from torch import nn
 
 # GGUF tensor-type ids (ggml_type) this module can read.
-F32, F16, Q4_0, Q8_0, BF16 = 0, 1, 2, 8, 30
+F32, F16, Q4_0, Q8_0, Q4_K, BF16 = 0, 1, 2, 8, 12, 30
 BLOCK = 32
 Q4_0_BYTES = 18
 Q8_0_BYTES = 34
+QK_K = 256
+Q4_K_BYTES = 144
 
 
 class Unsupported(ValueError):
@@ -59,6 +62,26 @@ def dequantize_q8_0(raw: numpy.ndarray, np: ModuleType) -> numpy.ndarray:
     return np.ascontiguousarray(blocks[:, 2:]).view(np.int8).astype(np.float32) * d
 
 
+def dequantize_q4_k(raw: numpy.ndarray, np: ModuleType) -> numpy.ndarray:
+    blocks = np.ascontiguousarray(raw, dtype=np.uint8).reshape(-1, Q4_K_BYTES)
+    d = np.ascontiguousarray(blocks[:, 0:2]).view(np.float16).astype(np.float32)
+    dmin = np.ascontiguousarray(blocks[:, 2:4]).view(np.float16).astype(np.float32)
+    sc_bytes = blocks[:, 4:16]
+    sc = np.empty((blocks.shape[0], 8), dtype=np.uint8)
+    m = np.empty((blocks.shape[0], 8), dtype=np.uint8)
+    sc[:, :4] = sc_bytes[:, :4] & 0x3F
+    m[:, :4] = sc_bytes[:, 4:8] & 0x3F
+    sc[:, 4:] = (sc_bytes[:, 8:12] & 0x0F) | ((sc_bytes[:, :4] >> 6) << 4)
+    m[:, 4:] = (sc_bytes[:, 8:12] >> 4) | ((sc_bytes[:, 4:8] >> 6) << 4)
+    d_sc = d * sc.astype(np.float32)
+    d_m = dmin * m.astype(np.float32)
+    qs = blocks[:, 16:144].reshape(-1, 4, 32)
+    low = (qs & 0x0F).astype(np.float32)
+    high = (qs >> 4).astype(np.float32)
+    q = np.stack([low, high], axis=2).reshape(-1, 8, 32)
+    return (d_sc[:, :, None] * q - d_m[:, :, None]).reshape(-1, QK_K)
+
+
 def dequantize(raw: numpy.ndarray, qtype: int, shape: Sequence[int], np: ModuleType) -> numpy.ndarray:
     """A tensor of GGUF type `qtype` to float32 of numpy shape `shape` (the reverse of GGUF's `ne` order)."""
     n = 1
@@ -68,6 +91,8 @@ def dequantize(raw: numpy.ndarray, qtype: int, shape: Sequence[int], np: ModuleT
         flat = dequantize_q4_0(raw, np)
     elif qtype == Q8_0:
         flat = dequantize_q8_0(raw, np)
+    elif qtype == Q4_K:
+        flat = dequantize_q4_k(raw, np)
     elif qtype == F32:
         flat = np.ascontiguousarray(raw).view(np.float32)
     elif qtype == F16:
@@ -75,7 +100,7 @@ def dequantize(raw: numpy.ndarray, qtype: int, shape: Sequence[int], np: ModuleT
     elif qtype == BF16:
         flat = (np.ascontiguousarray(raw).view(np.uint16).astype(np.uint32) << 16).view(np.float32)
     else:
-        raise Unsupported("GGUF tensor type %d is not read here (Q4_0, Q8_0, F32, F16, BF16 are)" % qtype)
+        raise Unsupported("GGUF tensor type %d is not read here (Q4_0, Q8_0, Q4_K, F32, F16, BF16 are)" % qtype)
     if flat.size != n:
         raise Unsupported("a tensor of shape %s holds %d values, the file has %d" % (tuple(shape), n, flat.size))
     return flat.reshape(tuple(int(s) for s in shape))

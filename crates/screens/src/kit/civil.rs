@@ -195,9 +195,10 @@ pub fn dated(locale: Locale, day: &str) -> String {
 /// The short form, for rows, facts, forms and chips. Every date a member reads is this or [`long`].
 #[must_use]
 pub fn short(locale: Locale, day: &str, today: &str) -> String {
-    if let Some(near) = near(locale, day, today) {
-        return near;
-    }
+    near(locale, day, today).unwrap_or_else(|| calendar_date(locale, day, today))
+}
+
+pub(crate) fn calendar_date(locale: Locale, day: &str, today: &str) -> String {
     match stamped(locale, day, today) {
         Some(date) if other_year(day, today).is_some() => date,
         _ => dated(locale, day),
@@ -231,6 +232,31 @@ pub fn heading(locale: Locale, day: &str, today: &str) -> String {
 pub fn days(locale: Locale, first: &str, last: &str, today: &str) -> String {
     let end = |day: &str| stamped(locale, day, today).unwrap_or_else(|| day.to_owned());
     format!("{} – {}", end(first), end(last))
+}
+
+/// `4 to 6 November 2026`, with the month or the year said twice only when the days straddle it.
+#[must_use]
+pub fn days_through(locale: Locale, first: &str, last: &str) -> String {
+    let said = |day: &str, parts: usize| {
+        let whole = day_and_month(locale, day, &month_of(locale, day))?;
+        Some(match parts {
+            0 => day_of_month_of(day)?.to_string(),
+            1 => whole,
+            _ => format!("{whole} {}", day.get(..4)?),
+        })
+    };
+    let parts = if first.get(..7) == last.get(..7) {
+        0
+    } else {
+        1 + usize::from(first.get(..4) != last.get(..4))
+    };
+    match (said(first, parts), said(last, 2)) {
+        (Some(from), Some(to)) => crate::strings::fill(
+            &crate::strings::calendar::days_through(locale),
+            &[("first", &from), ("last", &to)],
+        ),
+        _ => first.to_owned(),
+    }
 }
 
 /// A birthday: never relative, because the stored day is not the coming one.
@@ -411,12 +437,30 @@ pub fn editor_instant(
     zone_name: Option<&str>,
     phone: Option<centraid_vault::time::FireZone>,
 ) -> Option<String> {
+    edited_instant(wall, zone_name, phone, None)
+}
+
+/// A date-only edit keeps the part of an imported timestamp the minute picker cannot show.
+/// When the member changes the clock, the newly selected minute starts at zero seconds.
+pub(crate) fn edited_instant(
+    wall: &str,
+    zone_name: Option<&str>,
+    phone: Option<centraid_vault::time::FireZone>,
+    original: Option<&str>,
+) -> Option<String> {
     if centraid_vault::time::has_zone_designator(wall) {
         return None;
     }
-    let wall = centraid_vault::time::zone::parse_wall_iso(wall)?;
-    editor_zone(zone_name, phone)?
-        .resolve_wall_time(wall)
+    let zone = editor_zone(zone_name, phone)?;
+    let mut wall = centraid_vault::time::zone::parse_wall_iso(wall)?;
+    if let Some(instant) = original {
+        let prior = zone.zoned_parts(centraid_vault::time::recurrence::parse_instant_ms(instant)?);
+        if (wall.hour, wall.minute) == (prior.hour, prior.minute) {
+            wall.second = prior.second;
+            wall.millisecond = prior.millisecond;
+        }
+    }
+    zone.resolve_wall_time(wall)
         .map(|resolved| resolved.instant)
 }
 
@@ -476,6 +520,20 @@ mod tests {
         assert_eq!(typed_time("13:00", HourCycle::H24), "13:00");
         assert_eq!(short_in_line(EN, "2026-12-22", TODAY), "yesterday");
         assert_eq!(short_in_line(EN, "2026-12-02", TODAY), "Wed 2 Dec");
+    }
+
+    #[test]
+    fn days_through_says_the_month_and_year_twice_only_across_them() {
+        let said = |first, last| days_through(EN, first, last);
+        assert_eq!(said("2026-11-04", "2026-11-06"), "4 to 6 November 2026");
+        assert_eq!(
+            said("2026-11-30", "2026-12-02"),
+            "30 November to 2 December 2026"
+        );
+        assert_eq!(
+            said("2026-12-31", "2027-01-02"),
+            "31 December 2026 to 2 January 2027"
+        );
     }
 
     #[test]

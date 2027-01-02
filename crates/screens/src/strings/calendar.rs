@@ -2,6 +2,7 @@ catalog! {
     plain connected_empty = ("Your phone has no events to show yet.", "Your phone has no events to show yet.");
     plain create_event_on_day = ("Create event on {day}", "Create event on {day}");
     plain create_event_at_time = ("Create event on {day} at {time}", "Create event on {day} at {time}");
+    plain moving_event = ("{title}, {day} {from} to {to}", "{title}, {day} {from} to {to}");
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
     counted calendar_more_items = (" and 1 more", " and {n} more");
     plain month_more = ("+{n}", "+{n}");
@@ -22,6 +23,7 @@ catalog! {
     plain tab_calendar = ("Calendar", "Calendar");
     plain tab_calendars = ("Calendars", "Calendars");
     plain view_day = ("Day", "Day");
+    plain view_three = ("3 days", "3 days");
     plain view_week = ("Week", "Week");
     plain view_month = ("Month", "Month");
     plain view_list = ("List", "List");
@@ -37,10 +39,14 @@ catalog! {
     plain list_empty = ("Nothing in the next two weeks", "Nothing in the next two weeks");
     plain previous_day = ("Previous day", "Previous day");
     plain next_day = ("Next day", "Next day");
+    plain previous_three = ("Previous 3 days", "Previous 3 days");
+    plain next_three = ("Next 3 days", "Next 3 days");
     plain previous_week = ("Previous week", "Previous week");
     plain next_week = ("Next week", "Next week");
     plain show_year = ("Show {period}", "Show {period}");
     plain previous_month = ("Previous month", "Previous month");
+    plain time_and_place = ("{time}, {place}", "{time}, {place}");
+    plain days_through = ("{first} to {last}", "{first} to {last}");
     plain show_month = ("{period}, show month", "{period}, show month");
     plain next_month = ("Next month", "Next month");
     plain previous_year = ("Previous year", "Previous year");
@@ -71,9 +77,11 @@ catalog! {
     plain ics_choose_file = ("Choose a calendar file (.ics)", "Choose a calendar file (.ics)");
     plain ics_choose_another = ("Choose another file", "Choose another file");
     plain ics_ready = ("Ready to import", "Ready to import");
+    plain ics_none_ready = ("No events to import", "No events to import");
     plain ics_events = ("Events", "Events");
     plain ics_repeating = ("Repeating", "Repeating");
     plain ics_already_here = ("Already here", "Already here");
+    plain ics_skipped = ("Skipped", "Skipped");
     plain ics_nothing_new = ("Every event in this file is already here.", "Every event in this file is already here.");
     counted ics_import_count = ("Import 1 event", "Import {n} events");
     plain more_export = ("Export", "Export");
@@ -93,9 +101,11 @@ catalog! {
     plain field_title = ("Title", "Title");
     plain field_starts = ("Starts", "Starts");
     plain field_ends = ("Ends", "Ends");
+    plain set_end = ("Set end", "Set end");
     plain field_all_day = ("All day", "All day");
     plain field_timing = ("Timing", "Timing");
     plain field_zone = ("Time zone", "Time zone");
+    plain time_in_zone = ("{field} ({zone})", "{field} ({zone})");
     plain field_busy = ("Availability", "Availability");
     plain field_calendar = ("Calendar", "Calendar");
     plain field_location = ("Location", "Location");
@@ -117,6 +127,7 @@ catalog! {
     plain repeat_on_weekdays = ("on {weekdays}", "on {weekdays}");
     plain repeat_on_month_days = ("on the {days}", "on the {days}");
     plain repeat_every_single = ("Every {unit}", "Every {unit}");
+    plain repeat_every_weekday = ("Every weekday", "Every weekday");
     plain list_and = ("{rest} and {last}", "{rest} and {last}");
     plain repeat_on_year_days = ("on day {days} of the year", "on day {days} of the year");
     plain repeat_in_months = ("in {months}", "in {months}");
@@ -131,15 +142,37 @@ catalog! {
     plain repeat_last_day_short = ("last day", "last day");
     counted repeat_occurrences = ("for 1 occurrence", "for {n} occurrences");
     plain alert_none = ("None", "None");
-    plain alert_at_time = ("At time", "At time");
-    plain alert_1_hour = ("1 hour before", "1 hour before");
-    plain alert_1_day = ("1 day before", "1 day before");
-    plain alert_before_minutes = ("{minutes} min before", "{minutes} min before");
+    plain new_alerts_title = ("Alerts for new events", "Alerts for new events");
+    plain new_alerts_meta = ("What a new event starts with", "What a new event starts with");
+    plain new_alerts_timed = ("Events with a time", "Events with a time");
+    plain new_alerts_all_day = ("All-day events", "All-day events");
+    plain new_alerts_by_calendar = ("By calendar", "By calendar");
+    plain new_alerts_saved = ("Alerts for new events saved", "Alerts for new events saved");
+    plain new_alerts_same = ("Same as above", "Same as above");
+    plain new_alerts_note = ("New events start with this alert, and you can change it on any of them. Events you already have stay as they are.", "New events start with this alert, and you can change it on any of them. Events you already have stay as they are.");
+    plain alert_at_start = ("At the start", "At the start");
+    plain alert_on_the_day = ("On the day", "On the day");
+    plain alerts_add_first = ("Add an alert", "Add an alert");
+    plain alerts_add_another = ("Add another", "Add another");
+    plain alerts_choose = ("Choose the time", "Choose the time");
+    plain alert_how_long = ("How long before", "How long before");
+    plain alert_unit = ("Unit", "Unit");
+    plain alert_unit_minutes = ("Minutes", "Minutes");
+    plain alert_unit_hours = ("Hours", "Hours");
+    plain alert_unit_days = ("Days", "Days");
+    plain alert_unit_weeks = ("Weeks", "Weeks");
+    plain alert_time_of_day = ("At what time", "At what time");
+    plain alert_add = ("Add {alert}", "Add {alert}");
+    plain alert_remove = ("Remove {alert}", "Remove {alert}");
+    plain alert_already = ("This event already has that alert.", "This event already has that alert.");
+    plain alerts_full = ("An event can have up to {most} alerts. Remove one to add another.", "An event can have up to {most} alerts. Remove one to add another.");
     plain section_details = ("Details", "Details");
     plain section_guests = ("Guests", "Guests");
     plain reply_in_mail = ("Reply in Mail", "Reply in Mail");
     plain reply_in_mail_failed = ("Couldn’t open Mail.", "Couldn’t open Mail.");
     plain reply_in_calendar = ("Reply in Calendar", "Reply in Calendar");
+    plain directions = ("Directions", "Directions");
+    plain directions_failed = ("Couldn’t open directions.", "Couldn’t open directions.");
     plain reply_in_calendar_failed = ("Couldn’t open Calendar.", "Couldn’t open Calendar.");
     plain guest_fallback = ("Guest", "Guest");
     plain guest_invited = ("Invited", "Invited");
@@ -158,6 +191,20 @@ catalog! {
     plain fact_snoozed = ("Snoozed until", "Snoozed until");
     plain action_edit = ("Edit", "Edit");
     plain event_shared = ("Event shared", "Event shared");
+    plain move_time = ("Change time", "Change time");
+    plain move_earlier = ("15 minutes earlier", "15 minutes earlier");
+    plain move_later = ("15 minutes later", "15 minutes later");
+    plain move_day_before = ("Previous day", "Previous day");
+    plain move_day_after = ("Next day", "Next day");
+    plain moved_when = ("{day}, {time}", "{day}, {time}");
+    plain status_moved = ("Moved to {when}", "Moved to {when}");
+    plain status_moved_day = ("Moved this day only, to {when}", "Moved this day only, to {when}");
+    plain move_stale = ("That event changed somewhere else, so it stays where it is.", "That event changed somewhere else, so it stays where it is.");
+    plain move_held = ("That event can’t be moved here. Edit it to change when it is.", "That event can’t be moved here. Edit it to change when it is.");
+    plain move_no_such_time = ("The clocks skip that time on that day.", "The clocks skip that time on that day.");
+    plain action_duplicate = ("Duplicate", "Duplicate");
+    plain duplicate_event = ("Duplicate event", "Duplicate event");
+    plain duplicate_note = ("Copied without its guests, attachments, links or repeat.", "Copied without its guests, attachments, links or repeat.");
     plain action_snooze = ("Snooze", "Snooze");
     plain action_split = ("Edit this and later days", "Edit this and later days");
     plain trash_days_title = ("Move which days to trash?", "Move which days to trash?");
@@ -176,7 +223,6 @@ catalog! {
     plain cancel_event_title = ("Cancel event?", "Cancel event?");
     plain cancel_event_body = ("Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.", "Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.");
     plain cancel_series_body = ("Every “{title}” is marked canceled. Bring it back from its menu.", "Every “{title}” is marked canceled. Bring it back from its menu.");
-    plain status_snoozed = ("Snoozed 1 hour", "Snoozed 1 hour");
     counted status_ics_imported = ("Imported 1 event", "Imported {n} events");
     plain status_ics_import_summary = ("Imported {imported}; skipped {skipped}", "Imported {imported}; skipped {skipped}");
     plain error_title_required = ("Enter a title.", "Enter a title.");
@@ -202,11 +248,7 @@ catalog! {
     plain field_repeats = ("Repeat", "Repeat");
     plain field_reminder = ("Alert", "Alert");
     plain field_more = ("More details", "More details");
-    plain field_reminder_second = ("Second alert", "Second alert");
-    plain all_day_alert_hint = ("The alert sounds at {time} that day.", "The alert sounds at {time} that day.");
-    plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
-    plain alert_2_hours = ("2 hours before", "2 hours before");
-    plain alert_2_days = ("2 days before", "2 days before");
+    plain all_day_alert_past = ("This alert time has passed.", "This alert time has passed.");
     plain field_show_as = ("Show as", "Show as");
     plain show_busy = ("Busy", "Busy");
     plain show_free = ("Free", "Free");
@@ -233,6 +275,7 @@ catalog! {
     plain ends_never = ("Never", "Never");
     plain ends_on_date = ("On a date", "On a date");
     plain ends_after = ("After", "After");
+    plain ends_after_times = ("After a number of times", "After a number of times");
     counted field_count = ("time", "times");
 }
 
@@ -275,9 +318,29 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
         centraid_vault::time::rrule::Freq::Yearly => ("years", "year", repeat_yearly(locale)),
     };
     let week_start = centraid_vault::time::rrule::parse(raw).and_then(|rule| rule.wkst);
-    // "Every week on Wednesday" reads as one phrase; a week start in between breaks it apart.
+    // "Every Wednesday" reads as one phrase; a week start in between breaks it apart.
     let on_follows = week_start.is_none() && !shape.weekdays.is_empty();
-    let mut parts = vec![if shape.interval == 1 && on_follows {
+    let weekly_days = on_follows
+        && shape.interval == 1
+        && shape.freq == centraid_vault::time::rrule::Freq::Weekly
+        && shape.weekdays.iter().all(|day| day.ordinal.is_none());
+    let mut parts = vec![if weekly_days {
+        let mut days: Vec<_> = shape.weekdays.iter().map(|day| day.day).collect();
+        days.sort_unstable();
+        if days == [1, 2, 3, 4, 5] {
+            repeat_every_weekday(locale)
+        } else {
+            let days = shape
+                .weekdays
+                .iter()
+                .map(|day| weekday_number(locale, i64::from(day.day)))
+                .collect::<Vec<_>>();
+            super::fill(
+                &repeat_every_single(locale),
+                &[("unit", &and_list(locale, &days))],
+            )
+        }
+    } else if shape.interval == 1 && on_follows {
         super::fill(&repeat_every_single(locale), &[("unit", single)])
     } else if shape.interval == 1 {
         every
@@ -288,31 +351,15 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
         )
     }];
     if let Some(week_start) = week_start {
-        let day = match week_start {
-            1 => super::shared::weekday_full_mon(locale),
-            2 => super::shared::weekday_full_tue(locale),
-            3 => super::shared::weekday_full_wed(locale),
-            4 => super::shared::weekday_full_thu(locale),
-            5 => super::shared::weekday_full_fri(locale),
-            6 => super::shared::weekday_full_sat(locale),
-            _ => super::shared::weekday_full_sun(locale),
-        };
+        let day = weekday_number(locale, i64::from(week_start));
         parts.push(super::fill(&repeat_week_begins(locale), &[("day", &day)]));
     }
-    if !shape.weekdays.is_empty() {
+    if !shape.weekdays.is_empty() && !weekly_days {
         let labels = shape
             .weekdays
             .iter()
             .map(|day| {
-                let weekday = match day.day {
-                    1 => super::shared::weekday_full_mon(locale),
-                    2 => super::shared::weekday_full_tue(locale),
-                    3 => super::shared::weekday_full_wed(locale),
-                    4 => super::shared::weekday_full_thu(locale),
-                    5 => super::shared::weekday_full_fri(locale),
-                    6 => super::shared::weekday_full_sat(locale),
-                    _ => super::shared::weekday_full_sun(locale),
-                };
+                let weekday = weekday_number(locale, i64::from(day.day));
                 match day.ordinal {
                     None => weekday,
                     Some(-1) => super::fill(&repeat_last_weekday(locale), &[("weekday", &weekday)]),
@@ -428,11 +475,33 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
             parts.push(super::fill(&repeat_through(locale), &[("date", &date)]));
         }
     }
-    if on_follows && parts.len() > 1 {
+    if on_follows && !weekly_days && parts.len() > 1 {
         let on = parts.remove(1);
         parts[0] = format!("{} {on}", parts[0]);
     }
     parts.join(", ")
+}
+
+fn weekday_number(locale: super::Locale, day: i64) -> String {
+    match day {
+        1 => super::shared::weekday_full_mon(locale),
+        2 => super::shared::weekday_full_tue(locale),
+        3 => super::shared::weekday_full_wed(locale),
+        4 => super::shared::weekday_full_thu(locale),
+        5 => super::shared::weekday_full_fri(locale),
+        6 => super::shared::weekday_full_sat(locale),
+        _ => super::shared::weekday_full_sun(locale),
+    }
+}
+
+/// The weekday a `BYDAY` token names.
+pub(crate) fn weekday_named(locale: super::Locale, token: &str) -> String {
+    let day = centraid_vault::time::rrule::DAY_TOKENS
+        .iter()
+        .position(|day| *day == token)
+        .and_then(|day| i64::try_from(day).ok())
+        .unwrap_or(0);
+    weekday_number(locale, day)
 }
 
 /// "Monday", "Monday and Friday", "Monday, Wednesday and Friday".
@@ -555,7 +624,7 @@ mod a11y_tests {
         );
         assert_eq!(
             calendar_repeat_rule(EN, "FREQ=WEEKLY;BYDAY=WE"),
-            "Every week on Wednesday"
+            "Every Wednesday"
         );
         assert_eq!(calendar_repeat_rule(EN, "FREQ=WEEKLY"), "Weekly");
         assert_eq!(

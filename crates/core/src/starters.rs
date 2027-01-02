@@ -33,7 +33,7 @@ use serde_json::json;
 use crate::example::{Report, Seeder};
 
 /// The starter notes, in the order they are written: `(title, body)`, each a
-/// plain-text `note.create`.
+/// plain-text `note.add`.
 pub const NOTES: &[(&str, &str)] = &[
     ("This note is yours", "Change it, or move it to trash."),
     ("Link with [[", "Type [[ in a note to link to another one."),

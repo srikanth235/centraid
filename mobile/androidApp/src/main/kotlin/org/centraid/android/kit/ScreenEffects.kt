@@ -7,6 +7,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
 import android.view.Window
@@ -44,7 +46,10 @@ import centraid.core.v1.ShellPickedItem
 import centraid.core.v1.ShellPhotoDelete
 import centraid.core.v1.ShellPhotoDeleted
 import centraid.core.v1.ShellOpenScreen
+import centraid.core.v1.ShellScanned
+import org.centraid.android.screens.words.CodeScan
 import android.provider.MediaStore
+import org.centraid.android.session.existingStoreGrant
 import org.centraid.android.session.has
 import org.centraid.android.backup.LibraryDeletion
 import centraid.core.v1.OwnerCheck
@@ -103,7 +108,7 @@ internal fun HostScreenEffects(
     val view = LocalView.current
     val asks = session.uiAsks
     asks.permission.Host(ActivityResultContracts.RequestPermission())
-    asks.media.Host(ActivityResultContracts.RequestMultiplePermissions())
+    asks.permissions.Host(ActivityResultContracts.RequestMultiplePermissions())
     asks.file.Host(ActivityResultContracts.OpenDocument())
     asks.files.Host(ActivityResultContracts.OpenMultipleDocuments())
     asks.photos.Host(ActivityResultContracts.PickMultipleVisualMedia(20))
@@ -119,11 +124,18 @@ internal fun HostScreenEffects(
     val shareScope = rememberCoroutineScope()
     previewDoor.onShare = { file ->
         shareScope.launch {
-            val item = centraid.core.v1.ShellShareItem(name = file.name, media_type = file.media_type, path = file.path)
+            val item = centraid.core.v1.ShellShareItem(
+                name = file.name,
+                media_type = file.media_type,
+                path = file.original_path.ifEmpty { file.path },
+            )
             session.effects.performShell(ShellEffect(share = centraid.core.v1.ShellShare(items = listOf(item))))
         }
     }
     previewDoor.Host()
+    LaunchedEffect(session) {
+        session.rooms.tabs.collect { if (session.rooms.showsWall()) previewDoor.lock() }
+    }
     val scanNextPageDoor = asks.scanNextPage
     scanNextPageDoor.Host()
 
@@ -135,31 +147,22 @@ internal fun HostScreenEffects(
             context.has(Manifest.permission.CAMERA) || asks.permission.ask(Manifest.permission.CAMERA)
 
         override suspend fun askMedia() {
-            withContext(Dispatchers.Main) { asks.media.ask(mediaPermissions()) }
+            withContext(Dispatchers.Main) { asks.permissions.ask(mediaPermissions()) }
         }
 
         override suspend fun followCameraRoll(askPermission: Boolean): centraid.core.v1.FollowGrant {
             if (askPermission) askMedia()
-            val imagePermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
-            val granted = context.has(imagePermission)
-            if (granted) return centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED
-            val selectedOnly = Build.VERSION.SDK_INT >= 34 &&
-                context.has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-            return if (selectedOnly) centraid.core.v1.FollowGrant.FOLLOW_GRANT_LIMITED else centraid.core.v1.FollowGrant.FOLLOW_GRANT_REFUSED
+            return existingStoreGrant(context, "camera_roll")
         }
 
         override suspend fun pickFollowFolder(): org.centraid.android.session.FollowFolderPick {
-            val tree = withContext(Dispatchers.Main) { asks.folder.ask(null) }
+            val documents = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:${Environment.DIRECTORY_DOCUMENTS}",
+            )
+            val tree = withContext(Dispatchers.Main) { asks.folder.ask(documents) }
                 ?: return org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_CANCELLED)
-            return try {
-                context.contentResolver.takePersistableUriPermission(
-                    tree,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-                org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED, tree.toString())
-            } catch (_: SecurityException) {
-                org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE)
-            }
+            return org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED, tree.toString())
         }
 
         override suspend fun askHealthPermissions(permissions: Set<String>): Set<String> = withContext(Dispatchers.Main) {
@@ -179,16 +182,14 @@ internal fun HostScreenEffects(
         override suspend fun ask(permission: String): Boolean =
             withContext(Dispatchers.Main) { asks.permission.ask(permission) }
 
+        override suspend fun askAny(permissions: List<String>): Boolean =
+            withContext(Dispatchers.Main) { asks.permissions.ask(permissions.toTypedArray()) }.containsValue(true)
+
         override suspend fun performShell(effect: ShellEffect): ShellEffectResult = withContext(Dispatchers.Main) {
             when {
-                effect.owner_check != null -> {
-                    val requested = effect.owner_check!!
-                    val check = ownerCheckRequest(requested)
-                    val checked = OwnerPrompt.check(context, check)
-                    val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
-                    shellOwnerAnswer(requested.cancel, checked, noPasscode = !DevOwner.present && keyguard?.isDeviceSecure == false)
-                }
+                effect.owner_check != null -> checkOwner(context, effect.owner_check!!)
                 effect.preview_file != null -> previewDoor.show(effect.preview_file!!)
+                effect.show_sealed_file != null -> previewDoor.show(context, effect.show_sealed_file!!)
                 effect.save_file != null -> saveRoomFile(context, effect.save_file!!, asks.save.ask(effect.save_file!!.name))
                 effect.pick_file != null -> {
                     val pick = effect.pick_file!!
@@ -200,7 +201,7 @@ internal fun HostScreenEffects(
                     if (pick.temporary) copiesToRead(context, result) else pickedItems(context, session.core, result)
                 }
                 effect.pick_photo?.camera == true -> if (mayUseCamera()) {
-                    capturePhoto(context, session.core, asks.scan::ask)
+                    capturePhoto(context, session.core, effect.pick_photo!!.temporary, asks.scan::ask)
                 } else {
                     ShellEffectResult(failed = ShellFailed(reason = EffectReason.DENIED))
                 }
@@ -215,17 +216,26 @@ internal fun HostScreenEffects(
                     } else {
                         listOfNotNull(asks.photo.ask(media))
                     }
-                    pickedItems(context, session.core, result, forChat = pick.for_chat)
+                    if (pick.temporary) copiesToRead(context, result)
+                    else pickedItems(context, session.core, result, forChat = pick.for_chat)
                 }
                 effect.scan_document != null -> if (mayUseCamera()) {
                     captureDocument(
                         context,
                         session.core,
                         asks.scan::ask,
+                        effect.scan_document!!.temporary,
                         scanNextPageDoor::ask,
                     )
                 } else {
                     ShellEffectResult(failed = ShellFailed(reason = EffectReason.DENIED))
+                }
+                effect.scan_code != null -> when (val scan = scanDoor.scanSetupCode(effect.scan_code!!)) {
+                    is CodeScan.Read -> ShellEffectResult(scanned = ShellScanned(text = scan.text))
+                    CodeScan.TypeInstead -> ShellEffectResult(scanned = ShellScanned(type_instead = true))
+                    CodeScan.Refused -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.DENIED))
+                    CodeScan.Closed ->
+                        ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
                 }
                 effect.render_edit != null -> renderPhotoEdit(context, session.core, effect.render_edit!!)
                 effect.photo_delete != null -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -258,7 +268,7 @@ internal fun HostScreenEffects(
                         screenshotShield.set(effect.screenshot_shield!!.on, context.activity()?.window)
                         EffectResult(done = EffectDone())
                     }
-                    effect.owner_check != null -> OwnerPrompt.check(context, effect.owner_check!!)
+                    effect.owner_check != null -> OwnerPrompt.check(context, effect.owner_check!!, request.effect_id)
                     effect.scan_code != null ->
                         scanDoor.scan(effect.scan_code!!.photo_label)?.let { EffectResult(code_scanned = CodeScanned(text = it)) }
                             ?: EffectResult(failed = EffectFailed(reason = EffectReason.CANCELLED, cancelled = true))
@@ -324,6 +334,13 @@ internal class ScreenshotShieldLease {
         heldWindow = null
     }
 }
+
+internal suspend fun checkOwner(context: Context, asked: centraid.core.v1.ShellOwnerCheck): ShellEffectResult =
+    shellOwnerAnswer(
+        asked.cancel,
+        OwnerPrompt.check(context, ownerCheckRequest(asked)),
+        noPasscode = OwnerPrompt.noScreenLock(context),
+    )
 
 internal fun ownerCheckRequest(effect: centraid.core.v1.ShellOwnerCheck): OwnerCheck = OwnerCheck(
     ask = !effect.cancel,

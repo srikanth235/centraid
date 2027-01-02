@@ -69,7 +69,7 @@ impl Phone {
 fn edits_no_more_than_ten_minutes_apart_are_one_version_and_a_longer_gap_starts_another() {
     let phone = Phone::new("sitting");
     let event = phone.made(
-        "event.propose",
+        "event.add",
         json!({ "title": "Checkup", "starts": "2026-12-01T09:00", "timing": "floating" }),
     );
     let key = format!("calendar/event/{event}");
@@ -117,7 +117,7 @@ fn edits_no_more_than_ten_minutes_apart_are_one_version_and_a_longer_gap_starts_
 fn a_row_names_what_changed_and_never_the_value() {
     let phone = Phone::new("named");
     let event = phone.made(
-        "event.propose",
+        "event.add",
         json!({ "title": "Dentist", "starts": "2026-12-01T09:00", "timing": "floating",
                 "location": "Hill Road" }),
     );
@@ -145,7 +145,7 @@ fn a_row_names_what_changed_and_never_the_value() {
     }
 
     let list = phone.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Home" }),
     );
     let task = phone.made("task.add", json!({ "title": "Pay rent" }));
@@ -168,7 +168,7 @@ fn a_row_names_what_changed_and_never_the_value() {
         ),
         (
             "entity.move",
-            json!({ "id": task, "parent": list }),
+            json!({ "id": task, "parent_id": list }),
             "Moved to a list",
         ),
         ("task.complete", json!({ "id": task }), "Completed"),
@@ -227,7 +227,7 @@ fn the_version_page_marks_what_is_different_now() {
 fn a_notes_first_version_says_nothing_about_a_version_before_it() {
     let phone = Phone::new("first-version");
     let note = phone.made(
-        "note.create",
+        "note.add",
         json!({ "title": "Trip", "body": "Out on the 11th", "format": "plain" }),
     );
     let key = format!("notes/note/{note}");
@@ -247,4 +247,73 @@ fn a_notes_first_version_says_nothing_about_a_version_before_it() {
     assert!(page("current").contains(marks), "{}", page("current"));
     let first = page(&first.to_string());
     assert!(first.contains("11th") && !first.contains(marks), "{first}");
+}
+
+#[test]
+fn notes_history_and_the_open_version_change_day_without_another_edit() {
+    use centraid_api_proto::core_v1 as wire;
+    let phone = Phone::new("versions-midnight");
+    let note = phone.made("note.add", json!({"title":"Balcony","body":"Start"}));
+    phone.clock.advance_ms(A_SITTING);
+    phone.save("note.edit", json!({"id":note,"body":"Basil"}));
+    let key = format!("notes/note/{note}/versions");
+    let tick = |page: &wire::RoomShown| {
+        send(
+            &phone.handle,
+            page,
+            wire::room_event::Kind::Minute(wire::RoomMinute {}),
+        )
+    };
+    for path in [&key, &format!("{key}/current")] {
+        let page = push(&phone.handle, path);
+        assert!(rendered(&page).contains("Today"));
+        assert!(page.room.as_ref().expect("room").tells_time);
+        assert!(tick(&page).shown.is_empty());
+        phone.clock.advance_days(1);
+        let next = crate::promise_support::last(tick(&page));
+        assert_eq!(next.instance, page.instance);
+        assert_eq!(
+            rendered(&next),
+            rendered(&page).replace("Today", "Yesterday")
+        );
+        assert!(tick(&next).shown.is_empty());
+        phone.clock.set_ms(crate::promise_support::NOW + A_SITTING);
+    }
+}
+
+#[test]
+fn a_history_longer_than_fifty_keeps_the_current_state_and_fifty_earlier_versions() {
+    let phone = Phone::new("long-history");
+    let note = phone.made("note.add", json!({"title":"Harbour","body":"Before"}));
+    // Ordinary edits can be compacted by the idle worker while the fixture is being built.
+    // Explicitly kept drafts guarantee more than a page even after that pass.
+    for i in 1..=51 {
+        phone.clock.advance_ms(A_SITTING);
+        let kept = phone.save(
+            "history.keep_version",
+            json!({"id":note,"fields":{"note.body":format!("Draft {i}")}}),
+        );
+        assert_eq!(kept["kept"], true);
+    }
+    for i in 1..=56 {
+        phone.clock.advance_ms(A_SITTING);
+        phone.save("note.edit", json!({"id":note,"body":format!("Entry {i}")}));
+    }
+    phone
+        .handle
+        .with_vault(|vault| Ok(vault.compact_revisions(1)?))
+        .expect("compact older revisions before opening History");
+    let key = format!("notes/note/{note}");
+    let history = rendered(&push(&phone.handle, &format!("{key}/versions")));
+    assert_eq!(history.matches("row #version/").count(), 51);
+    assert!(history.contains("#version/current"));
+    let recent = read(
+        &phone.handle,
+        &EARLIER_VERSIONS,
+        &Args::new().text("id", &note),
+    );
+    assert_eq!(recent.len(), 50);
+    for row in recent {
+        assert!(history.contains(&format!("#version/{} ", row.seq)));
+    }
 }

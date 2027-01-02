@@ -11,6 +11,21 @@ pub fn repeat(locale: Locale, rule: &str) -> String {
     crate::strings::calendar::calendar_repeat_rule(locale, rule)
 }
 
+/// [`repeat`], saying so when the next one counts from the day it is done.
+#[must_use]
+pub fn repeat_from(
+    locale: Locale,
+    rule: &str,
+    anchor: centraid_vault::time::recurrence::RecurrenceAnchor,
+) -> String {
+    let rule = repeat(locale, rule);
+    if anchor == centraid_vault::time::recurrence::RecurrenceAnchor::Completion {
+        crate::strings::fill(&words::repeat_counted_from_done(locale), &[("rule", &rule)])
+    } else {
+        rule
+    }
+}
+
 #[must_use]
 pub fn due_label(
     locale: Locale,

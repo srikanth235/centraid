@@ -54,6 +54,9 @@ import org.centraid.android.kit.navigationFootPadding
 import org.centraid.android.room.roomGround
 import org.centraid.android.kit.TransferScreen
 import org.centraid.android.room.KeepTime
+import org.centraid.android.room.EditorRelease
+import org.centraid.android.room.LocalEditorRelease
+import org.centraid.android.room.LocalPageCovered
 import org.centraid.android.room.LocalNotice
 import org.centraid.android.room.LocalRoomTyping
 import org.centraid.android.room.RoomClient
@@ -62,6 +65,7 @@ import org.centraid.android.room.LocalRoomPhotoContentResolver
 import org.centraid.android.room.LocalRoomPhotoGridStateHolder
 import org.centraid.android.room.PhotoGridStateOwners
 import org.centraid.android.room.RoomPhotoContentResolver
+import org.centraid.android.room.drawsPoster
 import org.centraid.android.room.RoomView
 import org.centraid.android.room.drawsOver
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -202,12 +206,16 @@ internal class RustRoot(private val lastAppearance: String) {
         return if (covered) null else shown[tab]?.room
     }
 
-    /** The photo library, whose grid runs under the status and navigation bars. */
+    /** The photo library or one photo, which runs under the status and navigation bars, a sheet over it or not. */
     @Composable
     fun underStatusBar(): Boolean {
         val roomClient = rooms ?: return false
-        val grid = roomInFront(roomClient)?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
-        return grid.library && grid.viewer == null
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val unders by roomClient.underSheets.collectAsStateWithLifecycle()
+        val front = roomInFront(roomClient)
+        val page = if (front?.kind.drawsOver()) unders[tab]?.room else front
+        val grid = page?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
+        return grid.viewer?.let { !it.slideshow } ?: grid.library
     }
 
     /** Whether the active tab shows a room that is past loading: the launch mark glides into it. */
@@ -288,6 +296,7 @@ internal class RustRoot(private val lastAppearance: String) {
             org.centraid.android.kit.SheetRoom(
                 title = "",
                 onDismiss = { pop(top.instance) },
+                secure = view.words_show != null,
                 expanded = true,
                 scrolls = false,
                 ground = Surface.page,
@@ -334,19 +343,12 @@ internal class RustRoot(private val lastAppearance: String) {
             RoomPhotoContentResolver(
                 scopeKey = photoScopeKey,
                 thumbnails = thumbnails.takeUnless { room.secure },
-                resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
+                resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, accepts = ::drawsPoster) },
                 documentFile = roomClient::documentFile,
-                coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },
+                coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, accepts = ::drawsPoster, supersedes = false) },
                 tileResolver = { refs -> roomClient.resolveTilePaths(photoScopeKey, refs) },
-                resolveVideo = { ref ->
-                    roomClient.resolvePhotoPaths(
-                        photoScopeKey,
-                        listOf(ref),
-                        accepts = { it.startsWith("video/") },
-                        picture = false,
-                        library = true,
-                    )[ref]
-                },
+                resolveVideo = { ref -> roomClient.resolvePhotoVideoPath(photoScopeKey, ref) },
+                livePhotoPlace = roomClient::livePhotoPlace,
             )
         }
         DisposableEffect(roomClient, photoScopeKey) {
@@ -358,7 +360,11 @@ internal class RustRoot(private val lastAppearance: String) {
             LocalRoomPhotoGridStateHolder provides photoGridStateHolder,
         ) {
             val notice by roomClient.notice.collectAsStateWithLifecycle()
-            CompositionLocalProvider(LocalNotice provides notice.takeIf { under == null }) {
+            val picking by roomClient.picking.collectAsStateWithLifecycle()
+            CompositionLocalProvider(
+                LocalNotice provides notice.takeIf { under == null },
+                LocalPageCovered provides (under != null || picking == shown.instance),
+            ) {
                 if (under != null && top?.room?.kind == RoomKind.ROOM_KIND_DRAWER) {
                     Box(Modifier.clearAndSetSemantics {}) { RoomPresentation(roomClient, shown) }
                 } else {
@@ -376,17 +382,19 @@ internal class RustRoot(private val lastAppearance: String) {
     @Composable
     private fun RoomPresentation(roomClient: RoomClient, shown: RoomShown) {
         val room = shown.room ?: return
+        val lastSave = remember(roomClient, shown.tab) { mutableStateOf<EditorRelease?>(null) }
         // A new note's key changes at its first autosave; remounting would drop the keyboard.
-        key(shown.instance, if (room.kind == RoomKind.ROOM_KIND_EDITOR) "editor" else room.key) {
+        val instance = shown.instance
+        key(instance, if (room.kind == RoomKind.ROOM_KIND_EDITOR) "editor" else room.key) {
             val pending = remember { mutableStateMapOf<String, Unit>() }
             val track = room.search?.open_ == true || room.ready?.blocks?.firstOrNull()?.photo_grid != null
             val dispatch: (String) -> Unit = { selector ->
                 scope?.launch {
                     if (!track) {
-                        roomClient.tap(shown.instance, selector)
+                        roomClient.tap(instance, selector)
                     } else if (pending.put(selector, Unit) == null) {
                         try {
-                            roomClient.tap(shown.instance, selector)
+                            roomClient.tap(instance, selector)
                         } finally {
                             pending.remove(selector)
                         }
@@ -394,18 +402,18 @@ internal class RustRoot(private val lastAppearance: String) {
                 }
             }
             val typing = remember {
-                RoomTyping { selector, field, seq -> scope?.launch { roomClient.tap(shown.instance, selector, field, seq) } }
+                RoomTyping { selector, field, seq -> scope?.launch { roomClient.tap(instance, selector, field, seq) } }
             }
-            CompositionLocalProvider(LocalRoomTyping provides typing) {
+            CompositionLocalProvider(LocalRoomTyping provides typing, LocalEditorRelease provides lastSave) {
               Box {
                 RoomView(
                     room = room,
                     onTap = dispatch,
-                    onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
-                    onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
-                    onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
+                    onChange = { change -> scope?.launch { roomClient.change(instance, change) } },
+                    onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(instance, anchor, fraction) } },
+                    onCanvas = { event -> scope?.launch { roomClient.canvas(instance, event) } },
                     onDismissed = {
-                        scope?.launch { roomClient.send(shown.instance, RoomEvent(dismissed = RoomDismissed())) }
+                        scope?.launch { roomClient.send(instance, RoomEvent(dismissed = RoomDismissed())) }
                     },
                 )
                 if (pending.isNotEmpty()) {

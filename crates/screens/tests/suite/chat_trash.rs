@@ -61,7 +61,7 @@ fn chat_settings_leads_to_a_trash_that_restores_and_deletes_only_chats() {
     let kept = chat(&handle, "gift ideas");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Packing", "body": "Boots" }),
         "note",
     )["id"]

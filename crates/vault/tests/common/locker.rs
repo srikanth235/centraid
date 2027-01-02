@@ -53,6 +53,6 @@ pub fn item_id(w: &World) -> String {
 pub fn add(w: &World, item_id: &str, item_type: &str, title: &str, fields: Vec<Value>) -> Value {
     w.ok(
         "locker.add_item",
-        json!({ "item_id": item_id, "type": item_type, "title": title, "fields": fields }),
+        json!({ "id": item_id, "type": item_type, "title": title, "fields": fields }),
     )
 }

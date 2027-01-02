@@ -102,7 +102,7 @@ fn check_clean(connection: &Connection) {
 fn two_rung_climb_with_rust_steps_matches_fresh_schema_digest() {
     let sv = SpikeVault::new("spike_two_rung");
     let alice = sv.id_of("person.add", json!({ "title": "Alice" }));
-    let note = sv.id_of("note.create", json!({ "title": "First Note" }));
+    let note = sv.id_of("note.add", json!({ "title": "First Note" }));
     sv.ok(
         "note.edit",
         json!({ "id": &note, "body": "Hello migration spike" }),
@@ -196,11 +196,11 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
     let sv = SpikeVault::new("spike_entity_rebuild");
     let alice = sv.id_of("person.add", json!({ "title": "Alice" }));
     let _cal = sv.id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Work" }),
     );
     sv.ok(
-        "event.propose",
+        "event.add",
         json!({
             "title": "Review",
             "starts": "2026-12-06T10:00",
@@ -212,7 +212,7 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
         "task.add",
         json!({ "title": "Ship spike", "due": "2026-12-07" }),
     );
-    let note = sv.id_of("note.create", json!({ "title": "Rebuild Note" }));
+    let note = sv.id_of("note.add", json!({ "title": "Rebuild Note" }));
     sv.ok("note.edit", json!({ "id": &note, "body": "v1 body" }));
     sv.ok("note.edit", json!({ "id": &note, "body": "v2 body" }));
     sv.ok(
@@ -232,7 +232,7 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
         json!({
             "account_id": &account,
             "posted_on": "2026-12-06",
-            "amount_minor": -500,
+            "amount": "5.00", "flow": "out",
             "title": "Tea"
         }),
     );
@@ -242,18 +242,18 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
             "title": "Receipt",
             "blob": &doc_hash,
             "media_type": "application/pdf",
-            "home": &txn
+            "parent_id": &txn
         }),
     );
     let img_hash = store.put(b"jpeg-bytes").expect("img bytes");
     sv.ok("blob.stage", json!({ "hash": &img_hash, "size": 10 }));
     sv.ok(
         "photo.add",
-        json!({ "blob": &img_hash, "media_type": "image/jpeg", "home": &txn }),
+        json!({ "blob": &img_hash, "media_type": "image/jpeg", "parent_id": &txn }),
     );
     sv.ok(
         "locker.add_item",
-        json!({ "item_id": sv.vault.ids().next(), "type": "note", "title": "Secret", "fields": [] }),
+        json!({ "id": sv.vault.ids().next(), "type": "note", "title": "Secret", "fields": [] }),
     );
 
     let origin_id = sv.vault.ids().next();
@@ -544,7 +544,7 @@ fn populated_sqlcipher_multi_rung_drill_handles_disk_full_rollback_index_parity_
         .unwrap()
         .to_owned();
     let note = exec(
-        "note.create",
+        "note.add",
         json!({ "title": "Migration Canary", "body": "ENCRYPTED-DRILL-TOKEN alpha" }),
     )["id"]
         .as_str()
@@ -696,7 +696,7 @@ fn populated_sqlcipher_multi_rung_drill_handles_disk_full_rollback_index_parity_
             &registry,
             &Principal::owner("phone"),
             &Command::new(
-                "note.create",
+                "note.add",
                 json!({ "title": "Parity Note", "body": "PARITY-INDEX-WORD" }),
             ),
         )

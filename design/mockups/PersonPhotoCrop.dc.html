@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--chip-stone); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div style="position: absolute; left: 0; right: 0; top: 40px; bottom: 0; background: var(--surface-page); border-radius: 28px 28px 0 0; padding: 16px 16px 0; box-sizing: border-box; overflow: hidden;">
+<!-- part:Header variant="sheet" t0="Photo" t1="Use" -->
+<div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; line-height: 1.2;"><div style="font-size: 17px; font-weight: 600;" data-slot="t0">Photo</div></div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button style="height: 44px; padding: 0 18px; border-radius: 22px; border: none; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; flex-shrink: 0; white-space: nowrap;" data-slot="t1">Use</button></div></div>
+<!-- /part -->
+<div style="position: relative; height: 420px; margin-top: 14px; border-radius: 16px; overflow: hidden;"><div data-keep role="img" aria-label="Ada by the sea" style="position: absolute; left: 0; right: 0; top: 0; bottom: 0; background: linear-gradient(180deg, #CFE3F2, #E9D9C0);"><span data-keep style="position: absolute; left: 124px; top: 118px; width: 110px; height: 136px; border-radius: 50%; background: #C98F6B;"></span><span data-keep style="position: absolute; left: 110px; top: 92px; width: 138px; height: 84px; border-radius: 50% 50% 30% 30%; background: #4A3328;"></span><span data-keep style="position: absolute; left: 66px; top: 262px; width: 226px; height: 200px; border-radius: 50% 50% 0 0; background: #3F6C8A;"></span></div><span aria-hidden="true" style="position: absolute; left: 39px; top: 60px; width: 280px; height: 280px; box-sizing: border-box; border-radius: 140px; border: 2px solid var(--on-fill); box-shadow: 0 0 0 400px var(--shadow-deep);"></span></div><p style="margin: 10px 4px 0; font-size: 13px; text-align: center; color: var(--text-meta);">Drag to move, pinch to resize</p><div style="display: flex; align-items: center; justify-content: center; gap: 28px; margin-top: 26px;"><span data-keep role="img" aria-label="Ada Lindell" style="position: relative; display: block; width: 96px; height: 96px; border-radius: 48px; overflow: hidden; background: linear-gradient(180deg, #CFE3F2, #E9D9C0);"><span data-keep style="position: absolute; left: 32%; top: 24%; width: 36%; height: 40%; border-radius: 50%; background: #C98F6B;"></span><span data-keep style="position: absolute; left: 27%; top: 16%; width: 46%; height: 26%; border-radius: 50% 50% 30% 30%; background: #4A3328;"></span><span data-keep style="position: absolute; left: 14%; top: 68%; width: 72%; height: 60%; border-radius: 50% 50% 0 0; background: #3F6C8A;"></span></span><span data-keep role="img" aria-label="Ada Lindell" style="position: relative; display: block; width: 48px; height: 48px; border-radius: 24px; overflow: hidden; background: linear-gradient(180deg, #CFE3F2, #E9D9C0);"><span data-keep style="position: absolute; left: 32%; top: 24%; width: 36%; height: 40%; border-radius: 50%; background: #C98F6B;"></span><span data-keep style="position: absolute; left: 27%; top: 16%; width: 46%; height: 26%; border-radius: 50% 50% 30% 30%; background: #4A3328;"></span><span data-keep style="position: absolute; left: 14%; top: 68%; width: 72%; height: 60%; border-radius: 50% 50% 0 0; background: #3F6C8A;"></span></span><span data-keep role="img" aria-label="Ada Lindell" style="position: relative; display: block; width: 32px; height: 32px; border-radius: 16px; overflow: hidden; background: linear-gradient(180deg, #CFE3F2, #E9D9C0);"><span data-keep style="position: absolute; left: 32%; top: 24%; width: 36%; height: 40%; border-radius: 50%; background: #C98F6B;"></span><span data-keep style="position: absolute; left: 27%; top: 16%; width: 46%; height: 26%; border-radius: 50% 50% 30% 30%; background: #4A3328;"></span><span data-keep style="position: absolute; left: 14%; top: 68%; width: 72%; height: 60%; border-radius: 50% 50% 0 0; background: #3F6C8A;"></span></span></div><p style="margin: 16px 4px 0; text-align: center; font-size: 13px; line-height: 1.4; color: var(--text-meta);">The photo in Photos stays whole.</p>
+
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

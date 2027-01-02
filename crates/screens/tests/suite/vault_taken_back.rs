@@ -21,7 +21,7 @@ fn seed() -> [u8; centraid_core::SEED_BYTES] {
 
 fn note(core: &Handle, title: &str) {
     core.command(
-        "note.create",
+        "note.add",
         &serde_json::json!({ "title": title, "body": "a note" }),
         title,
     )
@@ -147,7 +147,7 @@ fn the_phone_that_made_a_vault_takes_it_back_in_place_and_goes_on_writing_to_it(
 
     let refused = core
         .command(
-            "note.create",
+            "note.add",
             &serde_json::json!({ "title": "Too late", "body": "a note" }),
             "too-late",
         )

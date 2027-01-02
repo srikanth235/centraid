@@ -125,14 +125,14 @@ fn restored(phone: &Phone, dir: &std::path::Path) -> Vault {
 fn a_list_section_is_written_read_moved_exported_and_restored() {
     let phone = Phone::new("board_sections");
     let errands = phone.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Errands" }),
     )["id"]
         .as_str()
         .expect("a list")
         .to_owned();
     let home = phone.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Home" }),
     )["id"]
         .as_str()
@@ -184,7 +184,7 @@ fn a_list_section_is_written_read_moved_exported_and_restored() {
             )
             .contains("heading")
     );
-    let note = phone.ok("note.create", json!({ "title": "Shopping" }))["id"]
+    let note = phone.ok("note.add", json!({ "title": "Shopping" }))["id"]
         .as_str()
         .expect("a note")
         .to_owned();
@@ -287,7 +287,7 @@ fn a_list_section_is_written_read_moved_exported_and_restored() {
     );
 
     // A task moved to another list leaves its section; removing a section leaves its tasks.
-    phone.ok("entity.move", json!({ "id": bananas, "parent": home }));
+    phone.ok("entity.move", json!({ "id": bananas, "parent_id": home }));
     assert_eq!(section_of(phone.rig.vault(), &bananas), None);
     phone.ok(
         "task_list.section_remove",
@@ -310,7 +310,7 @@ fn a_list_section_is_written_read_moved_exported_and_restored() {
 fn a_journal_mood_is_written_read_cleared_with_its_day_exported_and_restored() {
     let phone = Phone::new("board_mood");
     let entry = phone.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Tuesday", "body": "A walk in the park.",
                 "journal_on": "2026-03-03", "mood": " calm " }),
     )["id"]
@@ -321,7 +321,7 @@ fn a_journal_mood_is_written_read_cleared_with_its_day_exported_and_restored() {
     assert_eq!(mood(phone.rig.vault(), &entry).as_deref(), Some("calm"));
     assert!(
         phone
-            .refused("note.create", json!({ "title": "Plain", "mood": "calm" }))
+            .refused("note.add", json!({ "title": "Plain", "mood": "calm" }))
             .contains("journal entry")
     );
     assert!(
@@ -376,7 +376,7 @@ fn an_earlier_version_puts_a_section_and_a_tasks_place_in_it_back() {
     let phone = Phone::new("board_sections_undo");
     let list = |title: &str| {
         phone.ok(
-            "container.create",
+            "container.add",
             json!({ "kind": "task_list", "title": title }),
         )["id"]
             .as_str()
@@ -417,7 +417,7 @@ fn an_earlier_version_puts_a_section_and_a_tasks_place_in_it_back() {
     };
 
     // Undo of a move: back in its list and in its section.
-    phone.ok("entity.move", json!({ "id": task, "parent": home }));
+    phone.ok("entity.move", json!({ "id": task, "parent_id": home }));
     assert_eq!(section_of(&task), None);
     let seq = latest_version(phone.rig.vault(), &task);
     phone.ok("history.restore_version", json!({ "id": task, "seq": seq }));
@@ -481,7 +481,7 @@ fn an_earlier_version_puts_a_section_and_a_tasks_place_in_it_back() {
 fn undoing_a_section_removal_puts_the_heading_and_its_tasks_back() {
     let phone = Phone::new("board_section_remove_undo");
     let errands = phone.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Errands" }),
     )["id"]
         .as_str()

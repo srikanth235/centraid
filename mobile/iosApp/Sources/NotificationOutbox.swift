@@ -64,8 +64,8 @@ enum NotificationOutbox {
         var notificationID: String
         var verb: Int
         var entityID: String = ""
-        var dateID: String = ""
-        var fieldID: String = ""
+        var reminderID: String = ""
+        var snooze: String = ""
         var atMs: Int64 = 0
         var key: String = ""
         var ownerVaultId: String = ""
@@ -76,8 +76,8 @@ enum NotificationOutbox {
             case notificationID = "notification_id"
             case verb
             case entityID = "entity"
-            case dateID = "date_id"
-            case fieldID = "field_id"
+            case reminderID = "reminder_id"
+            case snooze
             case atMs = "at"
             case key
             case ownerVaultId = "owner_vault_id"
@@ -89,8 +89,8 @@ enum NotificationOutbox {
             notificationID: String,
             verb: Int,
             entityID: String = "",
-            dateID: String = "",
-            fieldID: String = "",
+            reminderID: String = "",
+            snooze: String = "",
             atMs: Int64 = 0,
             key: String = "",
             ownerVaultId: String = ""
@@ -100,8 +100,8 @@ enum NotificationOutbox {
             self.notificationID = notificationID
             self.verb = verb
             self.entityID = entityID
-            self.dateID = dateID
-            self.fieldID = fieldID
+            self.reminderID = reminderID
+            self.snooze = snooze
             self.atMs = atMs
             self.key = key.isEmpty ? pressID : key
             self.ownerVaultId = ownerVaultId
@@ -113,8 +113,8 @@ enum NotificationOutbox {
             press.id = pressID
             press.verb = protoVerb
             press.entityID = entityID
-            press.dateID = dateID
-            press.fieldID = fieldID
+            press.reminderID = reminderID
+            press.snooze = snooze
             press.atMs = atMs
             press.key = key.isEmpty ? pressID : key
             press.ownerVaultID = ownerVaultId
@@ -124,10 +124,11 @@ enum NotificationOutbox {
         static func actionName(for verb: Int) -> String {
             switch Centraid_Core_V1_NotificationVerb(rawValue: verb) {
             case .done: return "done"
-            case .snoozeHour: return "snooze"
+            case .snooze: return "snooze"
             case .open: return "open"
             case .tomorrow: return "tomorrow"
             case .undo: return "undo"
+            case .skip: return "skip"
             default: return String(verb)
             }
         }
@@ -148,8 +149,8 @@ enum NotificationOutbox {
         notificationID: String,
         verb: Int,
         entityID: String = "",
-        dateID: String = "",
-        fieldID: String = "",
+        reminderID: String = "",
+        snooze: String = "",
         ownerVaultId: String = "",
         atMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         store: NotificationOutboxStore? = nil
@@ -160,8 +161,8 @@ enum NotificationOutbox {
             notificationID: notificationID,
             verb: verb,
             entityID: entityID,
-            dateID: dateID,
-            fieldID: fieldID,
+            reminderID: reminderID,
+            snooze: snooze,
             atMs: atMs,
             key: id,
             ownerVaultId: ownerVaultId

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publish a verified Centraid Assist dataset to isolated Hugging Face repos.
 
-`centraid-datagen build` emits two self-contained repo directories:
+`datagen package` emits two self-contained repo directories:
   - <in>/train-repo/   -> srikanth235/centraid-assist-data@<tag>
   - <in>/heldout-repo/ -> srikanth235/centraid-assist-heldout@<tag>
 

@@ -3,6 +3,8 @@
 //! recovery key's sentence are Backup's, read from there, not restated.
 
 catalog! {
+    plain settings_widgets = ("Widgets","Widgets");
+    plain widget_add = ("Add as widget","Add as widget");
     plain settings_title = ("Settings", "Settings");
     plain settings_appearance = ("Appearance", "Appearance");
     plain settings_appearance_system = ("System", "System");

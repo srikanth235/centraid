@@ -35,6 +35,7 @@ pub fn kind_label(kind: &str) -> &'static str {
         "folder" => "Folder",
         "album" => "Album",
         "list" | "task_list" => "List",
+        "task_filter" => "Filter",
         "calendar" => "Calendar",
         "locker_item" => "Locker item",
         "metric" => "Metric",

@@ -1,6 +1,6 @@
 //! Shared kind-aware Move and Tag destinations for lists that select records.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{Held, cards, entity, notes};
@@ -150,7 +150,7 @@ fn counted(metas: &[entity::EntityMeta], n: usize) -> String {
 
 const TAG_FIELD: &str = "tag-field";
 const TAG_OPEN: &str = "tag-open";
-const TAG_PICK: &str = "tag-field:add:";
+pub(super) const TAG_PICK: &str = "tag-field:add:";
 
 /// The tags `ids` all wear as chips, then either the dashed add chip or, while the member is adding,
 /// the inline field with its suggestion list. `always_open` keeps the field up (a page that exists
@@ -160,30 +160,25 @@ pub fn tag_block(
     ids: &[String],
     always_open: bool,
 ) -> Result<wire::RoomBlock, String> {
-    let mut worn: Option<Vec<(String, String)>> = None;
-    let mut some: Vec<(String, String)> = Vec::new();
+    // Every selected id and each item's tag ids are unique. Count by id, keeping
+    // the first item's order for shared chips and first-seen order for the rest.
+    let mut counts = BTreeMap::new();
+    let mut tags = Vec::new();
     for id in ids {
         let rows = b
-            .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
-            .map_err(|error| error.0)?
-            .rows;
-        let mine: Vec<(String, String)> = rows.into_iter().map(|tag| (tag.id, tag.title)).collect();
-        for tag in &mine {
-            if !some.contains(tag) {
-                some.push(tag.clone());
+            .all(&notes::NOTE_TAGS, &Args::new().text("id", id))
+            .map_err(|error| error.0)?;
+        for tag in rows {
+            let count = counts.entry(tag.id.clone()).or_insert(0);
+            *count += 1;
+            if *count == 1 {
+                tags.push((tag.id, tag.title));
             }
         }
-        worn = Some(match worn {
-            None => mine,
-            Some(kept) => kept
-                .into_iter()
-                .filter(|(tag, _)| mine.iter().any(|(other, _)| other == tag))
-                .collect(),
-        });
     }
-    let worn = worn.unwrap_or_default();
-    let partial: Vec<(String, String)> =
-        some.into_iter().filter(|tag| !worn.contains(tag)).collect();
+    let (worn, partial): (Vec<_>, Vec<_>) = tags
+        .into_iter()
+        .partition(|(tag, _)| counts.get(tag) == Some(&ids.len()));
     let mut chips: Vec<wire::RoomChip> = worn
         .iter()
         .map(|(tag, title)| {
@@ -194,7 +189,7 @@ pub fn tag_block(
             );
             chip.remove_selector_id = b.sel.on(
                 format!("tag-field/{tag}/remove"),
-                Handler::Tag(format!("tag-field:remove:{title}")),
+                Handler::Tag(format!("tag-field:remove:{tag}:{title}")),
             );
             chip
         })
@@ -203,7 +198,7 @@ pub fn tag_block(
         let mut chip = blocks::chip(&format!("#{title}"), wire::RoomTone::Neutral);
         chip.selector_id = b.sel.on(
             format!("tag-field/{tag}/all"),
-            Handler::Tag(format!("tag-field:add:{title}")),
+            Handler::Tag(format!("tag-field:pick:{tag}:{title}")),
         );
         chip.icon = "Plus".to_owned();
         chips.push(chip);
@@ -261,38 +256,10 @@ pub fn tag_block(
     ))
 }
 
-/// The tags an item wears, each opening its page, for a page that only reads; none when it has none.
-pub(super) fn worn_tags(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
-    let worn = b
-        .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
-        .ok()?
-        .rows;
-    if worn.is_empty() {
-        return None;
-    }
-    let chips = worn
-        .iter()
-        .map(|tag| {
-            let mut chip = blocks::chip(&format!("#{}", tag.title), wire::RoomTone::Neutral);
-            chip.selector_id = b.sel.on(
-                format!("tag-field/{}", tag.id),
-                Handler::Open(super::tags::route(&tag.id)),
-            );
-            chip
-        })
-        .collect();
-    Some(blocks::tags(
-        &mut b.sel,
-        "tag-field",
-        chips,
-        None,
-        &crate::strings::tags::title(EN),
-    ))
-}
-
 fn typed_label(value: Option<&str>) -> String {
     value
         .unwrap_or_default()
+        .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '#' | '＃' | '﹟'))
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -301,6 +268,7 @@ fn typed_label(value: Option<&str>) -> String {
 /// The inline tag field's own events: open, Return, a picked suggestion, and close, which keeps the typed word.
 pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
     let rest = tag.strip_prefix("tag-field:")?;
+    let mut expected = None;
     let label = match rest {
         "open" => {
             e.ui.fields.reset(TAG_OPEN, "1");
@@ -313,10 +281,17 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
         }
         "return" => typed_label(e.ui.fields.value(TAG_FIELD)),
         other => {
-            if let Some(label) = other.strip_prefix("remove:") {
-                let act = Act::new("tag.remove", json!({ "ids": ids, "label": label }));
+            if let Some(pick) = other.strip_prefix("remove:") {
+                let (id, label) = pick.split_once(':')?;
+                let act = Act::new(
+                    "tag.remove",
+                    json!({ "ids": ids, "label": label, "expected_tag": id }),
+                );
                 return Some(match e.door.act(&act) {
                     Ok(done) => {
+                        if done.output.is_some_and(|output| output["removed"] == false) {
+                            return Some(Outcome::default());
+                        }
                         let said = crate::strings::fill(
                             &crate::strings::tags::removed(EN),
                             &[("tag", label)],
@@ -326,19 +301,29 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
                     Err(refused) => Outcome::refuse(&refused.0),
                 });
             }
-            other.strip_prefix("add:")?.to_owned()
+            if let Some(pick) = other.strip_prefix("pick:") {
+                let (id, label) = pick.split_once(':')?;
+                expected = Some(id);
+                label.to_owned()
+            } else {
+                other.strip_prefix("add:")?.to_owned()
+            }
         }
     };
     if label.is_empty() {
         return Some(Outcome::default());
     }
-    let act = Act::new("tag.add", json!({ "ids": ids, "label": label }));
+    let mut payload = json!({ "ids": ids, "label": label });
+    if let Some(id) = expected {
+        payload["expected_tag"] = json!(id);
+    }
+    let act = Act::new("tag.add", payload);
     Some(match e.door.act(&act) {
         Ok(done) => {
             if let Some(field) = e.ui.fields.get_mut(TAG_FIELD) {
                 field.set("");
             }
-            if rest.starts_with("add:") {
+            if expected.is_some() || rest.starts_with("add:") {
                 e.ui.fields.reset(TAG_OPEN, "0");
             }
             if done.output.is_some_and(|output| output["added"] == false) {

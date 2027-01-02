@@ -111,8 +111,9 @@ final class ShellModel: ObservableObject {
     /// the core and let Home enter the Rust restore entry. If the open fails again the damaged
     /// screen stays.
     func reopenForRestore() {
+        WidgetSession.clear()
         let directory = Self.vaultDirectory
-        var configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
+        var configuration = Self.configuration(directory)
         configuration.restoreDamaged = true
         Task.detached(priority: .userInitiated) {
             do {
@@ -130,9 +131,23 @@ final class ShellModel: ObservableObject {
         }
     }
 
+    private static func configuration(_ directory: String) -> Core.Configuration {
+        let folder = fillFolder
+        if let folder { VaultFileProtection.secure(fill: folder) }
+        return Core.Configuration(shelf: directory, devSeed: devSeedHex, fillFolder: folder?.path)
+    }
+
+    /// A UI test's copy of the vaults never becomes what this phone fills.
+    private static var fillFolder: URL? {
+        #if DEBUG
+        if uiTestRoster != nil { return nil }
+        #endif
+        return LockerFillStore.folder
+    }
+
     func openCore() {
         let directory = Self.vaultDirectory
-        let configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
+        let configuration = Self.configuration(directory)
         vaultUnopened = false
         Task.detached(priority: .userInitiated) {
             do {
@@ -143,11 +158,17 @@ final class ShellModel: ObservableObject {
                 await MainActor.run { ShellModel.shared.attach(core) }
             } catch Core.Failure.vaultDamaged {
                 NSLog("centraid: the vault is damaged")
-                await MainActor.run { ShellModel.shared.vaultDamaged = true }
+                await MainActor.run {
+                    WidgetSession.clear()
+                    ShellModel.shared.vaultDamaged = true
+                }
             } catch {
                 NotificationStartupTrace.mark(.coreOpenCompleted, succeeded: false)
                 NSLog("centraid: the core did not open: %@", String(describing: error))
-                await MainActor.run { ShellModel.shared.vaultUnopened = true }
+                await MainActor.run {
+                    WidgetSession.clear()
+                    ShellModel.shared.vaultUnopened = true
+                }
             }
         }
     }
@@ -175,9 +196,8 @@ final class ShellModel: ObservableObject {
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
+        ) { _ in
             VaultFileProtection.secure(directory: directory)
-            MainActor.assumeIsolated { self?.screens?.unloadAssistModel() }
         })
         // THE OS ASKING FOR MEMORY BACK IS THE ONLY THING THAT CLOSES A VAULT'S
         // CORE (#1025 S7-13, ruling F): the shelf closes every core but the one
@@ -296,7 +316,8 @@ final class ShellModel: ObservableObject {
     private func attach(_ core: Core) {
         NotificationStartupTrace.mark(.coreAttachStarted)
         let store = ScreenStore(core: core)
-        let roomStore = RoomStore(core: core)
+        let lockerFill = Self.fillFolder.map { LockerFill(core: core, folder: $0) }
+        let roomStore = RoomStore(core: core, lockerFill: lockerFill)
         store.onOpenRoute = { [weak self] route in self?.open(route) }
         store.onHomeAppeared = { [weak self] in
             if self?.restoreAsked == true {
@@ -305,9 +326,7 @@ final class ShellModel: ObservableObject {
             }
         }
         store.onClosed = { [weak self] instances in self?.rustClosed(instances) }
-        store.onNotificationsChanged = { [weak roomStore] in
-            Task { await roomStore?.refreshWidgetSnapshots() }
-        }
+        store.onNotificationsChanged = { WidgetSession.changed() }
         roomStore.onOpenScreenRoute = { [weak self] route in self?.open(route) }
         roomStore.onAppearanceChanged = { [weak self] scheme in
             LastAppearance.scheme = scheme
@@ -315,6 +334,7 @@ final class ShellModel: ObservableObject {
         }
         screens = store
         rooms = roomStore
+        WidgetSession.observe()
         ChatModelDownloader.shared.onProgress = { [weak roomStore] asset, done, total, waiting in
             roomStore?.reportDownloadProgress(fileName: asset.fileName, done: done, total: total, waiting: waiting)
         }
@@ -334,11 +354,12 @@ final class ShellModel: ObservableObject {
             }
             NotificationStartupTrace.mark(.storePublished)
             storeStarted = true
+            lockerFill?.say()
             let queued = queuedFacts
             queuedFacts = []
             for fact in queued { store.report(fact) }
             await Notifications.launch(core: core)
-            await roomStore.refreshWidgetSnapshots()
+            WidgetSession.changed()
             await Notifications.drain(store)
         }
     }
@@ -512,7 +533,7 @@ final class ShellModel: ObservableObject {
             Task { [weak self] in
                 guard let self, let screens = self.screens else { return }
                 await Notifications.launch(core: screens.notifyCore)
-                await self.rooms?.refreshWidgetSnapshots()
+                WidgetSession.changed()
             }
         }
     }

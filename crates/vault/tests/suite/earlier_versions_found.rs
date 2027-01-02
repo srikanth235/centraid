@@ -188,7 +188,7 @@ fn an_unchanged_body_adds_no_second_copy_and_a_renamed_title_adds_the_old_one() 
 #[test]
 fn a_restored_version_is_found_by_what_it_replaced() {
     let w = World::new("earlier-restore");
-    let folder = w.go_id("container.create", json!({"kind": "folder", "title": "F"}));
+    let folder = w.go_id("container.add", json!({"kind": "folder", "title": "F"}));
     let doc = w.vault().ids().next();
     w.vault()
         .commit(|tx| {

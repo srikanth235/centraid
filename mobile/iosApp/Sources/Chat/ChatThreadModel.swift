@@ -4,52 +4,68 @@ enum ChatMessagePart: String, Hashable {
     case question
     case editField
     case versions
-    case work
-    case answer
-    case status
-    case sources
+    case looking
+    case talk
+    case lead
+    case graph
+    case rows
+    case photos
+    case faces
+    case more
+    case add
+    case source
     case change
-    case replyChips
+    case items
+    case status
+    case note
+    case buttons
     case ended
-    case actions
 }
 
 enum ChatMessageParts {
+    /// `contracts/screens/chat-parts.json`: both phones draw these parts in this order.
     static func of(_ message: Centraid_Core_V1_RoomChatMessage) -> [ChatMessagePart] {
         if message.mine {
             var parts: [ChatMessagePart] = [message.hasEdit ? .editField : .question]
+            if !message.items.isEmpty { parts.append(.items) }
             if message.hasVersions, !message.hasEdit { parts.append(.versions) }
             return parts
         }
         var parts: [ChatMessagePart] = []
-        if message.hasWork { parts.append(.work) }
-        if !message.text.isEmpty || !message.parts.isEmpty || (message.streaming && !message.hasWork) {
-            parts.append(.answer)
-        }
+        if !message.looking.isEmpty { parts.append(.looking) }
+        if !message.parts.isEmpty { parts.append(.talk) }
+        if message.reply.hasLead { parts.append(.lead) }
         if !message.chips.isEmpty { parts.append(.status) }
-        if !message.items.isEmpty { parts.append(.sources) }
-        if message.hasChange, ChatChangeDraw.of(message.change) != .nothing { parts.append(.change) }
-        if !message.replyChips.isEmpty { parts.append(.replyChips) }
+        if !message.items.isEmpty { parts.append(.items) }
+        if message.hasChange { parts.append(.change) }
+        parts += things(message.reply)
+        if !message.reply.note.isEmpty { parts.append(.note) }
+        if !message.reply.buttons.isEmpty { parts.append(.buttons) }
         if message.hasEnded { parts.append(.ended) }
-        if !message.actions.isEmpty, !message.streaming { parts.append(.actions) }
+        return parts
+    }
+
+    private static func things(_ reply: Centraid_Core_V1_RoomChatReply) -> [ChatMessagePart] {
+        var parts: [ChatMessagePart] = []
+        if reply.hasGraph { parts.append(.graph) }
+        if !reply.rows.isEmpty { parts.append(.rows) }
+        if reply.hasPhotos { parts.append(.photos) }
+        if !reply.faces.isEmpty { parts.append(.faces) }
+        if reply.hasMore { parts.append(.more) }
+        if reply.hasAdd { parts.append(.add) }
+        if reply.hasSource { parts.append(.source) }
         return parts
     }
 }
 
-enum ChatChangeDraw: Equatable {
-    case card
-    case receipts
-    case nothing
+/// The first photo is large, up to two stand beside it and the rest share the row under it.
+struct ChatPhotoLayout {
+    let beside: Int
+    let under: Int
 
-    static func of(_ change: Centraid_Core_V1_RoomChatChange) -> ChatChangeDraw {
-        switch change.state {
-        case .proposed, .needsInput:
-            return .card
-        case .done, .undone, .notDone:
-            return change.steps.contains { !$0.receipt.isEmpty } ? .receipts : .nothing
-        case .dismissed, .unspecified, .UNRECOGNIZED:
-            return .nothing
-        }
+    init(count: Int) {
+        beside = min(max(count - 1, 0), 2)
+        under = max(count - 3, 0)
     }
 }
 
@@ -122,6 +138,9 @@ enum ChatThreadScroll {
     /// A new question lands at the top of the viewport and holds there; an answer growing follows the
     /// bottom only for a reader who went there.
     static func followsBottom(atBottom: Bool, held: Bool, streaming: Bool) -> Bool { atBottom && !held && streaming }
+
+    /// The key to the latest covers the page, so it stands only over more than a third of a page unread.
+    static func offersLatest(hidden: CGFloat, viewport: CGFloat) -> Bool { viewport > 0 && hidden > viewport / 3 }
 
     static func lastQuestionKey(_ messages: [Centraid_Core_V1_RoomChatMessage]) -> String? {
         messages.last(where: \.mine)?.key

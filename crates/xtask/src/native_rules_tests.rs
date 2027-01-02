@@ -159,12 +159,12 @@ fn a_shell_that_names_a_vault_command_is_caught_and_a_test_may() {
     write(
         &root,
         "contracts/schema/vault-commands.txt",
-        "note.create\nvault.rename\n",
+        "note.add\nvault.rename\n",
     );
     write(
         &root,
         "mobile/iosApp/Sources/Notes.swift",
-        "core.call(\"note.create\", input)\nlet utType = \"public.heic\"\n",
+        "core.call(\"note.add\", input)\nlet utType = \"public.heic\"\n",
     );
     write(
         &root,
@@ -174,12 +174,12 @@ fn a_shell_that_names_a_vault_command_is_caught_and_a_test_may() {
     write(
         &root,
         "mobile/core/src/jvmTest/kotlin/RoundTrip.kt",
-        "core.call(\"note.create\")\n",
+        "core.call(\"note.add\")\n",
     );
     let report = native_names_no_command(&root);
     let text = findings(&report);
     assert_eq!(report.findings.len(), 2, "{text}");
-    assert!(text.contains("Notes.swift:1: names the vault command \"note.create\""));
+    assert!(text.contains("Notes.swift:1: names the vault command \"note.add\""));
     assert!(text.contains("C.kt:1"));
 }
 

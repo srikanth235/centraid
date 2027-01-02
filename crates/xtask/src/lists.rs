@@ -240,6 +240,47 @@ fn render_lookups(db: &Connection) -> Result<String> {
         )?;
     }
     writeln!(out, "];")?;
+    writeln!(out, "impl Kind {{")?;
+    for (method, condition) in [
+        ("parent_kinds", "1"),
+        ("shallow_parent_kinds", "shallow = 1"),
+    ] {
+        writeln!(
+            out,
+            "#[must_use] pub const fn {method}(self) -> &'static [&'static str] {{ match self {{"
+        )?;
+        for child in column(
+            db,
+            &format!("SELECT DISTINCT kind FROM home_shape WHERE {condition} ORDER BY kind"),
+        )? {
+            let parents = column_with(
+                db,
+                &format!(
+                    "SELECT home_kind FROM home_shape WHERE kind = ?1 AND {condition} ORDER BY rowid"
+                ),
+                [&child],
+            )?;
+            writeln!(out, "Self::{} => &{parents:?},", variant(&child))?;
+        }
+        writeln!(out, "_ => &[], }} }}")?;
+    }
+    writeln!(out, "}}")?;
+    strings(
+        &mut out,
+        "PARENT_KINDS",
+        &column(
+            db,
+            "SELECT DISTINCT home_kind FROM home_shape ORDER BY home_kind",
+        )?,
+    )?;
+    strings(
+        &mut out,
+        "CONTAINER_PARENT_KINDS",
+        &column(
+            db,
+            "SELECT DISTINCT home_kind FROM home_shape WHERE kind IN (SELECT code FROM vocab WHERE domain='container_kind') ORDER BY home_kind",
+        )?,
+    )?;
     codes(
         &mut out,
         "Rel",
@@ -263,6 +304,27 @@ fn render_lookups(db: &Connection) -> Result<String> {
         "HEALTH_METRICS",
         &column(db, "SELECT code FROM health_metric ORDER BY rowid")?,
     )?;
+    strings(
+        &mut out,
+        "DAILY_HEALTH_METRICS",
+        &column(
+            db,
+            "SELECT code FROM health_metric WHERE cadence = 'total' ORDER BY rowid",
+        )?,
+    )?;
+    let mut metrics = db.prepare(
+        "SELECT code, unit, cadence = 'reading' FROM health_metric
+         WHERE has_value2 = 0 AND (cadence = 'total' OR code = 'weight_kg')
+         ORDER BY rowid",
+    )?;
+    let metrics = metrics
+        .query_map([], |row| row.try_into())?
+        .collect::<rusqlite::Result<Vec<(String, String, bool)>>>()?;
+    writeln!(out, "chat_metrics! {{ {};", metrics.len())?;
+    for (code, unit, timed) in metrics {
+        writeln!(out, "    ({code:?}, {unit:?}, {timed}),")?;
+    }
+    writeln!(out, "}}")?;
     codes(
         &mut out,
         "DeviceStore",
@@ -307,10 +369,14 @@ fn vocab(db: &Connection, out: &mut String) -> Result<()> {
         "rule_match_mode",
         "rule_scope",
         "task_anchor",
+        "task_filter_due",
+        "task_filter_sort",
     ] {
         let words = read(domain)?;
         match domain {
             "task_anchor" => codes(out, "RecurrenceAnchor", &words)?,
+            "task_filter_due" => codes(out, "FilterDue", &words)?,
+            "task_filter_sort" => codes(out, "FilterSort", &words)?,
             "event_status" => codes(out, "EventStatus", &words)?,
             "event_guest_role" => codes(out, "GuestRole", &words)?,
             "event_guest_status" => codes(out, "GuestStatus", &words)?,

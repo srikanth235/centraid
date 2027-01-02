@@ -39,6 +39,9 @@ pub fn registry() -> Registry {
         .exact(REMOVE_MODEL, || Box::new(RemoveModelConfirm::default()))
         .exact(DELETE_ALL, || Box::new(DeleteAllConfirm::default()))
         .with(Box::new(|key| {
+            if let Some(asked) = key.strip_prefix(super::chat_change::DETAIL) {
+                return super::chat_change::detail_sheet(asked);
+            }
             if let Some(id) = key
                 .strip_prefix(THREADS_FROM)
                 .filter(|id| !id.is_empty() && !id.contains('/'))
@@ -80,7 +83,7 @@ pub fn registry() -> Registry {
         }))
 }
 
-fn entity_route(kind: &str, id: &str) -> Option<String> {
+pub(super) fn entity_route(kind: &str, id: &str) -> Option<String> {
     let route = super::home::route_for_entity(kind, id);
     (route != super::shell::HOME).then_some(route)
 }
@@ -159,89 +162,38 @@ pub(super) fn app_words(app: &str) -> String {
     }
 }
 
-/// What the vault knows about a card's item that the title does not say: when a task is due, when
-/// and where an event is. Empty for a kind with nothing to add or an item that is gone.
-pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
-    use centraid_domain::apps::{calendar, reminders};
-    let args = Args::new().text("id", id);
-    match kind {
-        "task" => b
-            .run(&reminders::BY_ID, &args)
-            .ok()
-            .and_then(|page| page.rows.into_iter().next())
-            .filter(|task| task.status == "open")
-            .map(|task| {
-                let (due, timing, zone) = (
-                    task.due.as_deref(),
-                    task.due_timing.as_deref(),
-                    task.zone.as_deref(),
-                );
-                let day = super::reminders::task_due_day(due, timing, zone).unwrap_or_default();
-                let time = super::reminders::task_due_time(due, timing, zone);
-                day_and_time(b.door, &day, &clock(b.door, &time))
-            })
-            .unwrap_or_default(),
-        "event" => b
-            .run(&calendar::BY_ID, &args)
-            .ok()
-            .and_then(|page| page.rows.into_iter().next())
-            .map(|event| {
-                let when = event_when(b.door, &event);
-                match event.location.filter(|place| !place.trim().is_empty()) {
-                    Some(place) => format!("{when} · {place}"),
-                    None => when,
-                }
-            })
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
+fn event_visible(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> bool {
+    event
+        .parent_id
+        .as_deref()
+        .is_none_or(|id| !super::calendar::hidden_calendars(door).contains(id))
 }
 
-fn clock(door: &dyn Door, hhmm: &str) -> String {
-    if hhmm.is_empty() {
-        String::new()
-    } else {
-        door.time_at(hhmm)
-    }
-}
-
-fn day_and_time(door: &dyn Door, day: &str, time: &str) -> String {
-    if day.is_empty() {
-        return String::new();
-    }
-    let day = crate::kit::civil::short(EN, day, &door.today());
-    if time.is_empty() {
-        return day;
-    }
-    fill(
-        &crate::strings::shared::version_when(EN),
-        &[("day", &day), ("time", time)],
-    )
-}
-
-fn event_when(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> String {
-    let local = |value: &str| {
-        super::calendar::local_wall(door, value, &event.timing).unwrap_or_else(|| value.to_owned())
-    };
-    let start = local(&event.starts);
-    let day = start.get(..10).unwrap_or_default();
-    if event.timing == "all-day" {
-        return day_and_time(door, day, "");
-    }
-    let at = |wall: &str| clock(door, wall.get(11..16).unwrap_or_default());
-    let mut time = at(&start);
-    if let Some(end) = event.ends.as_deref().map(local)
-        && end.get(..10) == Some(day)
-        && !time.is_empty()
+pub(super) fn open_event(door: &dyn Door, id: &str) -> Outcome {
+    let event = door.reader().ok().and_then(|reader| {
+        reader
+            .run(
+                &centraid_domain::apps::calendar::BY_ID,
+                &Args::new().text("id", id),
+            )
+            .ok()?
+            .rows
+            .into_iter()
+            .next()
+    });
+    if event
+        .as_ref()
+        .is_some_and(|event| event_visible(door, event))
     {
-        time = format!("{time}–{}", at(&end));
+        Outcome::push(&super::home::route_for_entity("event", id))
+    } else {
+        Outcome::refuse(&words::event_unavailable(EN))
     }
-    day_and_time(door, day, &time)
 }
 
-/// A vault item an answer named, as a card in its app's colour.
+/// A photo or document a question attached, or a Locker item.
 pub(super) fn chat_item(
-    sel: &mut Sel,
+    b: &mut Build<'_>,
     id: &str,
     title: &str,
     meta: &str,
@@ -255,7 +207,7 @@ pub(super) fn chat_item(
         app_key: app_key.to_owned(),
         app_label,
         selector_id: entity_route(kind, entity_id)
-            .map(|route| sel.on(id.to_owned(), Handler::Open(route)))
+            .map(|route| b.sel.on(id.to_owned(), Handler::Open(route)))
             .unwrap_or_default(),
         ..wire::RoomChatItem::default()
     }
@@ -265,7 +217,7 @@ pub(crate) fn app_of_kind(kind: &str) -> (&'static str, String) {
     match kind {
         "event" | "calendar" => ("calendar", home_words::app_calendar(EN)),
         "task" | "task_list" | "list" => ("reminders", home_words::app_reminders(EN)),
-        "person" => ("people", home_words::app_people(EN)),
+        "person" | "touch" => ("people", home_words::app_people(EN)),
         "note" | "notebook" => ("notes", home_words::app_notes(EN)),
         "document" | "folder" => ("docs", home_words::app_docs(EN)),
         "photo" | "album" | "place" => ("photos", home_words::app_photos(EN)),
@@ -364,7 +316,7 @@ struct ChatRootRoom {
 impl RoomScreen for ChatRootRoom {
     fn invalidate_reads(&mut self) {
         self.assist.thread_title = None;
-        self.assist.forget_starters();
+        self.assist.forget_reads();
     }
 
     fn key(&self) -> String {
@@ -372,6 +324,9 @@ impl RoomScreen for ChatRootRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if b.door.opening() {
+            return chat_frame(b, CHAT, "", None, None).loading().build();
+        }
         let mut blocks_out = Vec::new();
         let question = b.ui.search_term().trim().to_owned();
         if !self.assist.has_live() && !question.is_empty() {
@@ -380,7 +335,7 @@ impl RoomScreen for ChatRootRoom {
                 &[("question", &question)],
             )));
         }
-        self.assist.stored_texts.clear();
+        self.assist.begin(b.door);
         blocks_out.push(thread_block(&mut self.assist, b, Vec::new(), false, None));
 
         // Saved supplies the title and the pin. A rename from the chats list invalidates it.
@@ -425,6 +380,11 @@ impl RoomScreen for ChatRootRoom {
             .unwrap_or_default()
     }
 
+    fn on_answer(&mut self, door: &dyn Door, answer: &str) {
+        let thread = self.assist.thread_id.clone();
+        self.assist.on_answer(door, thread.as_deref(), answer);
+    }
+
     fn on_assist(&mut self, e: &mut Event<'_>, event: &wire::AssistEvent) -> Option<Outcome> {
         self.assist.on_assist(e, event)
     }
@@ -452,6 +412,7 @@ fn thread_block(
         &mut b.ui.fields,
         &mut messages,
         vault_replaceable,
+        b.door,
     );
     let empty = messages.is_empty();
     let setup = assist.setup(&mut b.sel, b.door);
@@ -535,7 +496,7 @@ fn thread_hits(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
         });
     }
     let mut section = blocks::section(&mut b.sel, "search/section/rows", "").blocks(rows);
-    if b.ui.search_next().is_some() {
+    if b.ui.has_more_search_hits() {
         section = section.next_page(&mut b.sel, "search/more");
     }
     vec![section.into_block()]
@@ -1040,7 +1001,6 @@ impl ChatHistory {
         b.read(&reads::MESSAGES.decl);
         b.read(&reads::MESSAGE_CARDS.decl);
         b.read(&reads::MESSAGE_ATTACHMENTS.decl);
-        b.read(&reads::MESSAGE_APPS.decl);
         b.read(&reads::MESSAGE_STEPS.decl);
         while self.pages < wanted && (self.pages == 0 || self.earlier) {
             let end = self.messages.front().map_or(before, |m| m.ordinal);
@@ -1095,7 +1055,7 @@ struct ThreadDetailRoom {
 impl RoomScreen for ThreadDetailRoom {
     fn invalidate_reads(&mut self) {
         self.history = ChatHistory::default();
-        self.assist.forget_starters();
+        self.assist.forget_reads();
     }
 
     fn key(&self) -> String {
@@ -1166,7 +1126,7 @@ impl RoomScreen for ThreadDetailRoom {
         }
 
         let live = self.assist.has_live();
-        self.assist.stored_texts.clear();
+        self.assist.begin(b.door);
         self.reveal_targets.clear();
         let mut thread_messages = Vec::new();
         let mut last_question: Option<(&reads::MessageRow, &chat_stored::Parts)> = None;
@@ -1181,11 +1141,15 @@ impl RoomScreen for ThreadDetailRoom {
                 for (n, each) in exchange.rows.iter().enumerate() {
                     let mut message = chat_stored::message(
                         b,
-                        Some(&mut chat_stored::Reveal {
-                            shown: &self.revealed,
-                            targets: &mut self.reveal_targets,
-                        }),
-                        &mut self.assist.stored_texts,
+                        &mut chat_stored::Drawing {
+                            texts: &mut self.assist.stored_texts,
+                            replies: &mut self.assist.replies,
+                            feet: &mut self.assist.feet,
+                            reveal: Some(&mut chat_stored::Reveal {
+                                shown: &self.revealed,
+                                targets: &mut self.reveal_targets,
+                            }),
+                        },
                         each,
                         &exchange.parts,
                     );
@@ -1208,11 +1172,15 @@ impl RoomScreen for ThreadDetailRoom {
             }
             thread_messages.push(chat_stored::message(
                 b,
-                Some(&mut chat_stored::Reveal {
-                    shown: &self.revealed,
-                    targets: &mut self.reveal_targets,
-                }),
-                &mut self.assist.stored_texts,
+                &mut chat_stored::Drawing {
+                    texts: &mut self.assist.stored_texts,
+                    replies: &mut self.assist.replies,
+                    feet: &mut self.assist.feet,
+                    reveal: Some(&mut chat_stored::Reveal {
+                        shown: &self.revealed,
+                        targets: &mut self.reveal_targets,
+                    }),
+                },
                 row,
                 &self.history.parts,
             ));
@@ -1388,7 +1356,7 @@ impl RoomScreen for ThreadDetailRoom {
                     return Outcome::default();
                 };
                 if e.door
-                    .command_result("locker.mark_used", &json!({ "item_id": item_id }))
+                    .command_result("locker.mark_used", &json!({ "id": item_id }))
                     .is_err()
                 {
                     return Outcome::refuse(&crate::strings::locker::item_copy_failed(EN));
@@ -1409,11 +1377,19 @@ impl RoomScreen for ThreadDetailRoom {
             .assist
             .handle_event(e, Some(&id), last.as_deref(), tag, input)
             .unwrap_or_default();
+        if std::mem::take(&mut self.assist.rewrote) {
+            self.invalidate_reads();
+        }
         if !self.assist.has_live() && self.assist.hidden_vault == 0 && !self.assist.editing_vault()
         {
             self.vault_shown = None;
         }
         outcome
+    }
+
+    fn on_answer(&mut self, door: &dyn Door, answer: &str) {
+        let id = self.id.clone();
+        self.assist.on_answer(door, Some(&id), answer);
     }
 
     fn on_assist(&mut self, e: &mut Event<'_>, event: &wire::AssistEvent) -> Option<Outcome> {
@@ -1561,11 +1537,16 @@ fn all_thread_ids(b: &mut Build<'_>) -> Result<Vec<String>, super::door::Refused
 mod scope_tests {
     use super::*;
 
-    struct NoReader;
+    struct NoReader {
+        opening: bool,
+    }
 
     impl Door for NoReader {
         fn undo_generation(&self) -> u64 {
             0
+        }
+        fn opening(&self) -> bool {
+            self.opening
         }
         fn now_ms(&self) -> i64 {
             0
@@ -1579,6 +1560,17 @@ mod scope_tests {
     }
 
     #[test]
+    fn chat_takes_no_question_until_the_vault_is_open() {
+        let mut ui = super::super::ui::Ui::default();
+        let mut chat = ChatRootRoom {
+            assist: AssistChatState::default(),
+        };
+        let door = NoReader { opening: true };
+        let room = chat.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(matches!(room.state, Some(wire::room::State::Loading(_))));
+    }
+
+    #[test]
     fn redraw_reuses_history_and_a_failed_earlier_page_remains_retryable() {
         let mut history = ChatHistory {
             pages: 1,
@@ -1586,7 +1578,7 @@ mod scope_tests {
             ..Default::default()
         };
         let mut ui = super::super::ui::Ui::default();
-        let mut build = Build::new(&mut ui, &NoReader, 1);
+        let mut build = Build::new(&mut ui, &NoReader { opening: false }, 1);
         history.load(&mut build, "thread", i64::MAX, 1).unwrap();
         let parts = build.into_parts();
         let (reads, failed) = (parts.reads, parts.read_failed);
@@ -1594,7 +1586,7 @@ mod scope_tests {
         for table in ["message", "message_part", "entity"] {
             assert!(reads.intersects([table]));
         }
-        let mut build = Build::new(&mut ui, &NoReader, 1);
+        let mut build = Build::new(&mut ui, &NoReader { opening: false }, 1);
         assert!(history.load(&mut build, "thread", i64::MAX, 2).is_err());
         assert_eq!(history.pages, 1);
         assert!(history.earlier);

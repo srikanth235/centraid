@@ -230,7 +230,7 @@ fn a_task_is_refused_what_a_sentence_says_and_the_database_holds_too() {
             "alert.snooze",
             json!({ "entity_id": id, "until": "2099-03-02T10:00:00Z" })
         )
-        .contains("no reminder")
+        .contains("has no alert to snooze")
     );
     // A task made with the id of another is refused, and an edit of a note is.
     assert!(
@@ -272,18 +272,18 @@ fn a_task_is_made_in_a_task_list_or_under_a_task_and_moved_by_entity_move() {
             .contains("That task can’t go inside a note.")
     );
     // The one verb that moves it: a task to another task list, under a task, to the top level.
-    w.ok("entity.move", json!({ "id": in_list, "parent": garden }));
+    w.ok("entity.move", json!({ "id": in_list, "parent_id": garden }));
     assert_eq!(parent_of(&w, &in_list).as_deref(), Some(garden.as_str()));
-    w.ok("entity.move", json!({ "id": loose, "parent": in_list }));
+    w.ok("entity.move", json!({ "id": loose, "parent_id": in_list }));
     assert_eq!(
         w.one::<String>("SELECT parent_kind FROM entity WHERE id = ?1", &[&loose]),
         "task"
     );
-    w.ok("entity.move", json!({ "id": loose, "parent": null }));
+    w.ok("entity.move", json!({ "id": loose, "parent_id": null }));
     assert_eq!(parent_of(&w, &loose), None);
     // Never inside itself or below itself.
     assert!(
-        w.refused("entity.move", json!({ "id": in_other, "parent": sub }))
+        w.refused("entity.move", json!({ "id": in_other, "parent_id": sub }))
             .contains("subtask")
     );
     assert!(
@@ -291,12 +291,15 @@ fn a_task_is_made_in_a_task_list_or_under_a_task_and_moved_by_entity_move() {
             .contains("“Stamps” is already a subtask, so it can’t have subtasks.")
     );
     assert!(
-        w.refused("entity.move", json!({ "id": in_other, "parent": in_list }))
-            .contains("A reminder with subtasks can’t become a subtask.")
+        w.refused(
+            "entity.move",
+            json!({ "id": in_other, "parent_id": in_list })
+        )
+        .contains("A reminder with subtasks can’t become a subtask.")
     );
     // A task cannot be moved to a note either.
     assert!(
-        w.refused("entity.move", json!({ "id": loose, "parent": note }))
+        w.refused("entity.move", json!({ "id": loose, "parent_id": note }))
             .contains("That task can’t go inside a note.")
     );
     // The old per-kind verbs are gone: organising is order and repeat measure only.
@@ -792,6 +795,107 @@ fn a_successor_is_one_step_on_in_the_form_its_due_has_and_a_series_that_ran_out_
 }
 
 #[test]
+fn a_repeat_counted_from_the_day_it_is_done_takes_whole_intervals_and_keeps_its_time() {
+    let w = World::new("task_from_done");
+    let now = w.vault().clock().now_text();
+    let today = &now[..10];
+    let step = |days: i64| {
+        centraid_vault::time::zone::wall_iso(
+            centraid_vault::time::zone::add_wall_days(
+                centraid_vault::time::zone::parse_wall_iso(today).unwrap(),
+                days,
+            ),
+            false,
+        )
+    };
+    for (due, rule, next) in [
+        ("2025-06-01", "FREQ=WEEKLY", step(7)),
+        (
+            "2025-06-01T18:30",
+            "FREQ=DAILY;INTERVAL=10",
+            format!("{}T18:30", step(10)),
+        ),
+        (
+            "2030-06-01T07:00",
+            "FREQ=WEEKLY;INTERVAL=2",
+            format!("{}T07:00", step(14)),
+        ),
+    ] {
+        let id = task(
+            &w,
+            json!({ "title": "Water", "due": due, "rule": rule, "anchor": "completion" }),
+        );
+        let done = w.ok("task.complete", json!({ "id": id }));
+        assert_eq!(done["next_due"], next, "{due} {rule}");
+        let next_id = done["next_id"].as_str().unwrap();
+        assert_eq!(
+            w.one::<String>("SELECT anchor FROM task WHERE id = ?1", &[next_id]),
+            "completion"
+        );
+    }
+    let id = task(
+        &w,
+        json!({ "title": "Gym", "due": "2026-03-02", "rule": "FREQ=WEEKLY;BYDAY=MO" }),
+    );
+    let said = w.refused("task.edit", json!({ "id": id, "anchor": "completion" }));
+    assert!(said.contains("can’t name weekdays"), "{said}");
+    w.ok(
+        "task.edit",
+        json!({ "id": id, "rule": "FREQ=WEEKLY", "anchor": "completion" }),
+    );
+    let said = w.refused(
+        "task.edit",
+        json!({ "id": id, "rule": "FREQ=WEEKLY;BYDAY=TU" }),
+    );
+    assert!(said.contains("can’t name weekdays"), "{said}");
+}
+
+#[test]
+fn a_repeat_with_an_end_stops_after_its_count_whichever_day_it_counts_from() {
+    let w = World::new("task_count");
+    for (rule, anchor, due) in [
+        ("FREQ=WEEKLY;COUNT=3;BYDAY=MO,TH", "scheduled", "2026-03-02"),
+        ("FREQ=WEEKLY;COUNT=3", "completion", "2026-03-02"),
+        ("FREQ=DAILY;COUNT=3", "scheduled", "2020-01-01T09:00"),
+        (
+            "FREQ=MONTHLY;COUNT=3;BYMONTHDAY=1",
+            "scheduled",
+            "2026-03-01",
+        ),
+    ] {
+        let mut id = task(
+            &w,
+            json!({ "title": "Count", "due": due, "rule": rule, "anchor": anchor }),
+        );
+        let mut done = 1;
+        while let Some(next) = w.ok("task.complete", json!({ "id": id }))["next_id"].as_str() {
+            next.clone_into(&mut id);
+            done += 1;
+            assert!(done <= 3, "{rule} went past its count");
+        }
+        assert_eq!(done, 3, "{rule}");
+    }
+    let first = task(
+        &w,
+        json!({ "title": "Undo", "due": "2026-03-02", "rule": "FREQ=DAILY;COUNT=2" }),
+    );
+    let made = w.ok("task.complete", json!({ "id": first }));
+    w.ok("task.reopen", json!({ "id": first }));
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT count(*) FROM entity WHERE id = ?1",
+            &[made["next_id"].as_str().unwrap()]
+        ),
+        0
+    );
+    assert_eq!(
+        w.ok("task.complete", json!({ "id": first }))["next_due"],
+        "2026-03-03",
+        "a completion taken back spends nothing of the count"
+    );
+}
+
+#[test]
 fn repeating_task_completion_decrements_count_and_clones_subtasks_and_links() {
     let w = World {
         scratch: common::Scratch::founded_with_blobs("task_repeat_subtasks").expect("a vault"),
@@ -918,8 +1022,15 @@ fn a_snooze_moves_the_alert_and_not_the_due_and_an_edit_of_the_due_ends_it() {
     );
     assert_eq!(
         fires(&w, &id),
-        [(0, "fixed".to_owned(), "2099-03-02T11:30:00.000Z".to_owned())],
-        "the task's one alert, on its smallest lead"
+        [
+            (0, "fixed".to_owned(), "2026-03-02T10:00:00.000Z".to_owned()),
+            (
+                60,
+                "fixed".to_owned(),
+                "2099-03-02T11:30:00.000Z".to_owned()
+            )
+        ],
+        "the alert that rings next moves, and the other stays"
     );
     assert_eq!(
         due(&w, &id).0.as_deref(),
@@ -1500,6 +1611,83 @@ fn a_stale_save_of_a_task_is_refused_and_a_fresh_one_answers_the_next_revision()
     assert!(sentence.contains("changed somewhere else"), "{sentence}");
 }
 
+#[test]
+fn a_combined_task_edit_has_one_revision_and_undo_restores_the_original_alerts() {
+    let w = World::new("task_edit_undo");
+    let home = w.container("task_list", "Home");
+    let work = w.container("task_list", "Work");
+    let id = task(
+        &w,
+        json!({"title":"Rent","parent_id":home,"due":"2026-03-09T12:00","reminders":[60,1440]}),
+    );
+    let before = fires(&w, &id);
+    assert_eq!(before.len(), 2);
+    let saved = w.ok("task.edit",json!({"id":id,"title":"Deposit","parent_id":work,"starred":true,"expected_rev":0,"due":"2026-03-10T09:00","reminders":[0]}));
+    assert_eq!(saved["rev"], 1);
+    assert_eq!(versions(&w, &id), 1);
+    assert_eq!(parent_of(&w, &id), Some(work.clone()));
+    assert_eq!(leads(&w, &id), [0]);
+    assert_eq!(fires(&w, &id).len(), 1);
+    let undo =
+        json!({"items":[{"id":id,"seq":1,"expected_rev":1}],"task_star":saved["task_star_undo"]});
+    let starred = || {
+        w.one::<bool>(
+            "SELECT starred_at IS NOT NULL FROM entity WHERE id = ?1",
+            &[&id],
+        )
+    };
+    w.refused(
+        "task.edit",
+        json!({"id":id,"expected_rev":0,"parent_id":null,"starred":false}),
+    );
+    assert!(starred());
+    assert_eq!(parent_of(&w, &id), Some(work));
+    w.ok("history.restore_many", undo.clone());
+    assert_eq!(parent_of(&w, &id), Some(home));
+    assert!(!starred());
+    assert_eq!(fires(&w, &id), before);
+    assert_eq!(versions(&w, &id), 0);
+    w.refused("history.restore_many", undo);
+}
+
+#[test]
+fn a_newer_edit_or_star_change_refuses_the_entire_reminder_undo() {
+    for change in ["star", "star_again", "title"] {
+        let w = World::new("task_undo_changed");
+        let id = task(&w, json!({"title":"Rent"}));
+        let saved = w.ok(
+            "task.edit",
+            json!({"id":id,"title":"Deposit","starred":true,"expected_rev":0}),
+        );
+        let undo = json!({"items":[{"id":id,"seq":1,"expected_rev":1}],"task_star":saved["task_star_undo"]});
+        if change == "title" {
+            w.ok("task.edit", json!({"id":id,"title":"Later"}));
+        } else {
+            w.ok("flag.clear", json!({"id":id,"flag":"starred"}));
+            if change == "star_again" {
+                w.scratch.clock.advance_ms(60_000);
+                w.ok("flag.set", json!({"id":id,"flag":"starred"}));
+            }
+        }
+        w.refused("history.restore_many", undo);
+        assert_eq!(
+            w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
+            if change == "title" {
+                "Later"
+            } else {
+                "Deposit"
+            }
+        );
+        assert_eq!(
+            w.one::<bool>(
+                "SELECT starred_at IS NOT NULL FROM entity WHERE id = ?1",
+                &[&id]
+            ),
+            change != "star"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // 8. The words the code reads are the checks the file holds
 // ---------------------------------------------------------------------------------------------
@@ -1691,4 +1879,23 @@ fn reminders_added_within_one_second_each_have_a_place_a_drag_can_go_between() {
     };
     let (first, second) = (place("Milk"), place("Bread"));
     assert!(first < second, "{first} {second}");
+}
+
+#[test]
+fn a_reminder_with_a_trashed_subtask_refuses_to_nest_without_losing_the_child() {
+    let w = World::new("task_trashed_child");
+    let parent = task(&w, json!({"title": "Pack"}));
+    let child = task(&w, json!({"title": "Shoes", "parent_id": parent}));
+    let other = task(&w, json!({"title": "Trip"}));
+    w.ok("entity.trash", json!({"id": child}));
+    assert!(
+        w.refused("entity.move", json!({"id":parent,"parent_id":other}))
+            .contains("subtask")
+    );
+    w.ok("entity.restore", json!({"id":child}));
+    assert_eq!(parent_of(&w, &child), Some(parent.clone()));
+    w.ok("entity.trash", json!({"id":child}));
+    w.ok("entity.purge", json!({"id":child}));
+    w.ok("entity.move", json!({"id":parent,"parent_id":other}));
+    assert_eq!(parent_of(&w, &parent), Some(other));
 }

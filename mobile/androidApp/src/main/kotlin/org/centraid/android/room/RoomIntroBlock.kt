@@ -13,13 +13,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomIntro
 import centraid.core.v1.RoomIntroPoint
@@ -32,56 +41,80 @@ import org.centraid.android.kit.InkButton
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.navigationFootPadding
 
-private val MARK_SIZE = 72.dp
+private class IntroSpacing(
+    val mark: Dp,
+    val top: Dp,
+    val title: Dp,
+    val body: Dp,
+    val card: Dp,
+    val point: Dp,
+    val foot: Dp,
+    val verb: Dp,
+    val bottom: Dp,
+)
+
+private val ROOMY = IntroSpacing(mark = 72.dp, top = 24.dp, title = 22.dp, body = 10.dp, card = 30.dp, point = 13.dp, foot = 32.dp, verb = 10.dp, bottom = 24.dp)
+private val COMPACT = IntroSpacing(mark = 56.dp, top = 16.dp, title = 16.dp, body = 8.dp, card = 20.dp, point = 9.dp, foot = 16.dp, verb = 4.dp, bottom = 0.dp)
+
 private val POINT_GLYPH = 30.dp
 
 /** A whole first page (`PartIntro`): mark, title, sentence, points in one card, and the pill with its quiet verb at the foot. */
 @Composable
 internal fun RoomIntroBlock(intro: RoomIntro, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
+    var overflows by remember(LocalConfiguration.current) { mutableStateOf(false) }
+    val spacing = if (overflows) COMPACT else ROOMY
+    val scroll = rememberScrollState()
+    LaunchedEffect(scroll.maxValue) {
+        if (scroll.maxValue in 1 until Int.MAX_VALUE) overflows = true
+    }
     Column(
         modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 24.dp)
+            .navigationFootPadding()
+            .padding(start = 24.dp, end = 24.dp, top = spacing.top, bottom = spacing.bottom)
             .testTag("block-intro"),
         horizontalAlignment = Alignment.Start,
     ) {
-        Box(
-            Modifier
-                .launchTarget(hidden = true)
-                .semantics { contentDescription = "Centraid" },
-        ) {
-            CentraidMark(size = MARK_SIZE)
-        }
-        Text(
-            intro.title,
-            style = kitTextStyle(KitType.Title),
-            color = Surface.ink,
-            modifier = Modifier
-                .padding(top = 22.dp)
-                .semantics { heading() },
-        )
-        if (intro.body.isNotEmpty()) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
+            Box(
+                Modifier
+                    .launchTarget(hidden = true)
+                    .semantics { contentDescription = "Centraid" },
+            ) {
+                CentraidMark(size = spacing.mark)
+            }
             Text(
-                intro.body,
-                style = kitTextStyle(KitType.Row),
-                color = Surface.body,
-                modifier = Modifier.padding(top = 10.dp),
+                intro.title,
+                style = kitTextStyle(KitType.Title),
+                color = Surface.ink,
+                modifier = Modifier
+                    .padding(top = spacing.title)
+                    .semantics { heading() },
             )
-        }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 30.dp)
-                .kitBorderedCard(),
-        ) {
-            intro.points.forEachIndexed { at, point ->
-                if (at > 0) RoomHairline(startIndent = POINT_INDENT)
-                IntroPoint(point)
+            if (intro.body.isNotEmpty()) {
+                Text(
+                    intro.body,
+                    style = kitTextStyle(KitType.Row),
+                    color = Surface.body,
+                    modifier = Modifier.padding(top = spacing.body),
+                )
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = spacing.card)
+                    .kitBorderedCard(),
+            ) {
+                intro.points.forEachIndexed { at, point ->
+                    if (at > 0) RoomHairline(startIndent = POINT_INDENT)
+                    val page = intro.primary?.selector_id?.substringBeforeLast('/') ?: "intro"
+                    IntroPoint(point, spacing.point, Modifier.testTag("$page/point/$at"))
+                }
             }
         }
-        Spacer(Modifier.height(32.dp))
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(spacing.foot))
         intro.primary?.let { action ->
             InkButton(
                 label = action.label,
@@ -93,7 +126,7 @@ internal fun RoomIntroBlock(intro: RoomIntro, onTap: (String) -> Unit, modifier:
         intro.secondary?.let { action ->
             Box(
                 Modifier
-                    .padding(top = 10.dp)
+                    .padding(top = spacing.verb)
                     .fillMaxWidth()
                     .heightIn(min = 44.dp)
                     .clickable { onTap(action.selector_id) }
@@ -113,9 +146,9 @@ internal fun RoomIntroBlock(intro: RoomIntro, onTap: (String) -> Unit, modifier:
 private val POINT_INDENT = 60.dp
 
 @Composable
-private fun IntroPoint(point: RoomIntroPoint) {
+private fun IntroPoint(point: RoomIntroPoint, vertical: Dp, modifier: Modifier) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = vertical),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -61,6 +61,38 @@ final class StatusLineDismissActionTests: XCTestCase {
         return status
     }
 
+    func testRoomMessagesAndLocalNoticesShareFieldsButRouteActionsIndependently() {
+        var line = Centraid_Core_V1_RoomStatusLine.with {
+            $0.sentence = "Unable to read file"
+            $0.refused = true
+            $0.actionLabel = "Retry"
+            $0.actionSelectorID = "docs/retry"
+            $0.seq = 42
+        }
+        var calls: [String] = []
+        let room = StatusLineView(roomStatus: line) { calls.append($0) }
+        XCTAssertEqual(room.status.sentence, line.sentence)
+        XCTAssertEqual(room.status.actionLabel, line.actionLabel)
+        XCTAssertTrue(room.status.refused)
+        XCTAssertEqual(room.status.seq, 42)
+        XCTAssertEqual(room.identifier, "docs/retry")
+        XCTAssertNil(room.onDismiss)
+        room.onAct?()
+
+        let notice = StatusLineView(notice: line) { calls.append("dismiss") }
+        XCTAssertEqual(notice.status, room.status)
+        XCTAssertEqual(notice.identifier, "status-dismiss")
+        notice.onAct?()
+        notice.onDismiss?()
+        XCTAssertEqual(calls, ["docs/retry", "dismiss", "dismiss"])
+
+        line.actionSelectorID = ""
+        line.kind = .done
+        let passive = StatusLineView(roomStatus: line) { _ in XCTFail("A passive message cannot dispatch") }
+        XCTAssertEqual(passive.status.kind, .done)
+        XCTAssertNil(passive.onAct)
+    }
+
     func testADoneLineARefusalAndAProgressLineAllOfferDismiss() {
         XCTAssertTrue(customActionNames(of: line(.done)).contains(KitWords.DISMISS))
         XCTAssertTrue(customActionNames(of: line(.unspecified, refused: true)).contains(KitWords.DISMISS))

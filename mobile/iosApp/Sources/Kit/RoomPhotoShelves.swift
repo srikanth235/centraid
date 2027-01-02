@@ -14,7 +14,7 @@ struct RoomPhotoShelvesBlock: View {
     private static let side: CGFloat = 150
 
     private var refs: [String] {
-        shelves.shelves.compactMap { $0.hasCover ? $0.cover.ref : nil }.filter(RoomStore.isOpaquePhotoReference)
+        shelves.shelves.compactMap { $0.hasCover ? $0.cover.ref : nil }.filter(PhotoContentLocation.isOpaque)
     }
 
     var body: some View {
@@ -102,12 +102,12 @@ private struct RoomPhotoShelfCard: View {
     let action: () -> Void
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
+        Surface.cardShape
     }
 
     @ViewBuilder private var face: some View {
         if let location {
-            ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: side ?? 360)
+            ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, videoMediaType: location.videoMediaType, targetEdge: side ?? 360)
         } else {
             CentraidIconView(iconKey: shelf.glyph.icon, tint: AppAccent(shelf.glyph.hueKey).text, size: 28)
         }

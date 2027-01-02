@@ -4,7 +4,7 @@
 
 use crate::common;
 
-use centraid_vault::commands::Registry;
+use centraid_vault::commands::{Registry, money};
 use centraid_vault::{Command, CommandStatus, Principal};
 use serde_json::{Value, json};
 
@@ -75,13 +75,25 @@ impl World {
         words: &str,
         line: Value,
     ) -> String {
+        let currency = self
+            .scratch
+            .vault
+            .read(|connection| {
+                Ok(connection.query_row(
+                    "SELECT currency FROM account WHERE id = ?1",
+                    [centraid_vault::id::parse_id_bytes(account)?],
+                    common::first_column::<String>,
+                )?)
+            })
+            .expect("the statement account's currency");
         self.ok(
             "follow.statement",
             json!({
                 "origin": { "ref": account, "label": "Bank", "fills": account },
                 "records": [{
                     "external_id": external,
-                    "fields": { "title": words, "posted_on": day, "amount_minor": amount,
+                    "fields": { "title": words, "posted_on": day,
+                                "amount": money::magnitude(amount, &currency), "flow": money::flow(amount),
                                 "line": line }
                 }],
             }),
@@ -214,6 +226,15 @@ fn a_header_then_one_row_per_transaction_with_plain_decimal_amounts() {
     assert_eq!(by_payee("FEE")[6], "-0.05");
     assert_eq!(by_payee("RAMEN")[6], "-1200");
     assert_eq!(by_payee("RAMEN")[7], "JPY");
+    let (_, data) = w.ledger_json(json!({}));
+    let line = data["txns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["account_id"] == yen)
+        .expect("yen line");
+    assert_eq!(line["amount"], "1200");
+    assert_eq!(line["flow"], "out");
     // Oldest first, as a statement reads.
     assert_eq!(rows[1][3], "PAYROLL");
 }
@@ -273,7 +294,7 @@ fn a_trashed_transaction_is_not_in_the_file_and_the_count_says_so() {
     let (out, text) = w.file(json!({}));
     assert_eq!(out["count"], 1);
     assert!(text.contains("KEEP") && !text.contains("GONE"));
-    let (out, _) = w.file(json!({ "transaction_id": gone }));
+    let (out, _) = w.file(json!({ "txn_id": gone }));
     assert_eq!(out["count"], 0);
 }
 
@@ -284,12 +305,12 @@ fn a_hand_line_a_split_and_a_foreign_purchase_are_written_with_where_they_came_f
     w.line(&account, "k", "2026-06-01", -100, "BANK LINE");
     let split = w.id(
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-06-02", "amount_minor": -1_000,
+        json!({ "account_id": account, "posted_on": "2026-06-02", "amount": "10.00", "flow": "out",
                 "title": "Costco", "memo": "big shop, \"bulk\"",
                 "splits": [
-                    { "category_id": "category:food.groceries", "amount_minor": -700 },
-                    { "category_id": "category:shopping.general", "amount_minor": -300 } ],
-                "original_amount_minor": -900, "original_currency": "EUR" }),
+                    { "category_id": "category:food.groceries", "amount": "7.00", "flow": "out"},
+                    { "category_id": "category:shopping.general", "amount": "3.00", "flow": "out"} ],
+                "original_amount": "9.00", "original_currency": "EUR" }),
     );
     let (_, text) = w.file(json!({}));
     let rows = records(&text);
@@ -330,7 +351,7 @@ fn one_transaction_is_named_for_its_payee_and_day_and_writes_nothing() {
     w.line(&account, "x", "2026-08-01", -100, "OTHER");
     let line = w.line(&account, "y", "2026-08-09", -2599, "Bookshop / Main");
     let before = w.writes();
-    let (out, text) = w.file(json!({ "transaction_id": line }));
+    let (out, text) = w.file(json!({ "txn_id": line }));
     assert_eq!(out["name"], "Bookshop - Main 2026-08-09.csv");
     assert_eq!(out["count"], 1);
     let rows = records(&text);
@@ -355,12 +376,12 @@ fn value_date_check_number_and_category_hierarchy_export_cleanly() {
             "account_id": account,
             "posted_on": "2026-09-02",
             "value_date": "2026-09-01",
-            "amount_minor": -4500,
+            "amount": "45.00", "flow": "out",
             "title": "Landlord",
             "check_number": "1088",
             "splits": [
-                { "category_id": nested, "amount_minor": -3000 },
-                { "category_id": top, "amount_minor": -1500 }
+                { "category_id": nested, "amount": "30.00", "flow": "out"},
+                { "category_id": top, "amount": "15.00", "flow": "out"}
             ]
         }),
     );
@@ -383,7 +404,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
             "title": "Everyday Checking",
             "type": "checking",
             "currency": "USD",
-            "opening_minor": 50_000,
+            "opening": "500.00",
             "opening_on": "2026-01-01",
             "on_budget": true,
             "external_ref": "ACCT-001"
@@ -410,7 +431,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
             "title": "Euro Savings",
             "type": "savings",
             "currency": "EUR",
-            "opening_minor": 0,
+            "opening": "0.00",
             "on_budget": false
         }),
     );
@@ -435,7 +456,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
             "month": "2026-03",
             "category_id": travel_group,
             "currency": "USD",
-            "amount_minor": 100_000,
+            "amount": "1000.00",
             "carry": true
         }),
     );
@@ -445,14 +466,14 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
             "month": "2026-03",
             "category_id": travel_group,
             "currency": "EUR",
-            "amount_minor": 50_000,
+            "amount": "500.00",
             "carry": false
         }),
     );
 
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": checking, "day": "2026-03-31", "balance_minor": 42_500 }),
+        "checkpoint.add",
+        json!({ "account_id": checking, "day": "2026-03-31", "balance": "425.00"}),
     );
 
     let txn_rule = w.id(
@@ -460,10 +481,10 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         json!({
             "scope": "txn",
             "enabled": true,
-            "match": "contains",
-            "text": "COFFEE",
-            "min": 100,
-            "max": 5_000,
+            "match_mode": "contains",
+            "match_text": "COFFEE",
+            "min": "1.00",
+            "max": "50.00",
             "account_id": checking,
             "category_id": "category:food.dining",
             "display_name": "Coffee Shop",
@@ -475,8 +496,8 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         "rule.add",
         json!({
             "scope": "note",
-            "match": "contains",
-            "text": "DRAFT",
+            "match_mode": "contains",
+            "match_text": "DRAFT",
             "action_json": { "tag": "wip" }
         }),
     );
@@ -500,17 +521,17 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
             "account_id": checking,
             "posted_on": "2026-03-15",
             "value_date": "2026-03-14",
-            "amount_minor": -12_000,
+            "amount": "120.00", "flow": "out",
             "title": "Airline & Hotel",
             "memo": "conference trip",
             "check_number": "1088",
-            "original_amount_minor": -11_000,
+            "original_amount": "110.00",
             "original_currency": "EUR",
             "arrived_via": "csv",
             "arrived_label": "bank.csv",
             "splits": [
-                { "category_id": flights_cat, "amount_minor": -8_000, "memo": "ticket" },
-                { "category_id": travel_group, "amount_minor": -4_000 }
+                { "category_id": flights_cat, "amount": "80.00", "flow": "out", "memo": "ticket" },
+                { "category_id": travel_group, "amount": "40.00", "flow": "out"}
             ]
         }),
     );
@@ -522,7 +543,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         json!({
             "account_id": checking,
             "posted_on": "2026-03-20",
-            "amount_minor": -10_000,
+            "amount": "100.00", "flow": "out",
             "title": "Transfer out"
         }),
     );
@@ -531,7 +552,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         json!({
             "account_id": savings,
             "posted_on": "2026-03-20",
-            "amount_minor": 9_200,
+            "amount": "92.00", "flow": "in",
             "title": "Transfer in"
         }),
     );
@@ -566,7 +587,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(chk["title"], "Everyday Checking");
     assert_eq!(chk["type"], "checking");
     assert_eq!(chk["currency"], "USD");
-    assert_eq!(chk["opening_minor"], 50_000);
+    assert_eq!(chk["opening"], "500.00");
     assert_eq!(chk["opening_on"], "2026-01-01");
     assert_eq!(chk["on_budget"], true);
     assert_eq!(chk["archived_at"], Value::Null);
@@ -613,14 +634,14 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         b["category_id"] == travel_group
             && b["month"] == "2026-03"
             && b["currency"] == "USD"
-            && b["amount_minor"] == 100_000
+            && b["amount"] == "1000.00"
             && b["carry"] == true
     }));
     assert!(budgets.iter().any(|b| {
         b["category_id"] == travel_group
             && b["month"] == "2026-03"
             && b["currency"] == "EUR"
-            && b["amount_minor"] == 50_000
+            && b["amount"] == "500.00"
             && b["carry"] == false
     }));
 
@@ -628,7 +649,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(checkpoints.len(), 1);
     assert_eq!(checkpoints[0]["account_id"], checking);
     assert_eq!(checkpoints[0]["day"], "2026-03-31");
-    assert_eq!(checkpoints[0]["balance_minor"], 42_500);
+    assert_eq!(checkpoints[0]["balance"], "425.00");
 
     let rules = doc["rules"].as_array().expect("rules");
     assert_eq!(rules.len(), 1);
@@ -637,15 +658,16 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(rules[0]["enabled"], true);
     assert_eq!(rules[0]["match_mode"], "contains");
     assert_eq!(rules[0]["match_text"], "COFFEE");
-    assert_eq!(rules[0]["min_minor"], 100);
-    assert_eq!(rules[0]["max_minor"], 5_000);
+    assert_eq!(rules[0]["min"], "1.00");
+    assert_eq!(rules[0]["max"], "50.00");
+    assert_eq!(rules[0]["amount_currency"], "USD");
     assert_eq!(rules[0]["account_id"], checking);
     assert_eq!(rules[0]["category_id"], "category:food.dining");
     assert_eq!(rules[0]["display_name"], "Coffee Shop");
     assert_eq!(rules[0]["action_json"], json!({ "tag": "caffeine" }));
     assert_eq!(rules[0]["position"], 1.5);
 
-    let txns = doc["transactions"].as_array().expect("transactions");
+    let txns = doc["txns"].as_array().expect("txns");
     assert_eq!(txns.len(), 4);
     let stmt = txns
         .iter()
@@ -666,13 +688,14 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(split["value_date"], "2026-03-14");
     assert_eq!(split["payee"], "Airline & Hotel");
     assert_eq!(split["stated_description"], Value::Null);
-    assert_eq!(split["amount_minor"], -12_000);
+    assert_eq!(split["amount"], "120.00");
+    assert_eq!(split["flow"], "out");
     assert_eq!(split["currency"], "USD");
     assert_eq!(split["status"], "posted");
     assert_eq!(split["entered"], "hand");
     assert_eq!(split["memo"], "conference trip");
     assert_eq!(split["check_number"], "1088");
-    assert_eq!(split["original_amount_minor"], -11_000);
+    assert_eq!(split["original_amount"], "110.00");
     assert_eq!(split["original_currency"], "EUR");
     assert_eq!(split["arrived_via"], "csv");
     assert_eq!(split["arrived_label"], "bank.csv");
@@ -681,8 +704,8 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(
         split["splits"],
         json!([
-            { "position": 1.0, "category_id": flights_cat, "amount_minor": -8_000, "memo": "ticket" },
-            { "position": 2.0, "category_id": travel_group, "amount_minor": -4_000, "memo": null }
+            { "position": 1.0, "category_id": flights_cat, "amount": "80.00", "flow": "out", "memo": "ticket" },
+            { "position": 2.0, "category_id": travel_group, "amount": "40.00", "flow": "out", "memo": null }
         ])
     );
 
@@ -701,29 +724,29 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
     let trashed_acct = w.account("Closed", "USD");
 
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": one, "day": "2026-04-01", "balance_minor": 1_000 }),
+        "checkpoint.add",
+        json!({ "account_id": one, "day": "2026-04-01", "balance": "10.00"}),
     );
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": two, "day": "2026-04-01", "balance_minor": 2_000 }),
+        "checkpoint.add",
+        json!({ "account_id": two, "day": "2026-04-01", "balance": "20.00"}),
     );
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": trashed_acct, "day": "2026-04-01", "balance_minor": 3_000 }),
+        "checkpoint.add",
+        json!({ "account_id": trashed_acct, "day": "2026-04-01", "balance": "30.00"}),
     );
 
     let global_rule = w.id(
         "rule.add",
-        json!({ "match": "contains", "text": "GLOBAL", "category_id": "category:food.dining" }),
+        json!({ "match_mode": "contains", "match_text": "GLOBAL", "category_id": "category:food.dining" }),
     );
     let one_rule = w.id(
         "rule.add",
-        json!({ "match": "contains", "text": "ONE", "account_id": one, "category_id": "category:food.dining" }),
+        json!({ "match_mode": "contains", "match_text": "ONE", "account_id": one, "category_id": "category:food.dining" }),
     );
     let two_rule = w.id(
         "rule.add",
-        json!({ "match": "contains", "text": "TWO", "account_id": two, "category_id": "category:food.dining" }),
+        json!({ "match_mode": "contains", "match_text": "TWO", "account_id": two, "category_id": "category:food.dining" }),
     );
 
     let keep_one = w.line(&one, "k1", "2026-04-02", -500, "KEEP ONE");
@@ -745,10 +768,7 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
     assert_eq!(out["count"], 2);
     assert_eq!(doc["accounts"].as_array().expect("accounts").len(), 2);
     assert_eq!(doc["checkpoints"].as_array().expect("checkpoints").len(), 2);
-    assert_eq!(
-        doc["transactions"].as_array().expect("transactions").len(),
-        2
-    );
+    assert_eq!(doc["txns"].as_array().expect("txns").len(), 2);
     assert_eq!(doc["transfers"].as_array().expect("transfers").len(), 1);
 
     // Filtering by account_id scopes accounts, checkpoints, rules, transactions, and transfers.
@@ -769,7 +789,7 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
     assert!(rule_ids.contains(&global_rule.as_str()));
     assert!(rule_ids.contains(&one_rule.as_str()));
     assert!(!rule_ids.contains(&two_rule.as_str()));
-    let txns_one = doc_one["transactions"].as_array().expect("transactions");
+    let txns_one = doc_one["txns"].as_array().expect("txns");
     assert_eq!(txns_one.len(), 1);
     assert_eq!(txns_one[0]["id"], keep_one);
     assert_eq!(doc_one["transfers"].as_array().expect("transfers").len(), 1);
@@ -784,18 +804,53 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
         .find(|a| a["id"] == trashed_acct)
         .expect("trashed account");
     assert!(trashed_acct_row["deleted_at"].as_str().is_some());
-    let trashed_txn_row = doc_all["transactions"]
+    let trashed_txn_row = doc_all["txns"]
         .as_array()
-        .expect("transactions")
+        .expect("txns")
         .iter()
         .find(|t| t["id"] == trash_one)
         .expect("trashed txn");
     assert!(trashed_txn_row["deleted_at"].as_str().is_some());
     assert!(
-        doc_all["transactions"]
+        doc_all["txns"]
             .as_array()
-            .expect("transactions")
+            .expect("txns")
             .iter()
             .any(|t| t["id"] == in_trashed_acct)
     );
+}
+
+#[test]
+fn goal_data_round_trips_through_actions_and_account_filters_without_duplicate_payments() {
+    let w = World::new();
+    let account = w.account("Everyday", "USD");
+    let other = w.account("Savings", "USD");
+    let goal=w.id("goal.add",json!({"id":w.scratch.vault.ids().next(),"parent_id":account,"currency":"USD","title":"Bike","target": "60.00","starting": "10.00","monthly": "2.00","by_day":"2027-03-31"}));
+    for (day, amount) in [("2026-12-01", 100), ("2026-12-14", -75)] {
+        w.ok("goal.record",json!({"id":goal,"entry_id":w.scratch.vault.ids().next(),"day":day,"amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount)}));
+    }
+    let (_, data) = w.ledger_json(json!({"account_id":account}));
+    assert_eq!(data["goals"][0]["target"], "60.00");
+    assert_eq!(data["goal_entries"][1]["amount"], "0.75");
+    assert_eq!(data["goal_entries"][1]["flow"], "out");
+    assert_eq!(data["goal_entries"].as_array().unwrap().len(), 2);
+    let (_, empty) = w.ledger_json(json!({"account_id":other}));
+    assert_eq!(empty["goals"], json!([]));
+    assert_eq!(empty["goal_entries"], json!([]));
+    let copy = World::with_blobs("goal-destination");
+    copy.ok(
+        "account.add",
+        json!({"id":account,"title":"Everyday","currency":"USD","type":"checking"}),
+    );
+    copy.ok("goal.add", data["goals"][0].clone());
+    for entry in data["goal_entries"].as_array().unwrap() {
+        copy.ok("goal.record", entry.clone());
+    }
+    let (_, restored) = copy.ledger_json(json!({}));
+    assert_eq!(data["goals"], restored["goals"]);
+    assert_eq!(data["goal_entries"], restored["goal_entries"]);
+    w.ok("entity.trash", json!({"id":goal}));
+    let (_, hidden) = w.ledger_json(json!({}));
+    assert_eq!(hidden["goal_entries"], json!([]));
+    assert_eq!(hidden["goals"], json!([]));
 }

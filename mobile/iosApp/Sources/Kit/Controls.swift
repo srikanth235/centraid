@@ -38,6 +38,7 @@ struct KitIconKey: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.roomSheetTarget) private var sheetTarget
     /// THE KEY GROWS WITH THE TEXT (#1202), to at most 1.75 times: Home's search and settings keys
     /// stayed their small size beside text at the largest setting.
     @ScaledMetric(relativeTo: .body) private var scaleBase: CGFloat = 1
@@ -45,6 +46,7 @@ struct KitIconKey: View {
     static let mostGrowth: CGFloat = 1.75
 
     private var factor: CGFloat { min(scaleBase, Self.mostGrowth) }
+    private var target: CGFloat { max(sheetTarget ?? 0, CentraidGeometry.targetMinCoarse * factor) }
 
     var body: some View {
         Button(action: action) {
@@ -75,7 +77,7 @@ struct KitIconKey: View {
                     solid: solid
                 )
             }
-            .frame(width: CentraidGeometry.targetMinCoarse * factor, height: CentraidGeometry.targetMinCoarse * factor)
+            .frame(width: target, height: target)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -516,17 +518,21 @@ private struct HeaderKeyPlate: ViewModifier {
     }
 }
 
-private struct MediaPlateWhenOver: ViewModifier {
+private struct EdgeOverMedia: ViewModifier {
     @Environment(\.overMedia) private var overMedia
 
     func body(content: Content) -> some View {
-        if let overMedia { content.mediaKeyPlate(overMedia) } else { content }
+        content.overlay {
+            if overMedia != nil {
+                Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 1).allowsHitTesting(false)
+            }
+        }
     }
 }
 
 extension View {
-    /// For a key that draws its own face (the ink circles): the band's plate only over a photograph.
-    func mediaKeyPlateWhenOver() -> some View { modifier(MediaPlateWhenOver()) }
+    /// For the solid ink circles: over a photograph a thin light edge keeps a dark key off a dark sky.
+    func edgeOverMedia() -> some View { modifier(EdgeOverMedia()) }
 
     /// A key over a photograph: the band's plate, light on a light page and dark on a dark one.
     func mediaKeyPlate(_ page: ColorScheme, words: Bool = false) -> some View {
@@ -627,6 +633,7 @@ struct KitProgressBar: View {
     var height: CGFloat = 2
     /// A fill that is no token (a bar in a state colour), over the accent.
     var fill: Color? = nil
+    var track: Color? = nil
 
     @Environment(\.colorScheme) private var scheme
 
@@ -635,7 +642,7 @@ struct KitProgressBar: View {
         let shape = RoundedRectangle(cornerRadius: Theme.radius("sm", scheme))
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                shape.fill(Theme.color(onStage ? "onStageSoft" : "bgSunken", scheme))
+                shape.fill(track ?? Theme.color(onStage ? "onStageSoft" : "bgSunken", scheme))
                 shape
                     .fill(fill ?? Theme.color(onStage ? "onStage" : "accent", scheme))
                     .frame(width: proxy.size.width * clamped)
@@ -736,24 +743,24 @@ struct WrapLayout: Layout {
 /// one floating capsule of 44 pt icon keys just above the keyboard, or above the home indicator
 /// without one. The screen chooses the actions; the capsule ends with the key that hides the keyboard,
 /// while there is one to hide. Its margins leave eight 44 pt keys room on the narrowest phone, 375 pt.
-struct KitKeyboardToolbar<Key: View>: View {
-    let actions: [Centraid_Core_V1_RoomAction]
+struct KitKeyboardToolbar<Item, Key: View>: View {
+    let items: [Item]
     var hideIdentifier = "keyboard-hide"
     var hides = true
-    @ViewBuilder var key: (Centraid_Core_V1_RoomAction) -> Key
+    @ViewBuilder var key: (Item) -> Key
 
     private var hide: some View {
         KitKeyboardKey(iconKey: "KeyboardHide", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            AppWindow.hideKeyboard()
         }
     }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
-                ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     if index > 0 { Spacer(minLength: 0) }
-                    key(action)
+                    key(item)
                 }
                 if hides {
                     Spacer(minLength: 0)
@@ -763,8 +770,8 @@ struct KitKeyboardToolbar<Key: View>: View {
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 0) {
-                        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-                            key(action)
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                            key(item)
                         }
                     }
                 }
@@ -787,6 +794,15 @@ struct PageToolbarHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+extension View {
+    /// Tell the page how much room to keep clear below a status message.
+    func pageToolbar() -> some View {
+        background {
+            GeometryReader { Color.clear.preference(key: PageToolbarHeight.self, value: $0.size.height) }
+        }
+    }
+}
+
 /// One key of the keyboard toolbar: a 17 pt glyph in a 44 pt target.
 struct KitKeyboardKey: View {
     let iconKey: String
@@ -799,7 +815,7 @@ struct KitKeyboardKey: View {
 
     var body: some View {
         Button(action: press) {
-            KitKeyboardGlyph(iconKey: iconKey, tint: tint)
+            KitKeyboardGlyph(iconKey: iconKey, tint: enabled ? tint : Theme.adaptive("textDisabled"))
         }
         .buttonStyle(.plain)
         .disabled(!enabled)

@@ -167,7 +167,7 @@ impl Seeder {
         if !matches!(name, "locker.add_item" | "locker.edit_item") {
             return Ok(input);
         }
-        let item_id = input["item_id"].as_str().unwrap_or_default().to_owned();
+        let item_id = input["id"].as_str().unwrap_or_default().to_owned();
         let item_type = input["type"].as_str().unwrap_or("login").to_owned();
         let Some(fields) = input.get_mut("fields").and_then(Value::as_array_mut) else {
             return Ok(input);
@@ -292,6 +292,12 @@ impl Seeder {
             .or_insert_with(|| json!(made.media_type));
         if matches!(command, "photo.add" | "document.add" | "document.replace") {
             object.entry("size").or_insert_with(|| json!(size));
+        }
+        if command == "photo.add" && spec.get("live").is_some() {
+            let (hash, size) = self.keep(blobs::WAVES)?;
+            object.insert("motion_blob".to_owned(), json!(hash));
+            object.insert("motion_size".to_owned(), json!(size));
+            object.insert("motion_duration_s".to_owned(), json!(blobs::WAVES_SECONDS));
         }
         if command == "photo.add"
             && let Some(dims) = made.dims
@@ -425,7 +431,7 @@ impl Seeder {
             ) {
                 self.advance(None)?;
                 self.run(
-                    "reading.add",
+                    "measurement.add",
                     json!({"metric": metric, "at": format!("{day}T12:00:00.000Z"), "value": value}),
                 )?;
             }

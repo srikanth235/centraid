@@ -48,7 +48,7 @@ fn a_refused_command_says_a_sentence_and_keeps_the_detail() {
 
     let (reason, _) = refusal(
         &handle,
-        "event.propose",
+        "event.add",
         &json!({
             "title": "Lunch",
             "starts": "2026-11-26T13:00",

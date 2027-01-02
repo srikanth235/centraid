@@ -3,8 +3,8 @@
 //! A touch is its own kind of item: its `type_id` is a `touch_kind` concept (`call`, `message`,
 //! `met-up`, or any word the member adds), `starts` and `ends` are instants, `place_id` is where
 //! it happened and `notes` its words. It is joined `with` each person in it by an `edge`. It
-//! spawns no separate note, and its title is its kind's word. **"Last contacted" is computed at
-//! read** from the touches ([`last_contacted`]) and is stored nowhere; a person's cadence
+//! spawns no separate note, and its title is its kind's word. The latest live touch is cached.
+//! Reads use the preceding touch when the latest starts in the future. A person's cadence
 //! (`person.cadence_days`) says when they are due ([`due`]).
 //!
 //! A touch is trashed, restored and deleted for good with the shared `entity` verbs, and its
@@ -184,6 +184,19 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     Ok(json!({ "id": id, "touch_id": id }))
 }
 
+#[macro_export]
+macro_rules! last_touch_at {
+    ($person:literal, $now:literal) => {
+        concat!(
+            "CASE WHEN ",$person,".last_touch_at > ",$now," THEN (SELECT MAX(touch.starts) \
+             FROM edge x INDEXED BY edge_reverse CROSS JOIN activity touch ON touch.id=x.from_id \
+             JOIN entity te ON te.id=touch.id AND te.deleted_at IS NULL \
+             WHERE x.rel='with' AND x.to_id=",$person,".id AND touch.kind='touch' AND touch.starts<=",$now,") \
+             ELSE ",$person,".last_touch_at END"
+        )
+    }
+}
+
 /// Recompute `person.last_touch_at` from live touches linked `'with'` this person.
 pub(crate) fn refresh_last_touch(connection: &Connection, person_id: &str) -> Result<()> {
     let person_bytes = crate::id::parse_id_bytes(person_id)?;
@@ -241,6 +254,19 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.input.get("people").is_some() && people_of(ctx).is_empty() {
         return Ok(Some("Choose who it was with.".to_owned()));
     }
+    if ctx.input.get("append").and_then(Json::as_bool) == Some(true) {
+        if ctx
+            .optional_str("notes")
+            .is_none_or(|text| text.trim().is_empty())
+        {
+            return Ok(Some("Enter the words to add.".to_owned()));
+        }
+        if ctx.input.get("expected_rev").is_none() {
+            return Ok(Some(
+                "Open the latest version before adding to this catch-up.".to_owned(),
+            ));
+        }
+    }
     let found_bytes = crate::id::parse_id_bytes(&found.id)?;
     // The end is judged against the start it will have.
     let held_start: String = ctx.connection().query_row(
@@ -285,6 +311,8 @@ struct EditInput {
     place_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     notes: Option<Option<String>>,
+    #[serde(default)]
+    append: bool,
     people: Option<Vec<String>>,
 }
 
@@ -345,15 +373,29 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?;
     }
     if let Some(notes) = input.notes {
+        let notes = notes.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let merged;
+        let updated = if input.append
+            && let Some(item) = notes
+        {
+            let current: Option<String> = connection.query_row(
+                "SELECT notes FROM activity WHERE id = ?1",
+                [id_bytes],
+                |row| row.get(0),
+            )?;
+            let existing = current.as_deref().unwrap_or_default().trim_end();
+            merged = if existing.is_empty() {
+                item.to_owned()
+            } else {
+                format!("{existing}\n{item}")
+            };
+            Some(merged.as_str())
+        } else {
+            notes
+        };
         connection.execute(
             "UPDATE activity SET notes = ?2 WHERE id = ?1",
-            rusqlite::params![
-                id_bytes,
-                notes
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|notes| !notes.is_empty())
-            ],
+            rusqlite::params![id_bytes, updated],
         )?;
     }
     let mut refresh_people: BTreeSet<String> = BTreeSet::new();
@@ -552,7 +594,7 @@ pub fn kinds(connection: &Connection) -> Result<Vec<(String, String)>> {
 pub fn definitions() -> Vec<CommandDefinition> {
     vec![
         CommandDefinition::plain(
-            "touch.log",
+            "touch.add",
             "touch",
             concat!(
                 r#"{
@@ -597,6 +639,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "ends": { "type": ["string", "null"] },
                 "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "place_id": { "type": ["string", "null"] },
+                "append": { "type": "boolean" },
                 "notes": { "type": ["string", "null"] },
                 "#,
                 crate::commands::mention::pins_property!(),

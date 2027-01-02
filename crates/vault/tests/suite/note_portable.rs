@@ -280,6 +280,92 @@ fn an_archive_imported_into_another_vault_gives_the_notes_back_with_their_links_
 }
 
 #[test]
+fn a_table_code_and_a_picture_leave_as_markdown_and_come_back_whole() {
+    let a = world("portable_rich_a");
+    let body = "| Day | Place |\n| --- | ---: |\n| Mon | a \\| b |\n\n```sh\nls # [[Not a link]] #nottag\n```\n\n![The dock](asset:PIC)\nand a [map](https://m.org)";
+    let made = a.ok("note.add", json!({ "title": "Trip (1)", "body": "x" }));
+    let id = made["id"].as_str().unwrap();
+    let hash = a.vault().blobs().unwrap().put(b"\x89PNG").unwrap();
+    let added = a.ok(
+        "note.asset_add",
+        json!({ "id": id, "blob": hash, "name": "the dock 100%.png", "media_type": "image/png" }),
+    );
+    let asset = added["asset_id"].as_str().unwrap();
+    let body_a = body.replace("PIC", asset);
+    a.ok("note.edit", json!({ "id": id, "body": body_a }));
+    assert_eq!(a.one::<i64>("SELECT COUNT(*) FROM mention", &[]), 0);
+    assert_eq!(
+        a.one::<i64>("SELECT COUNT(*) FROM grouping WHERE kind = 'tag'", &[]),
+        0
+    );
+
+    let (_, entries) = exported(&a, json!({}));
+    let text = String::from_utf8(entries[0].1.clone()).unwrap();
+    assert!(
+        text.contains("![The dock](Trip%20%281%29.assets/the%20dock%20100%25.png)"),
+        "{text}"
+    );
+
+    let b = world("portable_rich_b");
+    let held = b.vault().blobs().unwrap().put(&entries[1].1).unwrap();
+    let files = json!([
+        { "path": entries[0].0, "text": text },
+        { "path": entries[1].0, "blob": held, "media_type": "image/png" },
+    ]);
+    b.ok("note.import", json!({ "files": files }));
+    let asset: String = b.one("SELECT id FROM note_asset", &[]);
+    assert_eq!(
+        b.one::<String>("SELECT body FROM note", &[]),
+        body.replace("PIC", &asset)
+    );
+    let again = b.ok("note.import", json!({ "files": files }));
+    assert_eq!((&again["notes"], &again["skipped"]), (&json!(0), &json!(1)));
+    let back = a.ok("note.import", json!({ "files": files }));
+    assert_eq!(
+        (&back["notes"], &back["skipped"]),
+        (&json!(0), &json!(1)),
+        "a note that comes home is the one already here"
+    );
+}
+
+#[test]
+fn a_picture_of_another_vault_app_is_shown_where_its_line_is() {
+    let w = world("portable_rich_other");
+    let hash = w.vault().blobs().unwrap().put(b"\x89PNG").unwrap();
+    let files = json!([
+        { "path": "Trip/Day.md", "text": "Hi\n![Dock](../img/dock%201.png)\n![](img/dock%201.png)\nsee ![x](img/dock%201.png)\n![gone](no.png)" },
+        { "path": "img/dock 1.png", "blob": hash, "media_type": "image/png" },
+    ]);
+    w.ok("note.import", json!({ "files": files }));
+    let asset: String = w.one("SELECT id FROM note_asset", &[]);
+    assert_eq!(
+        w.one::<String>("SELECT body FROM note", &[]),
+        format!(
+            "Hi\n![Dock](asset:{asset})\n![](asset:{asset})\nsee ![x](img/dock%201.png)\n![gone](no.png)"
+        )
+    );
+}
+
+#[test]
+fn a_scoped_export_requires_a_live_notebook_and_never_falls_back_to_all_notes() {
+    let w = world("portable_notebook");
+    w.ok("note.import", json!({ "files": vault_files() }));
+    let notebook: String = w.one("SELECT id FROM entity WHERE kind = 'notebook'", &[]);
+    let note: String = w.one("SELECT id FROM note LIMIT 1", &[]);
+    let refused = |id: &str| w.refused("note.export", json!({"notebook_id":id}));
+    assert!(refused(&note).contains("notebook"));
+    for id in ["00000000-0000-4000-8000-000000000001", "invalid", ""] {
+        assert!(!refused(id).is_empty());
+    }
+    w.ok("entity.trash", json!({"id":notebook}));
+    assert!(refused(&notebook).contains("Trash"));
+    assert_eq!(exported(&w, json!({})).0["count"], 1);
+    w.ok("entity.restore", json!({"id":notebook}));
+    assert_eq!(exported(&w, json!({"notebook_id":notebook})).0["count"], 2);
+    assert_eq!(exported(&w, json!({"notebook_id":null})).0["count"], 3);
+}
+
+#[test]
 fn an_export_of_one_notebook_holds_its_notes_and_a_file_too_big_for_a_note_is_left_out() {
     let w = world("portable_scope");
     w.ok("note.import", json!({ "files": vault_files() }));

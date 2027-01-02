@@ -121,7 +121,7 @@ enum BackgroundPasses {
     /// on iOS 26+, submit a `BGContinuedProcessingTask` so QUIC continues streaming
     /// even if the member locks the phone.
     @MainActor static func beginLongRun(title: String) {
-        UIApplication.shared.isIdleTimerDisabled = true
+        StayAwake.hold("backup")
         if #available(iOS 26.0, *) {
             ContinuedRun.shared.begin(title: title)
         }
@@ -136,7 +136,7 @@ enum BackgroundPasses {
 
     /// End a foreground-initiated long backup run and complete any continued task.
     @MainActor static func endLongRun(success: Bool = true) {
-        UIApplication.shared.isIdleTimerDisabled = false
+        StayAwake.release("backup")
         if #available(iOS 26.0, *) {
             ContinuedRun.shared.end(success: success)
         }
@@ -382,6 +382,21 @@ private final class ContinuedRun {
 /// A UIKit background task (~25-30s on swipe-home) held while an in-flight QUIC
 /// pass finishes cleanly. `endBackgroundTask` is called idempotently on both
 /// pass completion and expiration so iOS never terminates the app.
+@MainActor
+enum StayAwake {
+    private static var holders: Set<String> = []
+
+    static func hold(_ work: String) {
+        holders.insert(work)
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    static func release(_ work: String) {
+        holders.remove(work)
+        UIApplication.shared.isIdleTimerDisabled = !holders.isEmpty
+    }
+}
+
 @MainActor
 final class ForegroundGrace {
     private var identifier: UIBackgroundTaskIdentifier = .invalid

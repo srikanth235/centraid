@@ -24,8 +24,8 @@ fn category_and_rule_form_reads_are_live_primary_key_lookups() {
     let rule_id = world.made(
         "rule.add",
         json!({
-            "match": "contains",
-            "text": "coffee",
+            "match_mode": "contains",
+            "match_text": "coffee",
             "category_id": category.id,
         }),
     );

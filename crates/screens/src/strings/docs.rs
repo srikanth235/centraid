@@ -13,8 +13,7 @@ catalog! {
     plain library_meta = ("{file} · {date}", "{file} · {date}");
     plain folder_subtitle = ("{path} · {count}", "{path} · {count}");
 
-    plain more_followed = ("Connected folders", "Connected folders");
-    plain more_followed_meta = ("Folders read from Files", "Folders read from Files");
+    plain more_followed_meta = ("Manage folders in Docs", "Manage folders in Docs");
     plain more_export_meta = ("Your files as one archive", "Your files as one archive");
     plain more_export = ("Export", "Export");
 
@@ -22,8 +21,29 @@ catalog! {
     plain add_menu = ("Add", "Add");
     plain add_document = ("Add a document", "Add a document");
     plain add_scan = ("Scan", "Scan");
+    plain scan_clean = ("Clean", "Clean");
+    plain scan_original = ("Original", "Original");
+    plain scan_edges = ("Adjust edges", "Adjust edges");
+    plain scan_add = ("Add page", "Add page");
+    plain scan_retake = ("Retake", "Retake");
+    plain scan_drag = ("Drag the corners to the edges of the page.", "Drag the corners to the edges of the page.");
+    plain office_text = ("Text preview", "Text preview");
+    plain office_layout = ("Open a read-only copy in another app for the full layout.", "Open a read-only copy in another app for the full layout.");
+    plain office_external = ("Open a read-only copy in another app to view this file.", "Open a read-only copy in another app to view this file.");
+    plain office_open = ("Open with…", "Open with…");
+    plain office_missing = ("No app on this phone can open this file.", "No app on this phone can open this file.");
+    plain office_failed = ("Couldn’t open this file. Try again.", "Couldn’t open this file. Try again.");
     plain scan_default_filename = ("Scanned page.pdf", "Scanned page.pdf");
     plain add_choose_file = ("Choose file", "Choose file");
+    plain add_connect_folder = ("Connect a folder", "Connect a folder");
+    plain connect_folder_ios = (
+        "Tap Browse to choose a folder. Docs reads new and changed files without editing them.",
+        "Tap Browse to choose a folder. Docs reads new and changed files without editing them."
+    );
+    plain connect_folder_android = (
+        "Choose a subfolder. Docs reads new and changed files without editing them.",
+        "Choose a subfolder. Docs reads new and changed files without editing them."
+    );
     plain add_text_doc = ("New text document", "New text document");
     plain add_folder = ("New folder", "New folder");
 
@@ -60,13 +80,13 @@ catalog! {
     plain empty_folder_title = ("This folder is empty.", "This folder is empty.");
     plain empty_starred_body = ("Star a document to keep it here.", "Star a document to keep it here.");
     plain empty_filtered_body = ("No document matches these filters.", "No document matches these filters.");
-    plain empty_followed_body = ("Choose a folder on this phone to keep its files here.", "Choose a folder on this phone to keep its files here.");
 
     plain not_found = ("This document isn’t here.", "This document isn’t here.");
     plain missing = ("This document isn’t on this phone yet.", "This document isn’t on this phone yet.");
     plain folder_not_found = ("This folder isn’t here.", "This folder isn’t here.");
 
     counted docs_count = ("1 document", "{n} documents");
+    counted docs_here = ("1 document here", "{n} documents here");
     counted folders_count = ("1 folder", "{n} folders");
     counted selected_count = ("1 selected", "{n} selected");
 
@@ -99,8 +119,8 @@ catalog! {
 
     plain shared = ("Ready to share", "Ready to share");
     plain followed_stop_row = ("Disconnect {name}", "Disconnect {name}");
-    counted followed_stays = ("1 document stays in Docs", "{n} documents stay in Docs");
-    plain followed_body = ("Changes in these folders reach Docs. Disconnecting keeps every document.", "Changes in these folders reach Docs. Disconnecting keeps every document.");
+    plain followed_stays = ("All documents stay in Docs", "All documents stay in Docs");
+    plain open_pdf = ("Open PDF", "Open PDF");
 
 
     plain history_subtitle = ("One version for each time the file changes", "One version for each time the file changes");

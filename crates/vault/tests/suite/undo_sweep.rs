@@ -97,7 +97,7 @@ fn undoing_a_trashing_puts_every_kind_back_exactly() {
 fn undoing_a_retitle_puts_every_named_kind_back_exactly() {
     sweep(
         "retitle",
-        &["reading"],
+        &["reading", "cycle_day"],
         |world, id| {
             world
                 .run("entity.retitle", json!({ "id": id, "title": "Renamed" }))

@@ -11,7 +11,7 @@ use crate::read::{
     read,
 };
 
-use super::{Held, Titled, Trashed, id, instant, opt_blob_hash, opt_instant, trash};
+use super::{Held, Titled, Trashed, id, instant, opt_blob_hash, opt_instant, photos, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonSummary {
@@ -60,7 +60,8 @@ pub struct PersonDetail {
     pub arrived_via: Option<String>,
     pub arrived_label: Option<String>,
     pub updated_at: String,
-    pub last_touch: Option<String>,
+    pub last_touch_at: Option<String>,
+    pub created_at: String,
 }
 
 impl PersonDetail {
@@ -86,7 +87,8 @@ impl PersonDetail {
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
             updated_at: instant(row, "updated_at")?,
-            last_touch: opt_instant(row, "last_touch")?,
+            last_touch_at: opt_instant(row, "last_touch_at")?,
+            created_at: instant(row, "created_at")?,
         })
     }
 }
@@ -158,7 +160,10 @@ impl PersonDateReminder {
 pub struct Relation {
     pub id: String,
     pub name: String,
+    /// What they are to the person, or empty when nobody has said.
     pub relation: String,
+    /// What the person is to them, or empty when nobody has said.
+    pub back: String,
 }
 
 impl Relation {
@@ -167,6 +172,7 @@ impl Relation {
             id: id(row, "id")?,
             name: row.get("name")?,
             relation: row.get("relation")?,
+            back: row.get("back")?,
         })
     }
 }
@@ -274,8 +280,8 @@ pub struct RosterPerson {
     pub created_at: String,
     /// The last contact: the member's logged touch, or, once the screens have folded in
     /// [`DERIVED_CONTACTS`], a newer event, payment or photograph.
-    pub last_touch: Option<String>,
-    /// What `last_touch` came from when it is not a logged touch: `event`, `payment` or `photo`.
+    pub last_touch_at: Option<String>,
+    /// What `last_touch_at` came from when it is not a logged touch: `event`, `payment` or `photo`.
     pub contact_via: Option<&'static str>,
 }
 
@@ -288,7 +294,7 @@ impl RosterPerson {
             starred_at: opt_instant(row, "starred_at")?,
             cadence_days: row.get("cadence_days")?,
             created_at: instant(row, "created_at")?,
-            last_touch: opt_instant(row, "last_touch")?,
+            last_touch_at: opt_instant(row, "last_touch_at")?,
             contact_via: None,
         })
     }
@@ -300,7 +306,7 @@ pub struct RecentTouch {
     pub id: String,
     pub starts: String,
     pub notes: Option<String>,
-    pub kind_title: Option<String>,
+    pub kind: Option<String>,
     pub person_id: String,
     pub person_name: String,
 }
@@ -311,7 +317,7 @@ impl RecentTouch {
             id: id(row, "id")?,
             starts: instant(row, "starts")?,
             notes: row.get("notes")?,
-            kind_title: row.get("kind_title")?,
+            kind: row.get("kind")?,
             person_id: id(row, "person_id")?,
             person_name: row.get("person_name")?,
         })
@@ -322,15 +328,19 @@ pub const ROSTER: Read<RosterPerson> = read(
     ReadDecl {
         name: "people.roster",
         shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
+        sql: concat!(
+            "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
                      p.cadence_days AS cadence_days, e.created_at AS created_at, \
-                     p.last_touch_at AS last_touch \
+                     ",
+            last_touch_at!("p", ":now"),
+            " AS last_touch_at \
               FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
-        params: &[],
-        reads: &["person"],
+                AND (e.title,e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n"
+        ),
+        params: &[param("now", ParamTy::Int)],
+        reads: &["person", "edge", "activity"],
         across: &["entity"],
         bound: 200,
         cursor: &[
@@ -351,6 +361,7 @@ pub const ROSTER: Read<RosterPerson> = read(
 pub struct DerivedContact {
     pub id: String,
     pub event: Option<String>,
+    pub zoned_event: Option<String>,
     pub payment: Option<String>,
     pub photo: Option<String>,
     pub note: Option<String>,
@@ -361,6 +372,7 @@ impl DerivedContact {
         Ok(Self {
             id: id(row, "id")?,
             event: row.get("event_at")?,
+            zoned_event: row.get("zoned_event_at")?,
             payment: row.get("payment_on")?,
             photo: opt_instant(row, "photo_at")?,
             note: opt_instant(row, "note_at")?,
@@ -368,29 +380,8 @@ impl DerivedContact {
     }
 }
 
-macro_rules! contact_dates {
-    () => {
-        "(SELECT MAX(v.starts) \
-                        FROM event_guest g INDEXED BY event_guest_by_person \
-                        CROSS JOIN event v ON v.id = g.event_id \
-                        JOIN entity ve ON ve.id = v.id AND ve.deleted_at IS NULL \
-                       WHERE g.person_id = e.id AND g.role <> 'non-participant' \
-                         AND g.status <> 'declined' AND v.starts <= :now_text) AS event_at, \
-                     (SELECT MAX(t.posted_on) \
-                        FROM edge x INDEXED BY edge_reverse CROSS JOIN txn t ON t.id = x.from_id \
-                        JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL \
-                       WHERE x.to_id = e.id AND x.rel = 'with' AND t.posted_on <= :today) AS payment_on, \
-                     (SELECT MAX(h.effective_at) \
-                        FROM edge x INDEXED BY edge_reverse CROSS JOIN photo h ON h.id = x.from_id \
-                        JOIN entity he ON he.id = h.id AND he.deleted_at IS NULL \
-                       WHERE x.to_id = e.id AND x.rel = 'depicts' \
-                         AND h.effective_at <= :now) AS photo_at, \
-                     (SELECT MAX(ne.created_at) FILTER (WHERE ne.kind = 'note') \
-                        FROM edge x INDEXED BY edge_reverse CROSS JOIN entity ne ON ne.id = x.from_id \
-                       WHERE x.to_id = e.id AND x.rel = 'about' \
-                         AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at"
-    };
-}
+use centraid_vault::alerts::birthdays::Rule;
+use centraid_vault::{contact_dates, last_touch_at};
 
 pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
     ReadDecl {
@@ -401,11 +392,12 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
             contact_dates!(),
             " FROM entity e INDEXED BY entity_by_title_nocase \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+                AND (e.title,e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
               ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n"
         ),
         params: &[
             param("now", ParamTy::Int),
+            param("now_utc", ParamTy::Text),
             param("now_text", ParamTy::Text),
             param("today", ParamTy::Day),
         ],
@@ -432,6 +424,7 @@ pub const DERIVED_CONTACT: Read<DerivedContact> = read(
         ),
         params: &[
             param("now", ParamTy::Int),
+            param("now_utc", ParamTy::Text),
             param("now_text", ParamTy::Text),
             param("today", ParamTy::Day),
             param("person", ParamTy::Id),
@@ -460,14 +453,17 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
             "SELECT COUNT(*) AS due, \
                     (SELECT MIN(cadence_days) FROM person INDEXED BY person_by_cadence \
                       WHERE cadence_days > :cadence) AS next_cadence \
-             FROM (SELECT e.created_at, p.last_touch_at, ",
+             FROM (SELECT e.created_at, ",
+            last_touch_at!("p", ":now"),
+            " AS last_touch_at, ",
             contact_dates!(),
             " FROM person p INDEXED BY person_by_cadence \
               CROSS JOIN entity e ON e.id = p.id \
               WHERE p.cadence_days = :cadence AND e.deleted_at IS NULL) \
              WHERE CASE MAX(IFNULL(last_touch_at >= :cutoff, -1), \
-                            IFNULL(event_at >= :cutoff_text, -1), \
-                            IFNULL(payment_on >= :cutoff_text, -1), \
+                            IFNULL(event_at >= :cutoff_day, -1), \
+                            IFNULL(zoned_event_at >= :cutoff_utc, -1), \
+                            IFNULL(payment_on >= :cutoff_day, -1), \
                             IFNULL(photo_at >= :cutoff, -1), \
                             IFNULL(note_at >= :cutoff, -1)) \
                      WHEN -1 THEN created_at < :cutoff \
@@ -475,13 +471,15 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
         ),
         params: &[
             param("now", ParamTy::Int),
+            param("now_utc", ParamTy::Text),
             param("now_text", ParamTy::Text),
             param("today", ParamTy::Day),
             param("cadence", ParamTy::Int),
             param("cutoff", ParamTy::Int),
-            param("cutoff_text", ParamTy::Text),
+            param("cutoff_day", ParamTy::Day),
+            param("cutoff_utc", ParamTy::Text),
         ],
-        reads: &["person", "event_guest", "edge"],
+        reads: &["person", "event_guest", "edge", "activity"],
         across: &["entity", "event", "txn", "photo"],
         bound: 1,
         cursor: &[],
@@ -494,31 +492,177 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
     },
 );
 
+pub const RECONNECT_PEOPLE: Read<(RosterPerson, DerivedContact)> = read(
+    ReadDecl {
+        name: "people.reconnect_people",
+        shape: Shape::PagedList,
+        sql: concat!(
+            "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
+                    p.cadence_days AS cadence_days, e.created_at AS created_at, ",
+            last_touch_at!("p", ":now"),
+            " AS last_touch_at, ",
+            contact_dates!(),
+            " FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
+              WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.cadence_days > 0 \
+                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n"
+        ),
+        params: &[
+            param("now", ParamTy::Int),
+            param("now_utc", ParamTy::Text),
+            param("now_text", ParamTy::Text),
+            param("today", ParamTy::Day),
+        ],
+        reads: &["person", "event_guest", "edge", "activity"],
+        across: &["entity", "event", "txn", "photo"],
+        bound: 200,
+        cursor: &[
+            asc("title", "a"),
+            asc_int("created_at", "b"),
+            asc_id("id", "c"),
+        ],
+    },
+    |row| Ok((RosterPerson::of(row)?, DerivedContact::of(row)?)),
+);
+
 /// Dates with a reminder on whose month-day (`MM-DD`) falls in `[:from_md, :to_md]`, for Touch's
 /// Upcoming; a window across the new year is asked as two ranges.
 pub const UPCOMING_DATES: Read<super::calendar::PersonDateOnDay> = read(
     ReadDecl {
         name: "people.upcoming_dates",
         shape: Shape::PagedList,
-        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date, \
-                     substr(d.date, -5) AS md \
+        sql: "WITH dates AS NOT MATERIALIZED ( \
+              SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date, \
+                     substr(d.date, -5) AS md, d.rowid AS date_row \
+              FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
+              WHERE substr(d.date, -5) <= :to_md \
+                AND e.deleted_at IS NULL \
+                AND (EXISTS (SELECT 1 FROM reminder r INDEXED BY reminder_key \
+                             WHERE r.entity_id = d.person_id AND r.date_id = d.id) \
+                     OR (d.kind = 'birthday' \
+                         AND EXISTS (SELECT 1 FROM birthday_alert WHERE id = 1 AND is_on = 1) \
+                         AND d.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1) \
+                         AND NOT EXISTS (SELECT 1 FROM birthday_alert_off o WHERE o.person_id = d.person_id))) \
+              ) \
+              SELECT * FROM (SELECT * FROM dates WHERE md = max(:from_md, :after_md) \
+                             AND (person_id, date_row) > (:after_person, :after_row) \
+                             ORDER BY person_id, date_row LIMIT :n) \
+              UNION ALL \
+              SELECT * FROM (SELECT * FROM dates WHERE md > max(:from_md, :after_md) \
+                             ORDER BY md, person_id, date_row LIMIT :n) \
+              LIMIT :n",
+        params: &[
+            param("from_md", ParamTy::Text),
+            param("to_md", ParamTy::Text),
+        ],
+        reads: &["reminder", "birthday_alert", "birthday_alert_off"],
+        across: &["person_date", "entity", "vault"],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc("md", "after_md"),
+            asc_id("person_id", "after_person"),
+            asc_int("date_row", "after_row"),
+        ],
+    },
+    super::calendar::PersonDateOnDay::of,
+);
+
+/// The one choice that alerts for every birthday; no row is off.
+pub const BIRTHDAY_ALERT: Read<Rule> = read(
+    ReadDecl {
+        name: "people.birthday_alert",
+        shape: Shape::BoundedChild,
+        sql: "SELECT is_on, minute, before_days FROM birthday_alert WHERE id = 1 LIMIT 2",
+        params: &[],
+        reads: &["birthday_alert"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(Rule {
+            on: row.get("is_on")?,
+            minute: row.get("minute")?,
+            before_days: row.get("before_days")?,
+        })
+    },
+);
+
+/// Whether a person is left out of [`BIRTHDAY_ALERT`]: a row when they are.
+pub const BIRTHDAY_LEFT_OUT: Read<()> = read(
+    ReadDecl {
+        name: "people.birthday_left_out",
+        shape: Shape::BoundedChild,
+        sql: "SELECT 1 FROM birthday_alert_off WHERE person_id = :person LIMIT 2",
+        params: PERSON,
+        reads: &["birthday_alert_off"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |_| Ok(()),
+);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Birthday {
+    pub person_id: String,
+    pub name: String,
+    pub date: String,
+    pub left_out: bool,
+    /// A reminder set by hand, which stands in for the choice.
+    pub own_reminder: bool,
+}
+
+/// Everyone's birthday whose month-day falls in `[:from_md, :to_md]`, the member's own left out.
+pub const BIRTHDAYS: Read<Birthday> = read(
+    ReadDecl {
+        name: "people.birthdays",
+        shape: Shape::PagedList,
+        sql: "SELECT d.person_id, e.title AS name, d.date, substr(d.date, -5) AS md, \
+                     EXISTS (SELECT 1 FROM birthday_alert_off o WHERE o.person_id = d.person_id) AS left_out, \
+                     EXISTS (SELECT 1 FROM reminder r WHERE r.date_id = d.id) AS own_reminder \
               FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
               WHERE substr(d.date, -5) >= :from_md AND substr(d.date, -5) <= :to_md \
                 AND (substr(d.date, -5), d.person_id) > (:after_md, :after_person) \
-                AND e.deleted_at IS NULL \
-                AND EXISTS (SELECT 1 FROM reminder r INDEXED BY reminder_key \
-                            WHERE r.entity_id = d.person_id AND r.date_id = d.id) \
+                AND d.kind = 'birthday' AND e.deleted_at IS NULL \
+                AND d.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1) \
               ORDER BY substr(d.date, -5) ASC, d.person_id ASC LIMIT :n",
         params: &[
             param("from_md", ParamTy::Text),
             param("to_md", ParamTy::Text),
         ],
-        reads: &["reminder"],
-        across: &["person_date", "entity"],
+        reads: &["birthday_alert_off", "reminder"],
+        across: &["person_date", "entity", "vault"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("md", "after_md"), asc_id("person_id", "after_person")],
     },
-    super::calendar::PersonDateOnDay::of,
+    |row| {
+        Ok(Birthday {
+            person_id: id(row, "person_id")?,
+            name: row.get("name")?,
+            date: row.get("date")?,
+            left_out: row.get("left_out")?,
+            own_reminder: row.get("own_reminder")?,
+        })
+    },
+);
+
+/// How many people [`BIRTHDAYS`] holds in a year.
+pub const BIRTHDAY_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "people.birthday_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS n \
+              FROM person_date d INDEXED BY person_date_by_kind CROSS JOIN entity e ON e.id = d.person_id \
+              WHERE d.kind = 'birthday' AND e.deleted_at IS NULL \
+                AND d.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1)",
+        params: &[],
+        reads: &["person_date"],
+        across: &["entity", "vault"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("n"),
 );
 
 /// The newest touches across the circle (main's `RECENT_TOUCH_ROWS`), each with its person and
@@ -527,7 +671,7 @@ pub const RECENT_TOUCHES: Read<RecentTouch> = read(
     ReadDecl {
         name: "people.recent_touches",
         shape: Shape::PagedList,
-        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind_title, \
+        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind, \
                      x.to_id AS person_id, pe.title AS person_name \
               FROM activity t INDEXED BY activity_by_start \
               CROSS JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
@@ -555,7 +699,7 @@ pub const TOUCH_BY_ID: Read<RecentTouch> = read(
     ReadDecl {
         name: "people.touch_by_id",
         shape: Shape::PagedList,
-        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind_title, \
+        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind, \
                      x.to_id AS person_id, pe.title AS person_name \
               FROM activity t \
               CROSS JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
@@ -578,19 +722,24 @@ pub const TOUCH_BY_ID: Read<RecentTouch> = read(
 pub const BY_ID: Read<PersonDetail> = read(
     ReadDecl {
         name: "people.by_id",
-        shape: Shape::ByKey,
-        sql: "SELECT entity.id AS id, entity.title AS title, person.form AS form, \
+        shape: Shape::BoundedChild,
+        sql: concat!(
+            "SELECT entity.id AS id, entity.title AS title, person.form AS form, \
                      person.prefix AS prefix, person.given AS given, person.middle AS middle, \
                      person.family AS family, person.suffix AS suffix, person.nickname AS nickname, \
                      person.role AS role, person.department AS department, person.org AS org, \
                      person.met AS met, person.notes AS notes, person.avatar AS avatar, \
                      person.cadence_days AS cadence_days, entity.starred_at AS starred_at, \
                      entity.arrived_via AS arrived_via, entity.arrived_label AS arrived_label, \
-                     entity.updated_at AS updated_at, person.last_touch_at AS last_touch \
+                     entity.updated_at AS updated_at, ",
+            last_touch_at!("person", ":now"),
+            " AS last_touch_at, \
+                     entity.created_at AS created_at \
               FROM entity JOIN person ON person.id = entity.id \
-              WHERE entity.id = :id AND entity.deleted_at IS NULL",
-        params: BY_ID_PARAM,
-        reads: &["person"],
+              WHERE entity.id = :id AND entity.deleted_at IS NULL LIMIT 2"
+        ),
+        params: &[param("id", ParamTy::Id), param("now", ParamTy::Int)],
+        reads: &["person", "edge", "activity"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -649,6 +798,22 @@ pub const DATES: Read<PersonDate> = read(
     PersonDate::of,
 );
 
+/// The person’s opt-in, independent of any birthday or anniversary alerts.
+pub const CADENCE_REMINDER: Read<(String, i64)> = read(
+    ReadDecl {
+        name: "people.cadence_reminder",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, cadence_from FROM reminder INDEXED BY reminder_by_cadence \
+              WHERE entity_id = :person AND cadence_from IS NOT NULL LIMIT 2",
+        params: PERSON,
+        reads: &["reminder"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| Ok((id(row, "id")?, row.get("cadence_from")?)),
+);
+
 pub const DATE_REMINDERS: Read<PersonDateReminder> = read(
     ReadDecl {
         name: "people.date_reminders",
@@ -692,6 +857,7 @@ pub const LABELS: Read<KindRow> = read(
                                            AND y.label_id = c.id)) AS people \
               FROM grouping c JOIN entity e ON e.id = c.id \
               WHERE c.kind = :kind AND e.deleted_at IS NULL AND c.key > :after_key \
+                AND NOT (c.kind = 'relation' AND c.key = 'related') \
               ORDER BY c.key ASC LIMIT :n",
         params: &[param("kind", ParamTy::Text)],
         reads: &["grouping", "edge"],
@@ -711,18 +877,25 @@ pub const LABELS: Read<KindRow> = read(
 pub const RELATIONS: Read<Relation> = read(
     ReadDecl {
         name: "people.relations",
-        shape: Shape::BoundedChild,
-        sql: "SELECT x.to_id AS id, t.title AS name, COALESCE(l.title, '') AS relation \
+        shape: Shape::PagedList,
+        sql: "SELECT x.to_id AS id, t.title AS name, \
+                     CASE WHEN c.key = 'related' THEN '' ELSE l.title END AS relation, \
+                     COALESCE((SELECT bl.title FROM edge y \
+                                 JOIN grouping b ON b.id = y.label_id \
+                                 JOIN entity bl ON bl.id = b.id \
+                                WHERE y.from_id = x.to_id AND y.rel = 'related' \
+                                  AND y.to_id = x.from_id AND b.key <> 'related' LIMIT 1), '') AS back \
               FROM edge x \
               JOIN entity t ON t.id = x.to_id \
-              LEFT JOIN entity l ON l.id = x.label_id \
+              JOIN grouping c ON c.id = x.label_id \
+              JOIN entity l ON l.id = c.id \
               WHERE x.from_id = :person AND x.rel = 'related' AND t.deleted_at IS NULL \
-              ORDER BY x.to_id LIMIT 51",
+              AND x.to_id > :after_id ORDER BY x.to_id LIMIT :n",
         params: PERSON,
-        reads: &["edge"],
+        reads: &["edge", "grouping"],
         across: &["entity"],
         bound: 50,
-        cursor: &[],
+        cursor: &[asc_id("id", "after_id")],
     },
     Relation::of,
 );
@@ -896,20 +1069,30 @@ pub struct Double {
 pub const DOUBLES: Read<Double> = read(
     ReadDecl {
         name: "people.doubles",
-        shape: Shape::BoundedChild,
-        sql: "SELECT a.id AS held, b.id AS twin, a.title AS title \
+        shape: Shape::PagedList,
+        sql: "SELECT a.id AS held, b.id AS twin, a.title AS title, \
+                     a.created_at AS held_at, a.n AS held_row, b.created_at AS twin_at \
               FROM entity a INDEXED BY entity_by_title_nocase \
               CROSS JOIN entity b INDEXED BY entity_by_title_nocase \
                 ON b.kind = 'person' AND b.title = a.title COLLATE NOCASE \
                AND (b.created_at, b.id) > (a.created_at, a.id) AND b.deleted_at IS NULL \
               WHERE a.kind = 'person' AND a.deleted_at IS NULL AND a.title <> '' \
+                AND (a.title, a.created_at, a.id, a.n, b.created_at, b.id) \
+                  > (:after_title COLLATE NOCASE, :after_at, :after_id, :after_row, :twin_at, :twin_id) \
                 AND NOT EXISTS (SELECT 1 FROM vault v WHERE v.id = 1 AND v.self_id IN (a.id, b.id)) \
-              LIMIT 51",
+              ORDER BY a.title COLLATE NOCASE, a.created_at, a.id, a.n, b.created_at, b.id LIMIT :n",
         params: &[],
         reads: &["entity", "vault"],
         across: &[],
         bound: 50,
-        cursor: &[],
+        cursor: &[
+            asc("title", "after_title"),
+            asc_int("held_at", "after_at"),
+            asc_id("held", "after_id"),
+            asc_int("held_row", "after_row"),
+            asc_int("twin_at", "twin_at"),
+            asc_id("twin", "twin_id"),
+        ],
     },
     |row| {
         Ok(Double {
@@ -938,6 +1121,77 @@ pub const LAST_STARRED: Read<Id> = read(
 );
 
 /// Others who can be reached where `:person` can: likely the same person twice.
+/// The pictures of up to [`photos::TILES_AT_ONCE`] people, by the person's id: the file's hash.
+pub const AVATARS: Read<(String, Option<String>)> = read(
+    ReadDecl {
+        name: "people.avatars",
+        sql: concat!(
+            "SELECT id, avatar FROM person WHERE id IN (",
+            photos::requested_ids!(),
+            ") AND avatar IS NOT NULL LIMIT 51"
+        ),
+        reads: &["person"],
+        ..photos::TILES.decl
+    },
+    |row| Ok((id(row, "id")?, opt_blob_hash(row, "avatar")?)),
+);
+
+/// The photos, not videos, of a person: the ones they are marked in, and the ones linked by hand.
+macro_rules! their_pictures {
+    ($past_seen:literal, $past_linked:literal) => {
+        concat!(
+            "SELECT x.from_id AS id FROM edge x INDEXED BY edge_reverse CROSS JOIN photo p ON p.id = x.from_id \
+              CROSS JOIN entity e ON e.id = p.id \
+              WHERE x.to_id = :person AND x.rel = 'depicts'",
+            $past_seen,
+            " AND p.form = 'photo' AND e.deleted_at IS NULL AND e.parent_id IS NULL \
+             UNION ALL \
+             SELECT l.to_id AS id FROM edge l CROSS JOIN photo p ON p.id = l.to_id \
+              CROSS JOIN entity e ON e.id = p.id \
+              WHERE l.from_id = :person AND l.rel = 'linked'",
+            $past_linked,
+            " AND p.form = 'photo' AND e.deleted_at IS NULL AND e.parent_id IS NULL \
+              AND NOT EXISTS (SELECT 1 FROM edge d \
+                              WHERE d.from_id = l.to_id AND d.rel = 'depicts' AND d.to_id = :person)"
+        )
+    };
+}
+
+pub const PICTURES: Read<Id> = read(
+    ReadDecl {
+        name: "people.pictures",
+        shape: Shape::PagedList,
+        sql: concat!(
+            their_pictures!(" AND x.from_id < :after", " AND l.to_id < :after"),
+            " ORDER BY id DESC LIMIT :n"
+        ),
+        params: PERSON,
+        reads: &["edge", "photo"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_id("id", "after")],
+    },
+    Id::of,
+);
+
+pub const PICTURES_COUNT: Read<Count> = read(
+    ReadDecl {
+        name: "people.pictures_count",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT count(*) AS count FROM (",
+            their_pictures!("", ""),
+            ")"
+        ),
+        params: PERSON,
+        reads: &["edge", "photo"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
+);
+
 pub const SAME_REACH: Read<Id> = read(
     ReadDecl {
         name: "people.same_reach",
@@ -1112,7 +1366,12 @@ pub const READS: &[ReadDecl] = &[
     DERIVED_CONTACTS.decl,
     DERIVED_CONTACT.decl,
     RECONNECT_COUNT.decl,
+    RECONNECT_PEOPLE.decl,
     UPCOMING_DATES.decl,
+    BIRTHDAY_ALERT.decl,
+    BIRTHDAY_LEFT_OUT.decl,
+    BIRTHDAYS.decl,
+    BIRTHDAY_COUNT.decl,
     RECENT_TOUCHES.decl,
     TOUCH_BY_ID.decl,
     BY_ID.decl,
@@ -1120,6 +1379,7 @@ pub const READS: &[ReadDecl] = &[
     CONTACT_VALUE.decl,
     DATES.decl,
     DATE_REMINDERS.decl,
+    CADENCE_REMINDER.decl,
     RELATIONS.decl,
     ORGS.decl,
     LISTS.decl,
@@ -1128,6 +1388,9 @@ pub const READS: &[ReadDecl] = &[
     PICKS.decl,
     PICKS_OF.decl,
     LAST_STARRED.decl,
+    AVATARS.decl,
+    PICTURES.decl,
+    PICTURES_COUNT.decl,
     SAME_REACH.decl,
     DOUBLES.decl,
     LABELS.decl,
@@ -1147,7 +1410,7 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "person",
+        centraid_vault::model::Kind::Person,
         "people",
         "person",
         "people",
@@ -1171,7 +1434,7 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "touch",
+        centraid_vault::model::Kind::Touch,
         "people",
         "catch-up",
         "catch-ups",
@@ -1180,22 +1443,21 @@ pub const KINDS: &[KindDecl] = &[
     .footers(&[Footer::Linked, Footer::MentionedIn])
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "list",
+        centraid_vault::model::Kind::List,
         "people",
         "list",
         "lists",
         Trash::Listed("people.trash"),
     ),
     KindDecl::new(
-        "touch_kind",
+        centraid_vault::model::Kind::TouchKind,
         "people",
         "catch-up type",
         "catch-up types",
         Trash::Purged("a type is purged outright; a catch-up cannot sit on one that is gone"),
-    )
-    .sits_in(&["touch_kind"]),
+    ),
     KindDecl::new(
-        "relation",
+        centraid_vault::model::Kind::Relation,
         "people",
         "relationship",
         "relationships",

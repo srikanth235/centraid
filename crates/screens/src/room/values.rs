@@ -37,6 +37,7 @@ fn usual(metric: &str) -> std::ops::RangeInclusive<f64> {
         "body_temp_c" => 34.0..=42.0,
         "moving_min" => 0.0..=720.0,
         "distance_m" => 0.0..=300_000.0,
+        "water_ml" => 0.0..=5_000.0,
         _ => f64::MIN..=f64::MAX,
     }
 }

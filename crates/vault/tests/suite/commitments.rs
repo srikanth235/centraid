@@ -762,9 +762,12 @@ fn every_kind_has_exactly_one_host_and_the_hosts_are_exactly_the_composite_casca
                     "{host} carries its own kind, a lookup row"
                 );
             } else {
+                let mut hosted = Kind::ALL.iter().filter(|kind| kind.host() == host);
+                let name = hosted.next().expect("one kind per dedicated host").as_str();
+                assert!(hosted.next().is_none(), "{host} holds more than one kind");
                 assert!(
-                    sql.contains(&format!("kind TEXT GENERATED ALWAYS AS ('{host}') VIRTUAL")),
-                    "{host} is its own kind, generated and never written"
+                    sql.contains(&format!("kind TEXT GENERATED ALWAYS AS ('{name}') VIRTUAL")),
+                    "{host} must generate its declared kind {name}"
                 );
             }
         }
@@ -1147,6 +1150,11 @@ const TEXT: &[(&str, &str, Text)] = &[
     ),
     ("message", "text", Text::Found),
     (
+        "message",
+        "reply",
+        Text::Not("the kind of an answer and the days asked for; its items are cards, read live"),
+    ),
+    (
         "message_part",
         "label",
         Text::Not("a pasted image's own name; a photo's or document's title is read live"),
@@ -1157,6 +1165,7 @@ const TEXT: &[(&str, &str, Text)] = &[
         Text::Not("a closed code of at most 24 letters that names no word of the item"),
     ),
     ("locker_item_field", "value_text", Text::Found),
+    ("pdf_signature", "sealed", Text::Sealed),
     ("locker_item_field", "value_sealed", Text::Sealed),
     (
         "locker_item_field",
@@ -1195,6 +1204,48 @@ const TEXT: &[(&str, &str, Text)] = &[
         "algorithm",
         Text::Not("a signature algorithm name"),
     ),
+    (
+        "money_repeat_term",
+        "rrule",
+        Text::Not("a calendar recurrence rule"),
+    ),
+    ("money_repeat_term", "title", Text::Found),
+    ("money_repeat_term", "memo", Text::Found),
+    (
+        "workout_exercise",
+        "name",
+        Text::Not("exercise picker searches names in Health"),
+    ),
+    (
+        "workout_exercise",
+        "muscle",
+        Text::Not("a filter label in the exercise picker"),
+    ),
+    (
+        "medicine_plan",
+        "dose",
+        Text::Not("instructions shown with the medicine in Health"),
+    ),
+    (
+        "medicine_plan",
+        "note",
+        Text::Not("private medicine instructions in Health"),
+    ),
+    (
+        "medicine_plan",
+        "rule",
+        Text::Not("the schedule in recurrence notation"),
+    ),
+    (
+        "cycle_day",
+        "note",
+        Text::Not("the member searches private notes only in Health"),
+    ),
+    (
+        "food_entry",
+        "amount",
+        Text::Not("a portion shown with its food in Health"),
+    ),
     ("txn", "memo", Text::Found),
     ("txn", "check_number", Text::Found),
     ("txn_split", "memo", Text::Found),
@@ -1207,14 +1258,14 @@ const TEXT: &[(&str, &str, Text)] = &[
         ),
     ),
     (
-        "alert",
-        "timing",
-        Text::Not("how `fire_key` reads: fixed or floating"),
+        "task",
+        "due_order",
+        Text::Not("`due` again, with undated reminders last, to sort by"),
     ),
     (
         "alert",
-        "fire_key",
-        Text::Not("an instant or a wall clock the writer computed"),
+        "timing",
+        Text::Not("how `fire_key` reads: fixed or floating"),
     ),
     ("index_state", "built_at", Text::Not("an instant")),
 ];

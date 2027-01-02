@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::entity as entity_reads;
+use centraid_domain::apps::{cards, entity as entity_reads};
 use centraid_domain::read::Args;
 use centraid_search::{Answer as SearchAnswer, SearchRequest};
 use serde_json::json;
@@ -80,11 +80,10 @@ pub fn section_if_set(b: &mut Build<'_>, id: &str, tie: Tie) -> Option<wire::Roo
 
 fn section_of(b: &mut Build<'_>, id: &str, tie: Tie, with_add: bool) -> Option<wire::RoomBlock> {
     let people = b
-        .run(
+        .all(
             &entity_reads::PEOPLE_ON,
             &Args::new().text("id", id).text("rel", tie.rel()),
         )
-        .map(|answer| answer.rows)
         .unwrap_or_default();
     let mut rows: Vec<wire::RoomBlock> = people
         .into_iter()
@@ -175,11 +174,10 @@ pub fn with_blocks(
     refused: &BTreeSet<String>,
 ) -> Vec<wire::RoomBlock> {
     let people = b
-        .run(
+        .all(
             &entity_reads::PEOPLE_ON,
             &Args::new().text("id", txn).text("rel", "with"),
         )
-        .map(|answer| answer.rows)
         .unwrap_or_default();
     let names: Vec<&str> = people.iter().map(|(_, name)| name.as_str()).collect();
     let said = if names.is_empty() {
@@ -274,17 +272,20 @@ impl Picker {
         from_locker: bool,
     ) -> Result<Vec<Candidate>, String> {
         if !from_locker {
-            return super::mention::candidates_of(b, term, MATCHES).map(|found| {
-                found
-                    .into_iter()
-                    .filter(|hit| hit.id != self.id)
-                    .map(|hit| Candidate {
-                        id: hit.id,
-                        kind: hit.kind,
-                        title: hit.title,
-                    })
-                    .collect()
-            });
+            let request = SearchRequest::link_picker(term, MATCHES);
+            let Ok(SearchAnswer::Data { page, .. }) = b.door.search_page(&request) else {
+                return Err(super::search_view::unavailable());
+            };
+            return Ok(page
+                .rows
+                .into_iter()
+                .filter(|hit| hit.id != self.id && hit.entity != "locker_item")
+                .map(|hit| Candidate {
+                    id: hit.id,
+                    kind: hit.entity,
+                    title: hit.title,
+                })
+                .collect());
         }
         let kinds = ["account", "place", "person"];
         if term.is_empty() {
@@ -338,9 +339,20 @@ impl RoomScreen for Picker {
             .title(&shared::link_picker_title(EN))
             .back(&mut b.sel, &shared::kit_dismiss(EN));
         let term = b.ui.fields.value(SEARCH).unwrap_or("").trim().to_owned();
-        let from_locker = b
+        let Some(source) = b
             .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-            .is_ok_and(|meta| meta.rows.iter().any(|row| row.kind == "locker_item"));
+            .ok()
+            .and_then(|meta| meta.rows.into_iter().next())
+        else {
+            return sheet
+                .failed(
+                    &mut b.sel,
+                    &shared::link_unavailable(EN),
+                    &shared::kit_retry(EN),
+                )
+                .build();
+        };
+        let from_locker = source.kind == "locker_item";
         let found = match self.candidates(b, &term, from_locker) {
             Ok(found) => found,
             Err(sentence) => {
@@ -349,6 +361,23 @@ impl RoomScreen for Picker {
                     .build();
             }
         };
+        let note_ids: Vec<_> = found
+            .iter()
+            .filter(|item| item.kind == "note")
+            .map(|item| item.id.clone())
+            .collect();
+        let mut snippets = std::collections::BTreeMap::new();
+        for ids in note_ids.chunks(cards::BATCH) {
+            if let Ok(page) = b.run(&cards::NOTES, &cards::args(ids)) {
+                for card in page.rows {
+                    let note = card.row;
+                    snippets.insert(
+                        note.id,
+                        super::notes::snippet_of(&note.head, &note.title, note.markdown),
+                    );
+                }
+            }
+        }
         let linked = self.linked(b);
         let search = form::text(
             &mut b.sel,
@@ -387,6 +416,7 @@ impl RoomScreen for Picker {
                     &candidate.id,
                     &candidate.title,
                 ))
+                .snippet(snippets.get(&candidate.id).map_or("", String::as_str))
                 .selected(held)
                 .meta(&super::link_picker::kind_word(&candidate.kind))
                 .into_block()

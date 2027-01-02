@@ -10,6 +10,7 @@ import "centraid/core/v1/assist.proto";
 import "centraid/core/v1/chat_screens.proto";
 import "centraid/core/v1/content.proto";
 import "centraid/core/v1/kit_screens.proto";
+import "centraid/core/v1/locker_fill.proto";
 import "centraid/core/v1/route.proto";
 
 enum RoomKind {
@@ -68,12 +69,33 @@ message Room {
   // The page says how long ago something was, so it grows old while it stands: a shell that has it
   // in front, with Centraid open, sends `RoomMinute` when it comes to the front and each minute after.
   bool tells_time = 66;
+  // A countdown floating at the foot, over the blocks (the rest between two sets).
+  RoomTimer timer = 67;
+  // Stands over the page's foot, above the action bar or the keyboard.
+  RoomFloatBar float_bar = 68;
+  // Every `RoomInitials.photo` of this room, each once: the shell asks where all of them are at once.
+  repeated string avatars = 69;
   reserved 64;
   reserved "plain_page";
 }
 
 message RoomActionBar {
   repeated RoomBarKey keys = 1;
+  // The words stand under each glyph, and an `on` key stands on a plate instead of being filled in
+  // (Mark up's Highlight, Pen, Text, Sign).
+  bool labelled = 2;
+}
+
+// ONE ROUND BAR FLOATING OVER A PAGE BEING WORKED ON: the words to find with their count, the colours
+// of a pen, the field before and after. In order: `before`, the field or the colours, `label`, `keys`.
+message RoomFloatBar {
+  repeated RoomAction before = 1;
+  // Typed into where it stands, with a magnifier before it.
+  RoomField field = 2;
+  RoomChoice colours = 3;
+  // "2 of 7", "Field 4 of 6".
+  string label = 4;
+  repeated RoomAction keys = 5;
 }
 
 message RoomBarKey {
@@ -84,6 +106,7 @@ message RoomBarKey {
   bool destructive = 4;
   // Drawn filled (the star of a starred document).
   bool on = 5;
+  bool disabled = 6;
 }
 
 message RoomLoading {}
@@ -256,6 +279,9 @@ message RoomBlock {
   reserved "glance", "linked", "mentioned_in", "steps";
   oneof kind {
     RoomHero hero = 1;
+    // One widget on a wallpaper, as it will stand on the Home Screen.
+    MemberWidgetCard widget_preview = 110;
+    RoomWidgetGallery widget_gallery = 111;
     RoomSection section = 2;
     RoomRow row = 3;
     RoomFacts facts = 4;
@@ -286,6 +312,8 @@ message RoomBlock {
     RoomIntro intro = 60;
     RoomPhotoShelves photo_shelves = 61;
     RoomHealthMetrics health_metrics = 62;
+    RoomMonth month = 63;
+    RoomSets sets = 64;
     RoomTags tags = 80;
     RoomPhotoCrop photo_crop = 81;
     RoomNotice notice = 82;
@@ -293,7 +321,259 @@ message RoomBlock {
     RoomActions actions = 84;
     RoomSetup setup = 85;
     RoomBanner banner = 86;
+    RoomPdfPage pdf_page = 88;
+    RoomPdfPages pdf_pages = 89;
+    RoomSignature signature = 90;
+    RoomPhotoCircle photo_circle = 97;
+    RoomMade made = 120;
   }
+}
+
+// WHAT LOCKER MADE, alone in a card with the key that makes another. Drawn in even letters, larger when
+// `large` (a PIN).
+message RoomMade {
+  string text = 1;
+  bool large = 2;
+  RoomAction again = 3;
+}
+
+// A MONTH IN A CARD: its title between a key back and a key forward, the weekday letters, and a cell
+// for each day. Rust sends the first weekday, every mark and every spoken word.
+message RoomMonth {
+  string title = 1;
+  // Absent draws no key.
+  RoomAction earlier = 2;
+  RoomAction later = 3;
+  // Seven letters, the first column's first.
+  repeated string weekdays = 4;
+  // The empty cells before day one.
+  uint32 lead = 5;
+  repeated RoomMonthDay days = 6;
+  // What each mark says, under the days.
+  repeated RoomMonthKey legend = 7;
+}
+
+message RoomMonthDay {
+  // Empty: the day opens nothing.
+  string selector_id = 1;
+  string label = 2;
+  RoomDayMark mark = 3;
+  bool today = 4;
+  string a11y_label = 5;
+}
+
+enum RoomDayMark {
+  ROOM_DAY_MARK_UNSPECIFIED = 0;
+  ROOM_DAY_MARK_FILLED = 1;
+  ROOM_DAY_MARK_DASHED = 2;
+}
+
+message RoomMonthKey {
+  RoomDayMark mark = 1;
+  string label = 2;
+}
+
+// NUMBERED SETS: a row each with what was done last time, up to two number boxes and a tick, under
+// their column words. Rust sends every word, value and unit and decides what a tick does.
+message RoomSets {
+  // The words over the row's parts, first to last: the label, last time, each box, the tick.
+  repeated string columns = 1;
+  repeated RoomSetRow rows = 2;
+}
+
+message RoomSetRow {
+  string label = 1;
+  // "60 × 8", and how it is read aloud.
+  string last = 2;
+  string last_a11y = 3;
+  // Each holds a `text` input and its own spoken name ("Set 2, weight in kilograms").
+  repeated RoomField boxes = 4;
+  string tick_selector_id = 5;
+  bool ticked = 6;
+  string tick_a11y = 7;
+}
+
+// A COUNTDOWN AT THE FOOT, drawn from the instant it ends, so leaving the app never stretches it. A
+// screen reader reads it when asked and is not told each second.
+message RoomTimer {
+  string label = 1;
+  int64 ends_at_ms = 2;
+  uint32 total_seconds = 3;
+  repeated RoomKey keys = 4;
+  // Read aloud when asked; "{time}" stands for what is left.
+  string left_a11y = 5;
+  // Tapped once when it runs out.
+  string ended_selector_id = 6;
+}
+
+// ONE PAGE OF A PDF BEING WORKED ON: words found in it, marks laid on it, a form filled in, a
+// signature placed. Every place is in the page's own units from the top left corner of the page as it
+// is seen, `width` by `height`. Rust sends the marks, the fields and the box being moved in those
+// units; the shell alone turns them into places on the screen, draws them over the file's own page,
+// and answers each touch in the same units. Two fingers move and enlarge the page under every tool.
+message RoomPdfPage {
+  // Its canvas events: `pdf_drawn`, `pdf_tap`, `pdf_found`.
+  string selector_id = 1;
+  RoomThumb file = 2;
+  // From 1.
+  uint32 page = 3;
+  uint32 pages = 4;
+  // Zero while Rust has not read the page (Find): the shell uses the file's own size.
+  double width = 5;
+  double height = 6;
+  RoomPdfTool tool = 7;
+  // What the finger lays down with HIGHLIGHT and PEN.
+  RoomPdfInk ink = 8;
+  // In the order they were made. Each is spoken by its `label` and taken off by its `remove`.
+  repeated RoomPdfMark marks = 9;
+  repeated RoomPdfField fields = 10;
+  // The words to show on this page, and which of them stands out, from 1.
+  string find = 11;
+  uint32 find_current = 12;
+  // Round keys beside the caption; absent at the first and the last page.
+  RoomAction previous_page = 13;
+  RoomAction next_page = 14;
+  // Said under the page ("Drag to move, pull the corner to resize.").
+  string caption = 15;
+}
+
+enum RoomPdfTool {
+  // One finger turns the page or moves an enlarged one, and a tap picks a field or a mark.
+  ROOM_PDF_TOOL_UNSPECIFIED = 0;
+  // A drag lays a wash on the lines of words it crosses, a tap on the word under it.
+  ROOM_PDF_TOOL_HIGHLIGHT = 1;
+  ROOM_PDF_TOOL_PEN = 2;
+  // A tap puts words where it lands.
+  ROOM_PDF_TOOL_TEXT = 3;
+  // One finger moves the picked mark.
+  ROOM_PDF_TOOL_PLACE = 4;
+}
+
+message RoomPdfRect {
+  double x = 1;
+  double y = 2;
+  double w = 3;
+  double h = 4;
+}
+
+message RoomPdfPoint {
+  double x = 1;
+  double y = 2;
+}
+
+message RoomPdfStroke {
+  repeated RoomPdfPoint points = 1;
+}
+
+message RoomPdfInk {
+  // 0xRRGGBB.
+  uint32 rgb = 1;
+  // How much of it covers the page, in thousandths. A highlight is multiplied with what is under it.
+  uint32 cover_milli = 2;
+  // A stroke's width, in the page's units.
+  double width = 3;
+}
+
+message RoomPdfMark {
+  // A tap picks the mark.
+  string selector_id = 1;
+  // "Yellow highlight on “deposit”", "Your signature".
+  string label = 2;
+  RoomPdfInk ink = 3;
+  repeated RoomPdfRect washes = 4;
+  repeated RoomPdfStroke strokes = 5;
+  RoomPdfText text = 6;
+  // Around all of it: the dashed box of a picked mark, and what a screen reader touches.
+  RoomPdfRect box = 7;
+  bool picked = 8;
+  // The box can be dragged and its corner pulled, keeping its shape: each end is a `pdf_moved` on
+  // this selector.
+  string move_selector_id = 9;
+  RoomAction remove = 10;
+  // Move left, Move up, Larger: what a screen reader offers beside the drag.
+  repeated RoomAction moves = 11;
+}
+
+// Lines set in Helvetica at `size`, the first baseline `size` below the box and each next one 1.15 of it.
+message RoomPdfText {
+  string words = 1;
+  double size = 2;
+  // Set while the words are being typed on the page.
+  RoomField entry = 3;
+}
+
+enum RoomPdfFieldKind {
+  ROOM_PDF_FIELD_KIND_UNSPECIFIED = 0;
+  ROOM_PDF_FIELD_KIND_TEXT = 1;
+  ROOM_PDF_FIELD_KIND_TICK = 2;
+  // Opens a list.
+  ROOM_PDF_FIELD_KIND_CHOICE = 3;
+  ROOM_PDF_FIELD_KIND_RADIO = 4;
+}
+
+message RoomPdfField {
+  // A tap goes to it, turns a tick, picks a radio, opens a list.
+  string selector_id = 1;
+  RoomPdfRect box = 2;
+  RoomPdfFieldKind kind = 3;
+  // "Emergency phone".
+  string label = 4;
+  // What it holds now, as words; the file's own page may still show an earlier value.
+  string value = 5;
+  bool on = 6;
+  // Changed since the file was opened: the shell draws `value` or `on` over the file's own.
+  bool changed = 7;
+  bool current = 8;
+  bool read_only = 9;
+  // Set on the current field while it is typed into.
+  RoomField entry = 10;
+  // Its words' size and how far under the box's top their first line stands, in the page's units.
+  double size = 11;
+  double baseline = 12;
+}
+
+// THE PAGES OF A PDF AS A GRID OF PICTURES, numbered in the order they stand in, with a dashed tile
+// after the last one.
+message RoomPdfPages {
+  repeated RoomPdfPageTile pages = 1;
+  RoomAction add = 2;
+  // Said under the grid.
+  string caption = 3;
+}
+
+message RoomPdfPageTile {
+  // A tap picks the page or lets it go.
+  string selector_id = 1;
+  // The PDF the page is in, or the picture it is made of.
+  RoomThumb file = 2;
+  // From 1, in that PDF.
+  uint32 page = 3;
+  // Turned clockwise by this many quarters on top of how the file stands.
+  uint32 quarters = 4;
+  bool picked = 5;
+  // "3"; `file.alt` is spoken.
+  string label = 6;
+  // The page can be held and dragged: a `RoomChange` on it carries in `option` the `selector_id` of
+  // the page it now stands before ("" = last), as a `RoomRow` does.
+  string move_selector_id = 7;
+  // Move earlier, Move later, for a screen reader.
+  repeated RoomAction moves = 8;
+}
+
+// A SIGNATURE: the pad it is drawn on, or one kept from before. Its strokes run from 0 to 1 across
+// and down the pad, which is `aspect_milli` thousandths as wide as it is high.
+message RoomSignature {
+  // A pad's canvas event is `pdf_drawn` with one stroke; a kept one takes a tap.
+  string selector_id = 1;
+  bool pad = 2;
+  repeated RoomPdfStroke strokes = 3;
+  uint32 aspect_milli = 4;
+  uint32 rgb = 5;
+  // "Sign with a finger", under the pad's line.
+  string hint = 6;
+  // Clear on a pad, Remove on a kept one.
+  RoomAction remove = 7;
+  string a11y_label = 8;
 }
 
 // THE BAND ON AN EARLIER VERSION ("As it was on Mon 3 March · 09:30", the read-only line under it):
@@ -319,9 +599,10 @@ message RoomNotice {
   string body = 6;
 }
 
-// THE PHOTO EDITOR'S CROP (PhotoEditor), the fifth canvas (owner ruling 2026-12-01): the photo turned
-// by `quarters` and flipped, a crop frame the member drags to move and pinches to resize, and a
-// straighten slider. The frame keeps its shape; Rust sends it in thousandths of the turned frame.
+// THE PHOTO EDITOR'S CANVAS (PhotoEditor), the fifth (owner ruling 2026-12-01). With `slider` or `trim`
+// set, only that and `selector_id` are, and the block is that slider or that filmstrip. Otherwise it is
+// the photo, turned by `quarters` and flipped, and on the crop stage a frame the member drags to move
+// and pinches to resize. The frame keeps its shape; Rust sends it in thousandths of the turned frame.
 message RoomPhotoCrop {
   string selector_id = 1;
   RoomThumb photo = 2;
@@ -337,11 +618,189 @@ message RoomPhotoCrop {
   sint32 straighten = 10;
   // "Drag to move the crop, pinch to resize it".
   string hint = 11;
-  // "Straighten +3°".
-  string straighten_label = 12;
-  // This block draws only the straighten slider, no photo (it sits after the ratio and the summary);
-  // the block above it draws the photo without a slider (its `straighten_label` is empty).
-  bool slider_only = 13;
+  reserved 12, 13;
+  reserved "straighten_label", "slider_only";
+  RoomPhotoColours colours = 14;
+  RoomPhotoDrawing drawing = 15;
+  RoomPhotoStage stage = 16;
+  // A tap shows the original or the edit again; holding the photo does the same until it is let go.
+  // Either way the crop stays and the colours and the drawing go.
+  RoomAction compare = 17;
+  // A pill on the photo ("Fixed").
+  string badge = 18;
+  // Answer once with `RoomPhotoHistogram`, all zeros when the photo cannot be read.
+  bool histogram_wanted = 19;
+  // The width over the height of the finished frame, in thousandths.
+  uint32 finished_aspect_milli = 20;
+  // Set on a video: the part that plays and whether it is heard.
+  RoomVideoCut cut = 21;
+  RoomPhotoSlider slider = 22;
+  RoomVideoTrim trim = 23;
+  // The play key on a video ("Play the kept part"). The phone plays what `cut` keeps, with `colours`
+  // on it, and nothing is sent.
+  string play_label = 24;
+}
+
+enum RoomPhotoStage {
+  ROOM_PHOTO_STAGE_UNSPECIFIED = 0;
+  // The whole turned photo under the crop frame, which takes drags and pinches.
+  ROOM_PHOTO_STAGE_CROP = 1;
+  // The finished frame alone.
+  ROOM_PHOTO_STAGE_FINISHED = 2;
+  // The finished frame, which takes `RoomPhotoDrawn`.
+  ROOM_PHOTO_STAGE_DRAW = 3;
+}
+
+// THE EDIT, IN THE ORDER BOTH PHONES APPLY IT, in the preview and in the saved file alike. The
+// upright original (its own orientation applied) is W by H pixels. A photo of more than 24,000,000
+// pixels is first made smaller: each side is floor(side * sqrt(24000000 / (W*H))).
+//
+// 1. Flip left to right, then turn clockwise by `quarters`. The frame is now W' by H'.
+// 2. Turn clockwise by `straighten` degrees about the centre and grow by
+//   cos|a| + sin|a| * max(W'/H', H'/W'). The frame stays W' by H', so no corner is empty.
+// 3. Crop. A left or top edge is floor((milli * side + 500) / 1000) pixels. A width or height is
+//   rounded the same way, at least 1 and kept inside the frame. `ShellRenderEdit.out_width` and
+//   `out_height` are the size to save; scale to them when they differ.
+// 4. Colour, on 8-bit sRGB as it is encoded (gamma included, never linear light), red, green and
+//   blue each: v = curve[v], then for each row of the matrix
+//   clamp((m0*r + m1*g + m2*b + m3*a + m4 + 2048) >> 12, 0, 255), the shift rounding down.
+//   A still is exact. A video frame and a preview drawn on the graphics chip may be 1 away.
+// 5. The drawing, over the coloured frame and never coloured by it.
+//
+// `contracts/photos/edit-render.json` holds pictures and the pixels expected of them.
+message RoomPhotoColours {
+  // Four rows (red, green, blue, alpha) of five: red, green, blue, alpha, constant. 4096 is one, and
+  // the constant counts in 4096ths of a level. Every coefficient but the constant fits 16 bits.
+  repeated sint32 matrix = 1;
+  // 256 steps, one byte each, never falling.
+  bytes curve = 2;
+  // The matrix and the curve change nothing: keep the photo's own colour space and a video's range.
+  bool unchanged = 3;
+}
+
+// Places and lengths are in ten-thousandths of the finished frame (of the whole turned frame on the
+// crop stage), so nothing is mapped on the phone: across is of its width, down is of its height, and a
+// width or a size is of its longer side. A mark can lie partly outside, and is clipped there.
+message RoomPhotoDrawing {
+  // In the order they are drawn.
+  repeated RoomPhotoMark marks = 1;
+  RoomPhotoDrawTool tool = 2;
+  // What a stroke looks like while it is being drawn: a mark with no points. Absent while the tool
+  // draws no stroke and while the drawing is full.
+  RoomPhotoMark pen = 3;
+}
+
+enum RoomPhotoDrawTool {
+  ROOM_PHOTO_DRAW_TOOL_UNSPECIFIED = 0;
+  ROOM_PHOTO_DRAW_TOOL_PEN = 1;
+  ROOM_PHOTO_DRAW_TOOL_MARKER = 2;
+  ROOM_PHOTO_DRAW_TOOL_TEXT = 3;
+  ROOM_PHOTO_DRAW_TOOL_ERASER = 4;
+}
+
+message RoomPhotoMark {
+  string id = 1;
+  // 0xRRGGBB, sRGB.
+  uint32 rgb = 2;
+  // Mixed with what is under it on 8-bit sRGB as it is encoded. A stroke that crosses itself is no
+  // darker there.
+  uint32 opacity_percent = 3;
+  oneof kind {
+    RoomPhotoStroke stroke = 4;
+    RoomPhotoWords words = 5;
+  }
+  // Drawn with a corner to resize it by where it can be, and with `remove` at its other corner.
+  bool selected = 6;
+  // "Red pen line".
+  string a11y_label = 7;
+  // Chooses the mark, for a screen reader and a keyboard. Set on the draw stage only.
+  string selector_id = 8;
+  RoomAction remove = 9;
+}
+
+// Round ends and round joins. One point is a dot.
+message RoomPhotoStroke {
+  uint32 width = 1;
+  // Across, down, across, down.
+  repeated sint32 points = 2;
+}
+
+// The system's bold face, upright whatever the photo was turned by, its lines centred on each other.
+message RoomPhotoWords {
+  // Already broken into lines: the phone breaks none itself, except in the field of `entry`.
+  string text = 1;
+  // The centre of the block of lines.
+  sint32 x = 2;
+  sint32 y = 3;
+  // The height of the face.
+  uint32 size = 4;
+  // The words are being typed: the field stands where they are drawn, in their size and colour.
+  RoomField entry = 5;
+}
+
+// One slider in a card: the label, the value and a track. A drag sends `RoomPhotoSlid`.
+message RoomPhotoSlider {
+  string label = 1;
+  // "+18".
+  string value_label = 2;
+  sint32 value = 3;
+  sint32 least = 4;
+  sint32 most = 5;
+  // Where the filled part of the track starts.
+  sint32 neutral = 6;
+}
+
+message RoomVideoCut {
+  uint64 start_ms = 1;
+  // 0 is the end of the video.
+  uint64 end_ms = 2;
+  bool keep_sound = 3;
+}
+
+// The filmstrip with its two handles. A drag sends `RoomVideoTrimmed`; the four steps move a handle by
+// one second for a keyboard and a screen reader.
+message RoomVideoTrim {
+  // 0 until the length is known: draw no handles.
+  uint64 length_ms = 1;
+  uint64 start_ms = 2;
+  uint64 end_ms = 3;
+  // The handles never come closer than this.
+  uint64 shortest_ms = 4;
+  // "0:11" and "0:43".
+  string start_label = 5;
+  string end_label = 6;
+  // "Keeps 0:32 of 1:00".
+  string kept_label = 7;
+  // What a screen reader calls each handle.
+  string start_name = 8;
+  string end_name = 9;
+  RoomAction start_earlier = 10;
+  RoomAction start_later = 11;
+  RoomAction end_earlier = 12;
+  RoomAction end_later = 13;
+  // The same two times for a screen reader: "11 seconds".
+  string start_spoken = 14;
+  string end_spoken = 15;
+}
+
+// A PERSON'S PICTURE BEING CUT (`PersonPhotoCrop`): the circle stays where it is, and the photo moves
+// and grows under it but always fills it. One `RoomPhotoCropped` when a gesture ends, and one when
+// the photo first shows and the crop is still 0, for the largest square in its middle.
+message RoomPhotoCircle {
+  string selector_id = 1;
+  // A photo of the library by `ref`, or a shot kept nowhere yet by `content_hash`.
+  RoomThumb photo = 2;
+  // The square under the circle, in thousandths of the photo's width and height.
+  uint32 crop_x_milli = 3;
+  uint32 crop_y_milli = 4;
+  uint32 crop_w_milli = 5;
+  uint32 crop_h_milli = 6;
+  // The smaller side of the least square, in thousandths of the photo's smaller side.
+  uint32 least_milli = 7;
+  // "Drag to move, pinch to resize".
+  string hint = 8;
+  // What a screen reader calls the size it can raise and lower.
+  string size_label = 9;
 }
 
 // AN ITEM'S TAGS AS CHIPS (Photos' details, an editor): each tag a chip, with a remove where it can
@@ -371,15 +830,13 @@ message RoomChatThread {
   RoomChatSetup setup = 3;
   // "A newer model is ready": an offer drawn above the composer while the chat still answers.
   RoomChatBanner banner = 4;
-  reserved 5, 8;
-  reserved "intro", "searching";
   // The pill that scrolls back to the newest message while the member reads above it ("Latest").
-  string latest_label = 6;
-  RoomAction earlier = 7;
+  string latest_label = 5;
+  RoomAction earlier = 6;
   // Set only on an empty chat.
-  RoomChatGreeting greeting = 9;
+  RoomChatGreeting greeting = 7;
   // At most four, only on an empty chat with an empty draft.
-  repeated RoomChatStarter starters = 10;
+  repeated RoomChatStarter starters = 8;
 }
 
 message RoomChatGreeting {
@@ -399,46 +856,107 @@ message RoomChatMessage {
   string key = 1;
   // The member's own words (a bubble); else the assistant's answer.
   bool mine = 2;
+  // What Copy, Share and Read aloud take, and a question's words.
   string text = 3;
-  // "Stopped", "Proposed", "The document was cut short".
+  // "Stopped", "The document was cut short".
   repeated RoomChip chips = 4;
+  // What a question attached, a page a guide opens, or a Locker item.
   repeated RoomChatItem items = 5;
-  // The answer is still arriving: `text` grows with each room the core pushes.
+  // The answer is still arriving: `parts` grows with each room the core pushes.
   bool streaming = 6;
-  reserved 7, 10, 15, 16, 17;
-  reserved "activity", "notice", "activity_steps", "activity_label", "highlight";
-  // The row under the latest finished answer: Copy, Try again.
-  repeated RoomAction actions = 8;
-  // A write the answer proposed or made, as a card.
-  RoomChatChange change = 9;
-  // Deterministic follow-up choices, rendered after the result cards in this message.
-  repeated RoomAction reply_chips = 11;
-  repeated RoomChatPart parts = 12;
-  string read_aloud_label = 13;
-  string stop_reading_label = 14;
-  // The apps the answer read, or what it is doing now.
-  RoomChatWork work = 18;
+  RoomChatReply reply = 7;
+  // A write that waits for the member's tap, under what `reply.lead` asks.
+  RoomChatChange change = 8;
+  // The model's own words.
+  repeated RoomChatPart parts = 9;
+  // "Looking in Money…", until the answer is here.
+  string looking = 10;
   // The long-press menu's core-handled entries: Copy, Edit on the last question, Try again on the last answer.
-  repeated RoomAction menu = 19;
+  repeated RoomAction menu = 11;
   // How the answer ended when it did not finish.
-  RoomChatEnded ended = 20;
+  RoomChatEnded ended = 12;
   // On a question that has earlier versions.
-  RoomChatVersions versions = 21;
+  RoomChatVersions versions = 13;
   // The question being edited, drawn as a field in place.
-  RoomChatEdit edit = 22;
+  RoomChatEdit edit = 14;
   // The shell inserts Select text, Read aloud and Share into `menu` natively, with these words.
-  string select_text_label = 23;
-  string share_label = 24;
+  string select_text_label = 15;
+  string share_label = 16;
+  string read_aloud_label = 17;
+  string stop_reading_label = 18;
   // After the question being edited.
-  bool dimmed = 25;
+  bool dimmed = 19;
 }
 
-// "Looking in Money…" while running; "Looked in Calendar and People" once finished. A tap shows
-// `steps` inline; with none there is no chevron.
-message RoomChatWork {
+// AN ANSWER: a sentence first, then at most one thing under it, then at most three buttons
+// (`ChatSleep`, `ChatItems`, `ChatWhich`).
+message RoomChatReply {
+  // The names of the member's things in it are links. Absent under the model's own words.
+  RoomRichLine lead = 1;
+  // The person the sentence is about, before it.
+  RoomInitials face = 2;
+  // One of these.
+  RoomChatGraph graph = 3;
+  repeated RoomRow rows = 4;
+  RoomChatPhotos photos = 5;
+  repeated RoomChatFace faces = 6;
+  // Under `rows`: "Show more", then "Add something".
+  RoomAction more = 7;
+  RoomAction add = 8;
+  // The line that opens the page the answer is from. Without a selector it only says where it looked.
+  RoomChatSource source = 9;
+  // `primary`: it narrows the answer now, and a tap takes that back.
+  repeated RoomAction buttons = 10;
+  // "A general answer, not from your things. It can be wrong."
+  string note = 11;
+}
+
+message RoomChatSource {
+  string app_key = 1;
+  string text = 2;
+  string selector_id = 3;
+}
+
+// Bars on one of the widgets' grounds. The screen reader hears `figure`, `caption` and `a11y_label`,
+// never one stop for each bar.
+message RoomChatGraph {
+  // A ground of `design/tokens.toml`: "night", "rose", "navy".
+  string ground = 1;
+  string figure = 2;
+  string caption = 3;
+  repeated RoomChatBar bars = 4;
+  // Of the tallest bar, in thousandths; 0 draws no line.
+  uint32 average_milli = 5;
+  // Disabled at the newest.
+  RoomAction earlier = 6;
+  RoomAction later = 7;
+  // Week, Month, Year; `primary` is the one in view.
+  repeated RoomAction spans = 8;
+  string a11y_label = 9;
+}
+
+message RoomChatBar {
   string label = 1;
-  bool running = 2;
-  repeated string steps = 3;
+  // Of the tallest bar, in thousandths.
+  uint32 height_milli = 2;
+  // Nothing was measured: a stub, never a zero.
+  bool absent = 3;
+  // The bar the sentence is about.
+  bool bright = 4;
+}
+
+// The first is drawn large. `more` ("18 more") lies over the last one.
+message RoomChatPhotos {
+  repeated RoomPhotoTile tiles = 1;
+  RoomAction more = 2;
+}
+
+message RoomChatFace {
+  string selector_id = 1;
+  RoomInitials initials = 2;
+  string name = 3;
+  // What tells the two apart: "Colleague".
+  string detail = 4;
 }
 
 message RoomChatEnded {
@@ -467,71 +985,47 @@ message RoomChatPart {
   repeated RoomRichLine prose = 1;
   string code = 2;
   RoomAction copy_code = 3;
-  repeated RoomChatRow rows = 4;
-  // The table's columns drawn right-aligned (its separator row ends in a colon).
-  repeated uint32 right_columns = 5;
 }
 
-message RoomChatRow {
-  repeated string cells = 1;
-}
-
-enum RoomChatChangeState {
-  ROOM_CHAT_CHANGE_STATE_UNSPECIFIED = 0;
-  // Waiting for the member's tap: nothing is written.
-  ROOM_CHAT_CHANGE_STATE_PROPOSED = 1;
-  ROOM_CHAT_CHANGE_STATE_DONE = 2;
-  ROOM_CHAT_CHANGE_STATE_UNDONE = 3;
-  // The tap wrote nothing: the rows moved, or an item is gone.
-  ROOM_CHAT_CHANGE_STATE_NOT_DONE = 4;
-  ROOM_CHAT_CHANGE_STATE_DISMISSED = 5;
-  // Waiting for one or more required or ambiguous fields before Confirm enables.
-  ROOM_CHAT_CHANGE_STATE_NEEDS_INPUT = 6;
-}
-
-// One editable or missing field pill on an interactive Proposal Card.
-message RoomChatChangeField {
-  string key = 1;
-  string label = 2;
-  string value = 3;
-  bool missing = 4;
-  bool ambiguous = 5;
-  string question = 6;
-  RoomAction action = 7;
-  repeated RoomAction choices = 8;
-}
-
-// A CHANGE CARD (`ChatCards`, `ChatCardsMore`): one write the chat proposed, and how it ended.
+// A WRITE THAT WAITS FOR A TAP (`ChatCards`, `ChatCardsMore`): what it will do. Once it is settled the
+// message's `reply` says how it ended.
 message RoomChatChange {
-  RoomChatChangeState state = 1;
-  // "Proposed change", "Done", "Done: 2 changes", "Not done", "Undone".
-  string heading = 2;
-  repeated RoomChatChangeStep steps = 3;
-  // While proposed: the primary ("Add"), "Edit" when the full form exists, then "Not now".
-  repeated RoomAction actions = 4;
-  // "That changed since. Ask again.", "This item is gone."
-  string note = 5;
-  // The write deletes, cancels or cannot be taken back: the confirm is the destructive control.
-  bool destructive = 6;
-  string remaining = 7;
-  // Interactive field pills rendered on the unified Proposal Card.
-  repeated RoomChatChangeField fields = 8;
-  reserved 9;
-  reserved "open_editor";
+  repeated RoomChatChangeRow rows = 1;
+  // "And 4 more changes".
+  string remaining = 2;
+  repeated RoomChatChangeField fields = 3;
+  // Disabled while a detail is missing or every row is left out; `destructive` when it cannot be
+  // taken back.
+  RoomAction confirm = 4;
+  // The cross.
+  RoomAction dismiss = 5;
 }
 
-message RoomChatChangeStep {
+message RoomChatChangeRow {
   string title = 1;
-  // "Reminders · today, 10:45", "Reminders · done".
-  string meta = 2;
-  string app_key = 3;
-  string app_label = 4;
-  // Takes this step back; absent when it cannot be ("This can no longer be undone…" is then `note`).
-  RoomAction undo = 5;
-  string note = 6;
-  string changes = 7;
-  // Once settled, the line the step becomes ("Reminder added", "Moved to Friday", "Not saved", "Undone").
-  string receipt = 8;
+  RoomMark mark = 2;
+  // "Sun" and "Thu": what moves, as it was and as it will be.
+  string before = 3;
+  string after = 4;
+  // What else the change writes on it, a line for each.
+  repeated string details = 5;
+  // A tap leaves the row out, or puts it back; empty when it cannot be left out.
+  string selector_id = 6;
+  bool left_out = 7;
+  string a11y_label = 8;
+}
+
+// A detail of the change as a key: "Add a time", "Errands".
+message RoomChatChangeField {
+  string label = 1;
+  // What it says before the value to a screen reader ("List").
+  string a11y_label = 2;
+  string icon = 3;
+  // Nothing is chosen yet and the change needs it.
+  bool missing = 4;
+  // Opens a sheet; empty when `menu` opens, or when it is only shown.
+  string selector_id = 5;
+  RoomMenu menu = 6;
 }
 
 enum RoomChatPhase {
@@ -684,6 +1178,8 @@ message RoomActions {
   bool keys = 5;
   // Things to pick from: round chips as wide as their words, wrapping onto further lines, the chosen one (`primary`) filled.
   bool wrap = 6;
+  // With `round`: one of them is in hand, the `primary` one, and it is spoken as selected.
+  bool picks = 7;
 }
 
 message RoomAction {
@@ -700,6 +1196,8 @@ message RoomAction {
   bool link = 8;
   // Drawn filled in the app's tint (lavender in Money), under the primary's ink (Apply to earlier rows).
   bool tonal = 9;
+  // Drawn in a round key in place of its glyph ("+12"), and spoken after the label.
+  string value = 10;
 }
 
 message RoomChip {
@@ -712,6 +1210,8 @@ message RoomChip {
   string icon = 4;
   // A tap on the chip itself ("Add a tag"). Empty: the chip is not a key.
   string selector_id = 5;
+  // What the cross is spoken as when it does more than remove ("Keep “7am” as words").
+  string remove_label = 6;
 }
 
 message RoomMenu {
@@ -758,6 +1258,7 @@ message RoomFilterMenu {
   RoomMenu filters = 5;
   // The filter sheet's key ("Show 12"). It and the X close the sheet on the phone and send nothing.
   string show_label = 6;
+  string accessibility_label = 7;
 }
 
 message RoomGlyph {
@@ -851,6 +1352,9 @@ message RoomInitials {
   string text = 1;
   string hue_key = 2;
   bool round = 3;
+  // The person's picture: a file of the vault by its hash, drawn over the letters once it is found
+  // and named in `Room.avatars` too. Empty when they have none.
+  string photo = 4;
 }
 
 message RoomSwipe {
@@ -923,6 +1427,8 @@ message RoomRow {
   // Set when the row can be dragged to a new place: a `RoomChange` on it carries in `option` the
   // `selector_id` of the row it now stands before ("" = last).
   string move_selector_id = 78;
+  // The row leads with the grip it is dragged by; without it, the row is held to be dragged.
+  bool move_grip = 98;
   // How many leading characters of `title` are drawn in the state red (a priority's "!!").
   uint32 title_alert_chars = 79;
   reserved 83;
@@ -1014,6 +1520,26 @@ message RoomHero {
   bool carded = 9;
   // A star drawn after the title, spoken as this label ("Starred"); empty when the item is not starred.
   string starred = 10;
+  // On a saved page only. The title replaces its label while editing. A body follows the title.
+  RoomInlineText title_edit = 11;
+  RoomInlineText body_edit = 12;
+  // Two people and what one is to the other: `mark`, the swap glyph over `joined_label`, then this
+  // mark. The title is then a sentence about them in the row type.
+  RoomMark joined_mark = 13;
+  string joined_label = 14;
+  // A camera badge on the mark. A tap on either opens this menu, spoken as `mark_menu_label`.
+  RoomMenu mark_menu = 15;
+  string mark_menu_label = 16;
+}
+
+// Tap the value itself to type. Send the field's text and sequence as usual.
+// Flush on Done or leaving the field. Prose also saves after a pause, without losing focus.
+message RoomInlineText {
+  RoomField field = 1;
+  string finish_selector_id = 2;
+  // Absent on a single value. A refused write keeps the draft and exposes a retry action.
+  RoomAutosave autosave = 3;
+  string autosave_selector_id = 4;
 }
 
 enum RoomFactKind {
@@ -1044,6 +1570,15 @@ message RoomFact {
   RoomTone tone = 9;
   // Differs from the live record: the row is tinted and `note` says what it is now.
   bool changed = 10;
+  // When present, open the native picker for this value. A chosen or cleared
+  // value sends RoomChange.moment to open_selector_id. Dismissal sends nothing.
+  RoomMoment moment = 11;
+  // An empty text value with an editor draws its Add hint, never an external link.
+  RoomInlineText edit = 12;
+  // Round keys after the value (Message, Call), in the app's tint. The label is what a screen reader says.
+  repeated RoomAction keys = 13;
+  // What holding the line offers. A screen reader has the same items as the line's actions.
+  RoomMenu menu = 14;
 }
 
 message RoomFacts {
@@ -1061,6 +1596,12 @@ message RoomOption {
   string id = 1;
   string label = 2;
   bool selected = 3;
+  // A quieter line under the label, drawn by the radio rows.
+  string meta = 4;
+  // 0xRRGGBB, the same on a light and a dark phone: a pen's colour, or a dot whose `id` is not a
+  // colour key.
+  optional uint32 rgb = 5;
+  RoomPhotoColours colours = 6;
 }
 
 enum RoomChoiceStyle {
@@ -1079,6 +1620,11 @@ enum RoomChoiceStyle {
   ROOM_CHOICE_STYLE_RADIO = 63;
   // Weekdays: equal round keys across the whole width, each drawn as its label's first letter.
   ROOM_CHOICE_STYLE_DAYS = 64;
+  // A row that scrolls sideways: the choice's `mark` small, in each option's `colours`, over its label.
+  ROOM_CHOICE_STYLE_LOOKS = 65;
+  // Each option's id is a widget's ground in the design tokens, or "day" (it changes with the
+  // day), "quiet", "photo" or "phone": a row of color dots.
+  ROOM_CHOICE_STYLE_GROUNDS = 66;
 }
 
 message RoomChoice {
@@ -1129,6 +1675,8 @@ message RoomText {
   bool compact = 10;
   // The paragraph's box keeps this many lines and its text scrolls inside, so nothing under it moves.
   uint32 lines = 11;
+  // Words of `value` read as a day, a time or a repeat, as they stand in it: tinted at their last place.
+  repeated string read_words = 12;
 }
 
 message RoomMoney {
@@ -1158,6 +1706,10 @@ message RoomMoment {
   // moment as it is spoken, or what the row says while it holds none.
   string day_label = 6;
   string time_label = 7;
+  // Initial picker position for an empty field, in the same format as value.
+  string suggested_value = 8;
+  // The month of the day stands open under the row, so a tap picks another day.
+  bool month_open = 9;
 }
 
 message RoomToggle {
@@ -1170,6 +1722,8 @@ message RoomItemPick {
   string display = 1;
   string noun = 2;
   string clear_selector_id = 3;
+  // The value ends the label's line, and the field's hint is a quiet line under them.
+  bool value_at_end = 4;
 }
 
 message RoomFilePick {
@@ -1216,6 +1770,7 @@ message RoomField {
     RoomItemPick item = 15;
     RoomFilePick file = 16;
     RoomSecret secret = 17;
+    RoomSlider slider = 18;
   }
   // A unit drawn after the input, on the label's line: "Every [2] weeks".
   string suffix = 63;
@@ -1233,6 +1788,14 @@ message RoomField {
   RoomAction accessory = 68;
   // The record's own title (a task, an event): drawn larger and bold. Every other field is plain.
   bool title = 69;
+}
+
+// A whole number between two ends, moved one step at a time. The value is drawn beside the label and sent
+// back as `RoomChange.integer`.
+message RoomSlider {
+  int64 value = 1;
+  int64 least = 2;
+  int64 most = 3;
 }
 
 message RoomFieldGroup {
@@ -1385,6 +1948,10 @@ enum RoomRichLineKind {
   ROOM_RICH_LINE_KIND_CHECK = 5;
   ROOM_RICH_LINE_KIND_QUOTE = 6;
   ROOM_RICH_LINE_KIND_BLANK = 7;
+  // One line stands for the whole table, code block or picture; the next line's `source_line` skips past it.
+  ROOM_RICH_LINE_KIND_TABLE = 8;
+  ROOM_RICH_LINE_KIND_CODE = 9;
+  ROOM_RICH_LINE_KIND_PICTURE = 10;
 }
 
 enum RoomRichSpanKind {
@@ -1399,6 +1966,8 @@ enum RoomRichSpanKind {
   ROOM_RICH_SPAN_KIND_ADDED = 6;
   ROOM_RICH_SPAN_KIND_REMOVED = 7;
   ROOM_RICH_SPAN_KIND_TRASHED = 8;
+  // A web address: `url` is the whole address and `selector_id` opens it.
+  ROOM_RICH_SPAN_KIND_WEB = 9;
 }
 
 message RoomRichSpan {
@@ -1408,6 +1977,11 @@ message RoomRichSpan {
   bool italic = 4;
   string hue_key = 5;
   string selector_id = 6;
+  bool strike = 7;
+  bool highlight = 8;
+  string url = 9;
+  // Opened by a hold, titled with the whole address (Open, Copy link, Edit link, Remove link).
+  RoomMenu menu = 10;
 }
 
 message RoomRichLine {
@@ -1419,6 +1993,55 @@ message RoomRichLine {
   string toggle_selector_id = 6;
   string a11y_label = 7;
   repeated RoomRichSpan spans = 8;
+  // The first line of the source this was read from.
+  uint32 source_line = 9;
+  RoomRichTable table = 10;
+  RoomRichCode code = 11;
+  RoomRichPicture picture = 12;
+}
+
+enum RoomRichAlign {
+  ROOM_RICH_ALIGN_UNSPECIFIED = 0;
+  ROOM_RICH_ALIGN_START = 1;
+  ROOM_RICH_ALIGN_CENTER = 2;
+  ROOM_RICH_ALIGN_END = 3;
+}
+
+// Every row holds one cell for each of `aligns`, the heading row first.
+message RoomRichTable {
+  repeated RoomRichAlign aligns = 1;
+  repeated RoomRichRow rows = 2;
+}
+
+message RoomRichRow {
+  repeated RoomRichCell cells = 1;
+}
+
+message RoomRichCell {
+  repeated RoomRichSpan spans = 1;
+  // The cell as it is written, with `\|` read as `|`.
+  string text = 2;
+  // Where the written cell stands in the body, in UTF-16 units, its padding left out.
+  uint32 start = 3;
+  uint32 end = 4;
+}
+
+message RoomRichCode {
+  // The language on the fence as the header reads it ("Shell"), or "Code".
+  string label = 1;
+  string text = 2;
+  RoomAction copy = 3;
+  // Where the code between the fences stands in the body, in UTF-16 units.
+  uint32 start = 4;
+  uint32 end = 5;
+}
+
+message RoomRichPicture {
+  // Its tap opens the viewer. No thumb: the file is no longer one of the note's.
+  RoomMedia media = 1;
+  string caption = 2;
+  // Opened by a hold (Share, Change caption, Move up, Move down, Remove from note).
+  RoomMenu menu = 3;
 }
 
 enum RoomMediaKind {
@@ -1436,6 +2059,7 @@ message RoomMedia {
   uint32 aspect_milli = 4;
   string caption = 5;
   string duration_label = 6;
+  string open_label = 7;
 }
 
 message RoomProgress {
@@ -1479,6 +2103,8 @@ message RoomWall {
   RoomAction unlock = 3;
   string failure = 4;
   string note = 5;
+  // Run `unlock` as the page appears, once, without a tap.
+  bool ask_now = 6;
 }
 
 message RoomTile {
@@ -1740,6 +2366,7 @@ enum RoomCalendarView {
   ROOM_CALENDAR_VIEW_MONTH = 3;
   ROOM_CALENDAR_VIEW_LIST = 4;
   ROOM_CALENDAR_VIEW_YEAR = 5;
+  ROOM_CALENDAR_VIEW_THREE_DAYS = 6;
 }
 
 enum RoomCalendarItemKind {
@@ -1768,6 +2395,12 @@ message RoomCalendarItem {
   // A reminder's circle. Empty on `projected`, a repeating reminder's later occurrence.
   string check_selector_id = 14;
   bool projected = 15;
+  // A hold lifts it, and a drag then moves it and sends one `RoomCalendarMoved` on release.
+  bool movable = 16;
+  // What a hold without a drag opens. Its actions are also a screen reader's.
+  RoomMenu menu = 17;
+  // How long all of it is, in minutes: its part in this day can stop at midnight.
+  uint32 length_minutes = 18;
 }
 
 message RoomCalendarDay {
@@ -1781,15 +2414,24 @@ message RoomCalendarDay {
   string a11y_label = 8;
   // Full localized heading on the first day of each month in a Year grid.
   string month_label = 9;
-  // The finished day of the month ("29") and weekday initial ("S"); shells never split `label`.
+  // The finished day of the month ("29") and weekday initial ("S", or "Sun" over the wider columns of
+  // Three days); shells never split `label`.
   string number_label = 10;
   string weekday_initial = 11;
   // Calendar colours that have something on this day: the dots under a week strip day.
   repeated string dot_hue_keys = 12;
   bool weekend = 13;
-  // Overflow such as "+3" after `month_shown` items in Month or two all-day items in Week.
+  // Overflow such as "+3" after `month_shown` items in Month or the two rows of `bars`.
   string more_label = 14;
   uint32 month_shown = 15;
+}
+
+// An all-day item over the columns of Week or Three days it runs across, in one of the two rows drawn.
+message RoomCalendarBar {
+  RoomCalendarItem item = 1;
+  uint32 column = 2;
+  uint32 span = 3;
+  uint32 row = 4;
 }
 
 message RoomCalendarGrid {
@@ -1814,6 +2456,7 @@ message RoomCalendarGrid {
   // The ISO weekday (1 Monday … 7 Sunday) every week in this grid starts on: Year's blank leading cells.
   uint32 first_weekday = 21;
   string overdue_selector_id = 22;
+  repeated RoomCalendarBar bars = 23;
 }
 
 enum RoomPhotoZoom {
@@ -1898,27 +2541,56 @@ message RoomPhotoViewer {
   uint32 slideshow_interval_ms = 20;
   // Why the last "Load the original" did not bring it back, drawn as one red line under the key.
   string original_error = 21;
+  // Set for a Live Photo. A slideshow shows its still.
+  RoomLivePhoto live = 22;
 }
 
-// The panel under the photo when Info is open: the caption field, the capture line with its
-// Adjust link, the file name and the camera card. `RoomPhotoViewer.details` follows (the place
+// The moving part of a Live Photo. The phone also plays it, from its start and with the same sound
+// setting, for as long as the photo is held, and shows the still again when it is let go; nothing is
+// sent for that, and it holds when the phone reduces motion, because the member asked.
+message RoomLivePhoto {
+  // The mark over the photo ("Live"), with its icon.
+  string badge = 1;
+  string badge_icon = 2;
+  // The clip: the `content_id` of a `ContentRef` with no owner. Empty while the clip is not on this
+  // phone, and then there is nothing to play, no `play` and no `sound`.
+  string motion_ref = 3;
+  // Play the clip once each time this is higher than the last one this room showed. It is 1 when a
+  // photo opens, and 0 when the phone reduces motion (`RoomDeviceFacts.reduce_motion`) or has not
+  // said yet.
+  uint32 plays = 4;
+  // "Hold the photo to play it again".
+  string hold_hint = 5;
+  // Plays it once without holding.
+  RoomAction play = 6;
+  // Off each time a photo opens, whatever the last one was.
+  RoomAction sound = 7;
+  bool sound_on = 8;
+  // Why the clip cannot play, with `get` when it can be fetched and, after a failed fetch, the
+  // reason in red under it.
+  string note = 9;
+  RoomAction get = 10;
+  string error = 11;
+}
+
+// The panel under the photo when Info is open: the caption field, the card that says when it was
+// taken, the file name and the camera card. `RoomPhotoViewer.details` follows (the place
 // card, albums, tags, links).
 message RoomPhotoInfo {
   // The one "Add a caption" text field; each edit renames the photo's caption.
   RoomField caption = 1;
-  // "Friday · 30 Mar 2018 · 12:14".
-  string when_line = 2;
-  // "Adjust", at the line's trailing edge; opens the adjust-date sheet.
-  RoomAction adjust = 3;
-  string file_name = 4;
-  RoomPhotoCamera camera = 5;
+  // When it was taken, in a card of its own, with Change.
+  RoomPhotoFact taken = 2;
+  string file_name = 3;
+  RoomPhotoCamera camera = 4;
   // Place and Albums, then the tags, in one white card under the camera card.
-  repeated RoomPhotoFact facts = 6;
-  RoomTags tags = 7;
+  repeated RoomPhotoFact facts = 5;
+  RoomTags tags = 6;
 }
 
-// One row of the details card: a small glyph, a grey label over the value, and plain links under
-// it (Place: Change, Remove, Copy exact location).
+// One row of the details card: a small glyph, a grey label over the value, and plain ink links: one
+// stands at the trailing edge (Taken: Change), several go under the value (Place: Change, Remove,
+// Copy exact location).
 message RoomPhotoFact {
   string icon = 1;
   string label = 2;
@@ -2050,6 +2722,9 @@ message RoomPhotoGrid {
   // A few tiles inside a scrolling page, as tall as their rows, with what follows right under them.
   bool in_page = 9;
   string next_page_failed = 10;
+  optional uint32 newer_count = 11;
+  // When set, a long press sends a PhotoRun with just the pressed photo and picked=true.
+  string select_selector_id = 12;
 }
 
 // The scroll indicator at the trailing edge: `total` is every photo in the library, loaded or not,
@@ -2084,6 +2759,49 @@ message RoomNoteMentionSuggest {
   string unavailable = 4;
 }
 
+enum RoomNotePartKind {
+  ROOM_NOTE_PART_KIND_UNSPECIFIED = 0;
+  ROOM_NOTE_PART_KIND_TEXT = 1;
+  ROOM_NOTE_PART_KIND_TABLE = 2;
+  ROOM_NOTE_PART_KIND_CODE = 3;
+  ROOM_NOTE_PART_KIND_PICTURE = 4;
+}
+
+message RoomNotePart {
+  RoomNotePartKind kind = 1;
+  // In UTF-16 units of the body, the marks included.
+  uint32 start = 2;
+  uint32 end = 3;
+  RoomRichTable table = 4;
+  RoomRichCode code = 5;
+  RoomRichPicture picture = 6;
+}
+
+enum RoomNotePlace {
+  ROOM_NOTE_PLACE_UNSPECIFIED = 0;
+  ROOM_NOTE_PLACE_TEXT = 1;
+  ROOM_NOTE_PLACE_LIST = 2;
+  ROOM_NOTE_PLACE_TABLE = 3;
+  ROOM_NOTE_PLACE_CODE = 4;
+}
+
+message RoomNoteKeys {
+  RoomNotePlace place = 1;
+  repeated RoomNoteKey keys = 2;
+}
+
+// A key, or an entry in a key's menu. With no icon the key is its word and a chevron.
+message RoomNoteKey {
+  RoomAction action = 1;
+  // Sent with the selection as `RoomNoteFormatted` on a tap. Unspecified on a key that opens `menu`.
+  RoomNoteFormat format = 2;
+  repeated RoomNoteKey menu = 3;
+  // One of the icons in the row at the top of its menu.
+  bool in_row = 4;
+  // The first entry after a divider.
+  bool divided = 5;
+}
+
 message RoomNoteEditor {
   string selector_id = 1;
   string title = 2;
@@ -2115,18 +2833,30 @@ message RoomNoteEditor {
   uint32 missing_end = 18;
   // The note's tags after its title, with the inline field that adds one.
   RoomTags tags = 19;
-  // The keys of the keyboard toolbar (checklist, text style, mention, tag), in order. The shell
-  // draws them in the shared capsule, adds the key that hides the keyboard, and applies each to the
-  // caret itself (`.../checklist`, `.../style`, `.../mention`, `.../tag`).
-  repeated RoomAction toolbar = 20;
+  reserved 20;
+  reserved "toolbar";
   // The notebook and when the note was last edited ("Travel · Edited Wed 4 November"), after the
   // star when `starred`.
   string byline = 21;
   // The newest edit the core has taken. The words above answer that edit and no later one.
   uint64 accepted_seq = 22;
-  // Where the caret starts, in UTF-16 units of `body`: the place the member tapped in the drawn words.
-  // Absent: after the last word.
+  // Where the caret stands in `body`, in UTF-16 units: the place the member tapped in the drawn words, or
+  // where a `RoomNoteFormatted` left it. The shell takes it with the words it came with. Absent: after the
+  // last word on opening, and where it was otherwise.
   optional uint32 caret = 23;
+  // The other end of a selection that starts at `caret`.
+  optional uint32 caret_end = 25;
+  // The body cut where it stops being running text, in order. Each is edited on its own, and the shell
+  // writes an edit back into `body` at the part's place, moving the later parts with it until the core
+  // answers. The line breaks between parts belong to none of them.
+  repeated RoomNotePart parts = 26;
+  // The keys above the keyboard for each place the caret can stand. The shell adds the key that hides
+  // the keyboard.
+  repeated RoomNoteKeys keys = 27;
+  // In the top bar before its menu, while the member is writing. Disabled when there is nothing to take back
+  // or bring back.
+  RoomNoteKey undo = 28;
+  RoomNoteKey redo = 29;
   // What else is known of the note (its properties, where it came from), under its tags and above its
   // words, scrolling with them.
   repeated RoomBlock details = 24;
@@ -2149,6 +2879,8 @@ message RoomChartPoint {
   string x_label = 6;
   string y_label = 7;
   string a11y_label = 8;
+  // The period is still running, so its bar is drawn lighter than a finished one. `a11y_label` says so.
+  bool running = 9;
 }
 
 message RoomChartSeries {
@@ -2248,9 +2980,11 @@ message RoomPhotoPaged {
 }
 
 // The member dragged the scroll indicator: how many photos lie between the newest and the place it
-// stands for. The core loads through it.
+// stands for. The grid can move in both directions around that position.
 message RoomPhotoScrubbed {
   uint32 position = 1;
+  reserved 2;
+  reserved "windowed";
 }
 
 // The member dragged across tiles in Select mode: these photos now are, or no longer are, picked.
@@ -2281,6 +3015,85 @@ message RoomChartScrubbed {
   string point_id = 1;
 }
 
+// An event let go of in another place, where `minute` is its new start. `from_minute` is where it
+// started when it was lifted, so one that has moved since stays put.
+message RoomCalendarMoved {
+  // The item's `selector_id`.
+  string item = 1;
+  string day = 2;
+  uint32 minute = 3;
+  uint32 from_minute = 4;
+}
+
+// What the phone read of the original when the stage opened it. Zero is "not known".
+message RoomPhotoMeasured {
+  // Upright pixels.
+  uint32 width = 1;
+  uint32 height = 2;
+  uint64 length_ms = 3;
+  bool high_dynamic_range = 4;
+  // The video has no sound to keep.
+  bool silent = 5;
+  // This phone cannot write a video in a high dynamic range, so one it encodes again loses it.
+  bool standard_range_only = 6;
+}
+
+// How many pixels of the phone's small copy of the original, before any edit, have each brightness:
+// 256 counts of floor((2126*r + 7152*g + 722*b + 5000) / 10000) over 8-bit sRGB.
+message RoomPhotoHistogram {
+  repeated uint32 counts = 1;
+}
+
+message RoomPhotoSlid {
+  sint32 value = 1;
+  // The finger is still down: this value and the ones after it are one Undo step.
+  bool moving = 2;
+}
+
+message RoomVideoTrimmed {
+  uint64 start_ms = 1;
+  uint64 end_ms = 2;
+  bool moving = 3;
+}
+
+// Sent once, when the finger lifts; the phone draws the way there. Places are in ten-thousandths of the
+// finished frame, as in `RoomPhotoDrawing`.
+message RoomPhotoDrawn {
+  oneof kind {
+    RoomPhotoPath draw = 1;
+    // Takes away every mark it touches.
+    RoomPhotoPath erase = 2;
+    // With the text tool: chooses `mark_id`, or puts new words here when it is empty.
+    RoomPhotoPoint tap = 3;
+    // Puts the centre of the chosen mark here.
+    RoomPhotoPoint move = 4;
+    // Words only.
+    RoomPhotoResized resize = 5;
+  }
+}
+
+message RoomPhotoPath {
+  // Across, down, across, down.
+  repeated sint32 points = 1;
+}
+
+message RoomPhotoPoint {
+  string mark_id = 1;
+  sint32 x = 2;
+  sint32 y = 3;
+}
+
+message RoomPhotoResized {
+  string mark_id = 1;
+  uint32 size = 2;
+}
+
+// How far the render named `job_id` has come. One whose job has ended is ignored.
+message RoomPhotoRendering {
+  string job_id = 1;
+  uint32 done_permille = 2;
+}
+
 message RoomCanvasEvent {
   string selector_id = 1;
   oneof kind {
@@ -2295,7 +3108,89 @@ message RoomCanvasEvent {
     RoomPhotoScrubbed photo_scrub = 61;
     RoomPhotoRunPicked photo_run = 62;
     RoomProseTapped prose_tap = 63;
+    RoomNoteFormatted note_format = 64;
+    RoomPdfDrawn pdf_drawn = 65;
+    RoomPdfPoint pdf_tap = 66;
+    RoomPdfRect pdf_moved = 67;
+    RoomPdfFound pdf_found = 68;
+    RoomCalendarMoved calendar_move = 71;
+    RoomPhotoMeasured photo_measured = 72;
+    RoomPhotoHistogram photo_histogram = 73;
+    RoomPhotoSlid photo_slid = 74;
+    RoomPhotoDrawn photo_drawn = 75;
+    RoomVideoTrimmed video_trimmed = 76;
+    RoomPhotoRendering photo_rendering = 77;
   }
+}
+
+// One stroke of the pen or of a signature, or one highlight: a rectangle for each line of words it covers.
+message RoomPdfDrawn {
+  // The page it was drawn on; the picture may have been turned since.
+  uint32 page = 1;
+  RoomPdfStroke stroke = 2;
+  repeated RoomPdfRect washes = 3;
+  // The words under a highlight, when the page has any.
+  string words = 4;
+}
+
+// How often the words of `RoomPdfPage.find` stand on the page, as the phone's own PDF text finds them.
+message RoomPdfFound {
+  uint32 page = 1;
+  string find = 2;
+  uint32 count = 3;
+}
+
+enum RoomNoteFormat {
+  ROOM_NOTE_FORMAT_UNSPECIFIED = 0;
+  ROOM_NOTE_FORMAT_HEADING = 1;
+  ROOM_NOTE_FORMAT_CHECKLIST = 2;
+  ROOM_NOTE_FORMAT_BULLETS = 3;
+  ROOM_NOTE_FORMAT_NUMBERS = 4;
+  ROOM_NOTE_FORMAT_BOLD = 5;
+  ROOM_NOTE_FORMAT_ITALIC = 6;
+  ROOM_NOTE_FORMAT_STRIKE = 7;
+  ROOM_NOTE_FORMAT_HIGHLIGHT = 8;
+  // Opens the core's own sheet for the link under the caret, or for a new one.
+  ROOM_NOTE_FORMAT_LINK = 9;
+  ROOM_NOTE_FORMAT_MENTION = 10;
+  ROOM_NOTE_FORMAT_TAG = 11;
+  ROOM_NOTE_FORMAT_INDENT = 12;
+  ROOM_NOTE_FORMAT_OUTDENT = 13;
+  // Opens the core's own photo picker and places the photo where the caret stood.
+  ROOM_NOTE_FORMAT_INSERT_PHOTO = 14;
+  ROOM_NOTE_FORMAT_INSERT_TABLE = 15;
+  ROOM_NOTE_FORMAT_INSERT_CODE = 16;
+  ROOM_NOTE_FORMAT_ALIGN_START = 17;
+  ROOM_NOTE_FORMAT_ALIGN_CENTER = 18;
+  ROOM_NOTE_FORMAT_ALIGN_END = 19;
+  ROOM_NOTE_FORMAT_COLUMN_BEFORE = 20;
+  ROOM_NOTE_FORMAT_COLUMN_AFTER = 21;
+  ROOM_NOTE_FORMAT_COLUMN_DELETE = 22;
+  ROOM_NOTE_FORMAT_ROW_ABOVE = 23;
+  ROOM_NOTE_FORMAT_ROW_BELOW = 24;
+  ROOM_NOTE_FORMAT_ROW_DELETE = 25;
+  ROOM_NOTE_FORMAT_TABLE_DELETE = 26;
+  // Return in a table cell: the next cell, a new row after the last, or out of the table from an empty last row.
+  ROOM_NOTE_FORMAT_NEXT_CELL = 27;
+  // Backspace at the start of the words after a table, code block or picture, and in an empty code block.
+  ROOM_NOTE_FORMAT_BACK = 28;
+  // A tap below a body that does not end in words.
+  ROOM_NOTE_FORMAT_WRITE_BELOW = 29;
+  // The one history of the title and the body, wherever the caret is. The answer carries the words and the
+  // selection of that moment.
+  ROOM_NOTE_FORMAT_UNDO = 30;
+  ROOM_NOTE_FORMAT_REDO = 31;
+}
+
+// A key applied by the core to the words it holds. It counts as an edit: `seq` and `rev` are those of
+// `RoomNoteEdited`, sent after any edit still unsent.
+message RoomNoteFormatted {
+  RoomNoteFormat format = 1;
+  // The selection in the body, in UTF-16 units; both ends alike for a caret.
+  uint32 start = 2;
+  uint32 end = 3;
+  uint64 seq = 4;
+  uint64 rev = 5;
 }
 
 // The member tapped drawn words that open for editing (`RoomProse.edit_selector_id`): the line of `rich`,
@@ -2305,13 +3200,14 @@ message RoomProseTapped {
   uint32 within = 2;
 }
 
-// The member moved or resized the crop, or moved the straighten slider (sent when the gesture ends).
+// The member moved or resized the crop (sent when the gesture ends).
 message RoomPhotoCropped {
   uint32 crop_x_milli = 1;
   uint32 crop_y_milli = 2;
   uint32 crop_w_milli = 3;
   uint32 crop_h_milli = 4;
-  sint32 straighten = 5;
+  reserved 5;
+  reserved "straighten";
 }
 
 enum RoomTransition {
@@ -2356,7 +3252,7 @@ message RoomOpen {
   // the build, not of the grant: the core reads the camera roll's access from its
   // follow status, so a permission given mid-session counts at once.
   bool photo_delete_supported = 8;
-  // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic` or `passcode`.
+  // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic`, `passcode` or `unsecured`.
   // Locker's wall words follow it. Empty keeps the last one told.
   string biometry = 9;
   // The region's first day of the week as an ISO weekday (1 Monday … 7 Sunday). 0 keeps the last one told.
@@ -2365,6 +3261,16 @@ message RoomOpen {
   string currency = 11;
   // The phone has no camera to scan with: no screen offers one.
   bool no_camera = 12;
+  // The URL schemes no app on the phone opens, out of `tel`, `sms` and `mailto`: no screen offers one.
+  repeated string cannot_open = 13;
+  // This phone's PDF renderer cannot say where words stand on a page: no screen offers to find any.
+  bool no_pdf_search = 14;
+  // The phone's own pickers take the app out of front, which locks Locker: no Locker page that has to
+  // stay open offers one.
+  bool pickers_leave = 15;
+  bool can_pin_widget = 110;
+  // The phone makes colors from its wallpaper that a widget can wear.
+  bool wallpaper_colors = 111;
 }
 
 message RoomSend {
@@ -2381,18 +3287,21 @@ message RoomRequest {
     RoomDeviceFacts facts = 4;
     // How far a model transfer has come, sent as it moves.
     RoomDownloadProgress progress = 5;
+    MemberWidgetRequest member_widgets = 110;
   }
 }
 
-// THE PHONE'S FACTS for Chat's model (owner ruling 2026-12-01): network, free space, memory and
-// where the model files live. Rust keeps the latest and decides the phase from them; a zero is
-// "not said". Answered with the chat rooms that changed.
+// THE PHONE'S FACTS: for Chat's model (owner ruling 2026-12-01) its network, free space, memory and
+// where the model files live, and whether it reduces motion. Rust keeps the latest and decides from
+// them; a zero is "not said". Answered with the chat rooms that changed.
 message RoomDeviceFacts {
   AssistFacts facts = 1;
   // The directory the shell downloads model files into.
   string models_dir = 2;
   // The private, purgeable directory for the model's static prefix.
   string cache_dir = 3;
+  // The member asked the phone to reduce motion: a Live Photo does not play by itself.
+  bool reduce_motion = 4;
 }
 
 // A running `ShellModelDownload`, by file name. Not an effect result: the transfer's own effect
@@ -2414,6 +3323,7 @@ message RoomLifecycle {
     PHASE_IDLE = 3;
   }
   Phase phase = 1;
+  string biometry = 2;
 }
 
 // Zero shown when nothing the shell draws changed (a scroll report, a stale selector).
@@ -2425,6 +3335,7 @@ message RoomResponse {
   uint64 secure_epoch = 3;
   // How long an open Locker has before it locks itself; zero while it is locked.
   uint64 locks_in_ms = 4;
+  MemberWidgetResult member_widgets = 110;
 }
 
 // The device store (app-plane §10), through the core's key registry: a key that is not listed, or a
@@ -2485,6 +3396,11 @@ message ShellEffect {
     ShellModelDownloadPause model_download_pause = 18;
     DeleteModelFile delete_model_file = 19;
     ShellSetAppIcon set_app_icon = 42;
+    ShellCurrentLocation current_location = 43;
+    ShellFillAnswer fill_answer = 44;
+    ShellShowSealedFile show_sealed_file = 45;
+    ShellScanCode scan_code = 46;
+    PinMemberWidget pin_widget = 110;
   }
 }
 
@@ -2502,13 +3418,56 @@ message ShellModelDownloadPause {
   string models_dir = 2;
 }
 
-// Show the document at `path`, a file the vault holds, full screen in the phone's own viewer (Quick
-// Look on iOS; on Android the shell's own page viewer, which never hands the original to another
-// app). `name` titles it and `media_type` says what it is. Answered with `ShellDone` when it closes.
+// Show a file kept in Locker, from these bytes alone. The shell shields it from capture, offers no share,
+// save or copy, writes it nowhere and drops it when it closes, the app leaves the screen, or the room that
+// asked turns into Locker's wall. Answered with `ShellPreviewClosed` or `ShellFailed`.
+message ShellShowSealedFile {
+  string name = 1;
+  string media_type = 2;
+  ShellPreviewKind kind = 3;
+  bytes data = 4;
+}
+
+// Read one QR code with the camera, or from a picture. The shell draws these words and nothing it read, and
+// answers `ShellScanned`, or `ShellFailed` when closed or not allowed. A phone with no camera draws the
+// page without one. A picture is read and kept nowhere.
+message ShellScanCode {
+  string title = 1;
+  string body = 2;
+  string close_label = 3;
+  string light_label = 4;
+  string picture_label = 5;
+  string type_label = 6;
+}
+
+message ShellScanned {
+  // The code's text. Empty when the chosen picture holds no code.
+  string text = 1;
+  // The member would rather type it.
+  bool type_instead = 2;
+}
+
+// The original vault file stays local. Keep its MIME type for Share even if the
+// preview kind was inferred from its name.
 message ShellPreviewFile {
   string path = 1;
   string name = 2;
   string media_type = 3;
+  ShellPreviewKind kind = 4;
+  bool play_on_open = 5;
+  // The file itself, where `path` is a copy with its marks painted in; empty where they are the same.
+  string original_path = 6;
+}
+
+enum ShellPreviewKind {
+  SHELL_PREVIEW_KIND_UNSPECIFIED = 0;
+  SHELL_PREVIEW_KIND_PDF = 1;
+  SHELL_PREVIEW_KIND_IMAGE = 2;
+  SHELL_PREVIEW_KIND_TEXT = 3;
+  SHELL_PREVIEW_KIND_AUDIO = 4;
+  SHELL_PREVIEW_KIND_VIDEO = 5;
+  SHELL_PREVIEW_KIND_UNSUPPORTED = 6;
+  SHELL_PREVIEW_KIND_OFFICE = 7;
 }
 
 // Open an address in the phone's own app (browser, Mail, Calendar). The shell opens only `https`,
@@ -2542,6 +3501,14 @@ message ShellStoreRead {
   // Calendar: the followed events the window should hold. One the read does not list and the
   // store no longer holds by id goes back as that snapshot's `gone`.
   repeated ShellCalendarKnown calendar_known = 12;
+  // Absolute local dates take precedence over the relative launch window.
+  ShellCalendarWindow calendar_window = 13;
+}
+
+message ShellCalendarWindow {
+  string first_day = 1;
+  string last_day = 2; // Inclusive, both dates are YYYY-MM-DD in this zone.
+  string zone = 3;
 }
 
 message ShellCalendarKnown {
@@ -2574,8 +3541,8 @@ message ShellPhoneWatch {
   repeated string folder_refs = 3;
 }
 
-// Open the OS settings page where the member can allow `system` (a store, `notifications`, `photos`
-// or `camera`); empty is the app's own page. Answered with `ShellDone`.
+// Open the OS settings page where the member can allow `system` (a store, `notifications`, `photos`,
+// `camera` or `autofill`); empty is the app's own page. Answered with `ShellDone`.
 message ShellOpenSettings {
   string system = 1;
   // Open the phone's own page for choosing which photos Centraid sees instead (`camera_roll`).
@@ -2643,14 +3610,21 @@ message ShellPickPhoto {
   bool for_chat = 3;
   // Take one photo with the camera instead. It never enters the phone's own library.
   bool camera = 4;
+  // As `ShellPickFile.temporary`.
+  bool temporary = 5;
 }
 
 // The document scanner. Answered with `ShellPicked` (one page per item).
-message ShellScanDocument {}
+message ShellScanDocument {
+  // As `ShellPickFile.temporary`.
+  bool temporary = 1;
+}
 
-// Draw an edited copy from exactly one local `path` or PhotoKit `os_ref`: flip, turn, then crop,
-// and encode it as a JPEG named `name`. The original is never written. Answered with `ShellPicked`
-// (the new file, staged), like a picked photo.
+// Draw an edited copy from exactly one local `path` or library `os_ref`, in the order
+// `RoomPhotoColours` states, and name it `name`: a JPEG of a photo, or a video when `cut` is set. The
+// original is never written. Answered with `ShellPicked` (the new file, staged), like a picked photo,
+// or with `ShellFailed`, whose `storage_full` and `too_large` reasons have words of their own. A
+// render that fails, is cancelled, or whose room has closed leaves no file behind.
 message ShellRenderEdit {
   string path = 1;
   string name = 2;
@@ -2666,6 +3640,29 @@ message ShellRenderEdit {
   uint32 crop_h_milli = 9;
   // Opaque operating-system photo-library reference; mutually exclusive with `path`.
   string os_ref = 10;
+  RoomPhotoColours colours = 11;
+  RoomPhotoDrawing drawing = 12;
+  string job_id = 13;
+  // Set alone with `job_id`: stop that render. Its own answer is then ignored.
+  bool cancel = 14;
+  // Send `RoomPhotoRendering` to this selector as the render moves, no oftener than each hundredth.
+  // Empty for a photo.
+  string progress_selector_id = 15;
+  // The part of a video to keep. Absent for a photo.
+  RoomVideoCut cut = 16;
+  // No frame changes: the phone copies the frames instead of encoding them again, as long as the new
+  // file then holds no picture or sound from outside `cut`. When false, encode once, at the original's
+  // frame rate.
+  bool copy_frames = 17;
+  // The size to save. A video's are even. 0 when `copy_frames` is set, and when the original's size is
+  // not known: then the phone works them out by the same rounding, a video's down to even.
+  uint32 out_width = 18;
+  uint32 out_height = 19;
+  // A high dynamic range video is saved in the standard range, because its colours change or because
+  // the phone can write no other. When false the range is kept.
+  bool standard_range = 20;
+  // The original's, because a file in the store has no name to tell it by.
+  string media_type = 21;
 }
 
 // Copy to the clipboard. `sealed` marks it sensitive; it is cleared after `lease_s` seconds if still ours.
@@ -2706,11 +3703,32 @@ message ShellModelDownload {
 }
 
 // What the OS says about a grant (`notifications`, `photos`, `camera`, or a store). Answered with `ShellGrant`.
+// `autofill` asks whether the phone fills in other apps from Centraid: LIMITED is on for names, passwords
+// and codes on a phone that takes no passkeys from an app, UNAVAILABLE a phone that cannot be told to.
 message ShellPermissionStatus {
   string kind = 1;
 }
 
+message ShellCurrentLocation {
+  bool ask_permission = 1;
+  // Where the phone is now to within metres, rather than the rough area a new item keeps.
+  bool precise = 2;
+  // With `ask_permission`: also for a closed app, where the phone tells the two apart.
+  bool always = 3;
+}
+
+message ShellPosition {
+  double latitude = 1;
+  double longitude = 2;
+  double accuracy_m = 3;
+  int64 measured_at_ms = 4;
+}
+
 message ShellDone {}
+
+message ShellPreviewClosed {
+  bool open_details = 1;
+}
 
 message ShellFailed {
   FollowGrant grant = 1;
@@ -2754,6 +3772,9 @@ message ShellEffectResult {
     ShellGrant grant = 5;
     ShellOwner owner = 6;
     ShellPhotoDeleted photo_deleted = 7;
+    ShellPreviewClosed preview_closed = 8;
+    ShellPosition position = 9;
+    ShellScanned scanned = 10;
   }
 }
 
@@ -2800,7 +3821,9 @@ message FollowRequest {
   // Health `{"workouts": …, "readings": …, "totals":{"origin":…,"days":[…]}}`). STOP: `{"ref": …}` to stop one origin, empty for all.
   string input_json = 3;
   string invoke_key = 4;
-  // PASS: the ask this answers. An answer to an ask that is no longer the store's current one is stale.
+  // PASS answers this ask. STATUS with a nonzero ask_id checks this exact
+  // request before OS work and returns only status.asking and stale. Zero
+  // continues to request the full status for a store.
   uint64 ask_id = 5;
   // PASS: what the OS said.
   FollowGrant grant = 6;
@@ -2810,6 +3833,8 @@ message FollowRequest {
   bool background_refused = 8;
   // Observing the current OS grants must never enrol a store or request permission.
   map<string, FollowGrant> access = 9;
+  // Calendar TRIGGER from a visible room. Never requests permission.
+  ShellCalendarWindow calendar_window = 10;
 }
 
 message FollowResponse {
@@ -2820,7 +3845,7 @@ message FollowResponse {
   string sentence = 3;
   // ENROL, TRIGGER: how many asks were pushed.
   uint32 asked = 4;
-  // PASS: it answered an ask that is no longer current and changed nothing.
+  // PASS or scoped STATUS named a request that is no longer current.
   bool stale = 5;
   // STATUS.
   FollowStatus status = 6;
@@ -2873,4 +3898,221 @@ message ShareInItem {
 
 message ShareInResponse {
   repeated ShareInItem items = 1;
+  // Ready to show once for this batch. Empty when the drain should stay quiet.
+  string notice = 2;
+}
+
+enum MemberWidgetSize {
+  MEMBER_WIDGET_SIZE_UNSPECIFIED = 0;
+  MEMBER_WIDGET_SIZE_SMALL = 1;
+  MEMBER_WIDGET_SIZE_MEDIUM = 2;
+  MEMBER_WIDGET_SIZE_LARGE = 3;
+}
+
+// What the picture on a widget is. The phone draws it and decides nothing.
+enum MemberWidgetDrawing {
+  MEMBER_WIDGET_DRAWING_UNSPECIFIED = 0;
+  // A name and one line of words.
+  MEMBER_WIDGET_DRAWING_SAY = 1;
+  MEMBER_WIDGET_DRAWING_NEXT = 2;
+  MEMBER_WIDGET_DRAWING_COUNT = 3;
+  MEMBER_WIDGET_DRAWING_FACE = 4;
+  MEMBER_WIDGET_DRAWING_LIST = 5;
+  MEMBER_WIDGET_DRAWING_LEVEL = 6;
+  MEMBER_WIDGET_DRAWING_DOSES = 7;
+  MEMBER_WIDGET_DRAWING_RING = 8;
+  MEMBER_WIDGET_DRAWING_BARS = 9;
+  MEMBER_WIDGET_DRAWING_TOUCH = 10;
+  MEMBER_WIDGET_DRAWING_PHOTO = 11;
+  MEMBER_WIDGET_DRAWING_PAPER = 12;
+  MEMBER_WIDGET_DRAWING_PAGE = 13;
+  MEMBER_WIDGET_DRAWING_DAY = 14;
+  MEMBER_WIDGET_DRAWING_ROWS = 15;
+}
+
+enum MemberWidgetTone {
+  MEMBER_WIDGET_TONE_UNSPECIFIED = 0;
+  MEMBER_WIDGET_TONE_COLOR = 1;
+  // White, or dark with the phone.
+  MEMBER_WIDGET_TONE_QUIET = 2;
+  // The phone's own wallpaper colors, where it has them.
+  MEMBER_WIDGET_TONE_PHONE = 3;
+}
+
+enum MemberWidgetSky {
+  MEMBER_WIDGET_SKY_UNSPECIFIED = 0;
+  MEMBER_WIDGET_SKY_SUN = 1;
+  MEMBER_WIDGET_SKY_MOON = 2;
+}
+
+enum MemberWidgetDoseState {
+  MEMBER_WIDGET_DOSE_STATE_UNSPECIFIED = 0;
+  MEMBER_WIDGET_DOSE_STATE_TAKEN = 1;
+  // The one the button marks.
+  MEMBER_WIDGET_DOSE_STATE_NOW = 2;
+  MEMBER_WIDGET_DOSE_STATE_LATER = 3;
+  MEMBER_WIDGET_DOSE_STATE_SKIPPED = 4;
+  // Past its time as well, and still to take.
+  MEMBER_WIDGET_DOSE_STATE_DUE = 5;
+}
+
+message MemberWidgetButton {
+  string text = 1;
+  string icon = 2;
+  string spoken = 3;
+  string token = 4;
+  bool opens_app = 5;
+}
+
+// One of: a photo's id, a file's hash, or the initials to draw while there is no picture.
+message MemberWidgetPicture {
+  string photo_id = 1;
+  string hash = 2;
+  string media_type = 3;
+  string initials = 4;
+}
+
+message MemberWidgetRow {
+  string text = 1;
+  string detail = 2;
+  string icon = 3;
+  MemberWidgetPicture picture = 4;
+  // The darker panel: what there is to do now.
+  bool main = 5;
+  string spoken = 6;
+  string open_token = 7;
+  MemberWidgetButton button = 8;
+}
+
+message MemberWidgetDots {
+  uint32 lit = 1;
+  uint32 total = 2;
+}
+
+message MemberWidgetBar {
+  // Percent of the tallest.
+  uint32 value = 1;
+  string label = 2;
+  bool now = 3;
+}
+
+message MemberWidgetDose {
+  string label = 1;
+  MemberWidgetDoseState state = 2;
+}
+
+message MemberWidgetSpan {
+  uint32 start = 1;
+  uint32 end = 2;
+}
+
+// The day from 06:00 to 22:00, in thousandths.
+message MemberWidgetRibbon {
+  repeated MemberWidgetSpan events = 1;
+  optional uint32 now = 2;
+  repeated string hours = 3;
+}
+
+message MemberWidgetCard {
+  string id = 1;
+  MemberWidgetSize size = 2;
+  MemberWidgetDrawing drawing = 3;
+  // A name in the design tokens, never a color.
+  string ground = 4;
+  MemberWidgetTone tone = 5;
+  MemberWidgetSky sky = 6;
+  string label = 7;
+  string answer = 8;
+  string note = 9;
+  // When set, the phone writes the time left to this instant after the label or the answer.
+  int64 label_until_ms = 10;
+  int64 answer_until_ms = 11;
+  string heading = 12;
+  MemberWidgetPicture picture = 13;
+  uint32 percent = 14;
+  MemberWidgetDots dots = 15;
+  repeated MemberWidgetBar bars = 16;
+  repeated MemberWidgetDose doses = 17;
+  MemberWidgetRibbon ribbon = 18;
+  repeated MemberWidgetRow rows = 19;
+  string more = 20;
+  // One sentence for a screen reader.
+  string spoken = 21;
+  string open_token = 22;
+  MemberWidgetButton button = 23;
+  // The moments it may stop being true. The last of several cards has none when no day changes it.
+  repeated int64 refresh_at_ms = 24;
+  // The moment this card starts to be true, 0 when it is true now. A phone that draws ahead gets several per id.
+  int64 from_ms = 25;
+  // Follows the label on its line. Only the label may end in "…".
+  string label_tail = 26;
+}
+
+// Widgets to choose from, drawn as they are: two small ones share a row.
+message RoomWidgetGallery {
+  repeated RoomWidgetTile tiles = 1;
+}
+
+message RoomWidgetTile {
+  string selector_id = 1;
+  MemberWidgetCard card = 2;
+}
+
+message MemberWidgetPlacements {
+  // Saved widgets, and the ones every phone offers: "today/small", "reminders/medium".
+  repeated string ids = 1;
+  // Also send the cards from now to the end of tomorrow.
+  bool ahead = 2;
+}
+
+message MemberWidgetTap {
+  string id = 1;
+  string token = 2;
+}
+
+message MemberWidgetRequest {
+  string owner_vault_id = 1;
+  string time_zone = 2;
+  // "ios" or "android": which map a Directions button opens.
+  string platform = 7;
+  oneof operation {
+    MemberWidgetPlacements replace = 3;
+    MemberWidgetTap tap = 4;
+    bool refresh = 5;
+    string choices_after = 6;
+  }
+}
+
+message MemberWidgetChoice {
+  string id = 1;
+  string title = 2;
+  MemberWidgetSize size = 3;
+}
+
+message MemberWidgetChoices {
+  repeated MemberWidgetChoice items = 1;
+  string next = 2;
+}
+
+message MemberWidgetSnapshot {
+  string owner_vault_id = 1;
+  repeated MemberWidgetCard cards = 2;
+  bool ahead = 3;
+}
+
+message MemberWidgetResult {
+  MemberWidgetSnapshot snapshot = 1;
+  string open_room = 2;
+  string message = 3;
+  bool committed = 4;
+  MemberWidgetChoices choices = 5;
+  // A map or a call for the phone to hand over to.
+  string open_url = 6;
+}
+
+message PinMemberWidget {
+  string owner_vault_id = 1;
+  string id = 2;
+  // The widget as it looks now, for the launcher to show while it asks.
+  MemberWidgetCard card = 3;
 }

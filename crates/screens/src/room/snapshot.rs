@@ -209,8 +209,47 @@ pub fn render(room: &wire::Room) -> String {
             menu_item_of(&mut out, 2, item);
         }
     }
+    if let Some(timer) = &room.timer {
+        out.line(
+            1,
+            "timer",
+            &[
+                ("", q(&timer.label)),
+                ("ends", num(timer.ends_at_ms)),
+                ("of", num(timer.total_seconds)),
+                ("said", q(&timer.left_a11y)),
+                ("ended", sel(&timer.ended_selector_id)),
+            ],
+        );
+        for key in &timer.keys {
+            out.line(
+                2,
+                "key",
+                &[
+                    ("", sel(&key.selector_id)),
+                    ("", q(&key.label)),
+                    ("said", q(&key.a11y_label)),
+                ],
+            );
+        }
+    }
+    if let Some(bar) = &room.float_bar {
+        out.line(1, "float_bar", &[("", q(&bar.label))]);
+        for action in &bar.before {
+            action_of(&mut out, 2, "before", action);
+        }
+        if let Some(field) = &bar.field {
+            field_of(&mut out, 2, field);
+        }
+        if let Some(colours) = &bar.colours {
+            choice_of(&mut out, 2, "colours", colours);
+        }
+        for action in &bar.keys {
+            action_of(&mut out, 2, "key", action);
+        }
+    }
     if let Some(bar) = &room.action_bar {
-        out.line(1, "action_bar", &[]);
+        out.line(1, "action_bar", &[("labelled", flag(bar.labelled))]);
         for key in &bar.keys {
             let mark = &key.icon;
             out.line(
@@ -222,6 +261,7 @@ pub fn render(room: &wire::Room) -> String {
                     ("sym", q(mark)),
                     ("destructive", flag(key.destructive)),
                     ("on", flag(key.on)),
+                    ("disabled", flag(key.disabled)),
                 ],
             );
         }
@@ -410,6 +450,7 @@ fn action_of(out: &mut Out, depth: usize, name: &str, action: &wire::RoomAction)
         name,
         &[
             ("", q(&action.label)),
+            ("value", q(&action.value)),
             ("sym", q(&action.symbol())),
             ("destructive", flag(action.destructive)),
             ("primary", set(action.primary)),
@@ -467,6 +508,9 @@ fn chips_of(chips: &[wire::RoomChip]) -> String {
             if !chip.remove_selector_id.is_empty() {
                 let _ = write!(text, " x{}", sel(&chip.remove_selector_id));
             }
+            if !chip.remove_label.is_empty() {
+                let _ = write!(text, " says={}", q(&chip.remove_label));
+            }
             if !chip.selector_id.is_empty() {
                 let _ = write!(text, " key{}", sel(&chip.selector_id));
             }
@@ -486,14 +530,19 @@ fn mark_of(mark: Option<&wire::RoomMark>) -> String {
         Some(wire::room_mark::Kind::Thumb(thumb)) => format!("thumb:{}", thumb.r#ref),
         Some(wire::room_mark::Kind::Dot(dot)) => format!("dot:{}", dot.hue_key),
         Some(wire::room_mark::Kind::Initials(initials)) => format!(
-            "initials:{}{}{}",
+            "initials:{}{}{}{}",
             initials.text,
             if initials.hue_key.is_empty() {
                 String::new()
             } else {
                 format!("/{}", initials.hue_key)
             },
-            if initials.round { "/round" } else { "" }
+            if initials.round { "/round" } else { "" },
+            if initials.photo.is_empty() {
+                ""
+            } else {
+                "/photo"
+            }
         ),
         Some(wire::room_mark::Kind::Check(check)) => {
             let state = wire::RoomCheckState::try_from(check.state)
@@ -670,6 +719,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
+            ("grip", flag(row.move_grip)),
             (
                 "swipe",
                 row.swipe
@@ -684,12 +734,179 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
     }
 }
 
+fn widget_of(
+    out: &mut Out,
+    depth: usize,
+    kind: &str,
+    card: &wire::MemberWidgetCard,
+    selector: String,
+) {
+    let button = card.button.as_ref().map(|button| q(&button.text));
+    out.line(
+        depth,
+        kind,
+        &[
+            ("", q(&card.spoken)),
+            ("ground", q(&card.ground)),
+            ("button", button.unwrap_or_default()),
+            ("", selector),
+        ],
+    );
+}
+
+fn chat_reply_of(out: &mut Out, depth: usize, reply: &wire::RoomChatReply) {
+    if let Some(lead) = &reply.lead {
+        out.line(depth, "lead", &[]);
+        spans_of(out, depth + 1, &lead.spans);
+    }
+    if let Some(face) = &reply.face {
+        out.line(depth, "face", &[("", q(&face.text))]);
+    }
+    if let Some(graph) = &reply.graph {
+        out.line(
+            depth,
+            "graph",
+            &[
+                ("ground", q(&graph.ground)),
+                ("figure", q(&graph.figure)),
+                ("caption", q(&graph.caption)),
+                ("average", num(graph.average_milli)),
+                ("a11y", q(&graph.a11y_label)),
+            ],
+        );
+        for bar in &graph.bars {
+            out.line(
+                depth + 1,
+                "bar",
+                &[
+                    ("", q(&bar.label)),
+                    ("height", num(bar.height_milli)),
+                    ("absent", flag(bar.absent)),
+                    ("bright", flag(bar.bright)),
+                ],
+            );
+        }
+        for (name, action) in [("earlier", &graph.earlier), ("later", &graph.later)] {
+            if let Some(action) = action {
+                action_of(out, depth + 1, name, action);
+            }
+        }
+        for span in &graph.spans {
+            action_of(out, depth + 1, "span", span);
+        }
+    }
+    for row in &reply.rows {
+        row_of(out, depth, row, "row");
+    }
+    if let Some(photos) = &reply.photos {
+        out.line(depth, "photos", &[]);
+        for tile in &photos.tiles {
+            out.line(
+                depth + 1,
+                "tile",
+                &[
+                    ("kind", photo_tile_kind(tile.kind)),
+                    ("", sel(&tile.selector_id)),
+                    ("a11y", q(&tile.a11y_label)),
+                ],
+            );
+        }
+        if let Some(more) = &photos.more {
+            action_of(out, depth + 1, "more", more);
+        }
+    }
+    for face in &reply.faces {
+        out.line(
+            depth,
+            "face",
+            &[
+                ("", q(&face.name)),
+                ("detail", q(&face.detail)),
+                ("", sel(&face.selector_id)),
+            ],
+        );
+    }
+    for (name, action) in [("more", &reply.more), ("add", &reply.add)] {
+        if let Some(action) = action {
+            action_of(out, depth, name, action);
+        }
+    }
+    if let Some(source) = &reply.source {
+        out.line(
+            depth,
+            "source",
+            &[
+                ("", q(&source.text)),
+                ("app", q(&source.app_key)),
+                ("", sel(&source.selector_id)),
+            ],
+        );
+    }
+    for button in &reply.buttons {
+        action_of(out, depth, "button", button);
+    }
+    if !reply.note.is_empty() {
+        out.line(depth, "note", &[("", q(&reply.note))]);
+    }
+}
+
+fn chat_change_of(out: &mut Out, depth: usize, change: &wire::RoomChatChange) {
+    out.line(depth, "change", &[("remaining", q(&change.remaining))]);
+    for row in &change.rows {
+        out.line(
+            depth + 1,
+            "row",
+            &[
+                ("", q(&row.title)),
+                ("mark", mark_of(row.mark.as_ref())),
+                ("before", q(&row.before)),
+                ("after", q(&row.after)),
+                ("details", q(&row.details.join(" | "))),
+                ("left_out", flag(row.left_out)),
+                ("a11y", q(&row.a11y_label)),
+                ("", sel(&row.selector_id)),
+            ],
+        );
+    }
+    for field in &change.fields {
+        let mark = field.icon.clone();
+        out.line(
+            depth + 1,
+            "field",
+            &[
+                ("", q(&field.label)),
+                ("a11y", q(&field.a11y_label)),
+                ("mark", q(&mark)),
+                ("missing", flag(field.missing)),
+                ("", sel(&field.selector_id)),
+            ],
+        );
+        if let Some(menu) = &field.menu {
+            menu_of(out, depth + 2, menu);
+        }
+    }
+    for (name, action) in [("confirm", &change.confirm), ("dismiss", &change.dismiss)] {
+        if let Some(action) = action {
+            action_of(out, depth + 1, name, action);
+        }
+    }
+}
+
 fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
     let Some(kind) = &block.kind else {
         out.line(depth, "empty block", &[]);
         return;
     };
     match kind {
+        B::WidgetPreview(card) => widget_of(out, depth, "widget", card, String::new()),
+        B::WidgetGallery(gallery) => {
+            out.line(depth, "widgets", &[]);
+            for tile in &gallery.tiles {
+                if let Some(card) = &tile.card {
+                    widget_of(out, depth + 1, "widget", card, sel(&tile.selector_id));
+                }
+            }
+        }
         B::Setup(setup) => {
             out.line(
                 depth,
@@ -717,6 +934,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             );
             for line in &hero.lines {
                 out.line(depth + 1, "line", &[("", q(line))]);
+            }
+            if let Some(menu) = &hero.mark_menu {
+                menu_of(out, depth + 1, menu);
             }
             if let Some(primary) = &hero.primary {
                 action_of(out, depth + 1, "primary", primary);
@@ -775,6 +995,12 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("reveal", sel(&fact.reveal_selector_id)),
                     ],
                 );
+                for key in &fact.keys {
+                    action_of(out, depth + 2, "key", key);
+                }
+                if let Some(menu) = &fact.menu {
+                    menu_of(out, depth + 2, menu);
+                }
             }
         }
         B::Form(form) => form_of(out, depth, form),
@@ -929,6 +1155,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("body", q(&wall.body)),
                     ("note", q(&wall.note)),
                     ("failure", q(&wall.failure)),
+                    ("asks-now", flag(wall.ask_now)),
                 ],
             );
             if let Some(unlock) = &wall.unlock {
@@ -958,6 +1185,63 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Widgets(board) => widgets_of(out, depth, board),
+        B::Month(month) => {
+            out.line(
+                depth,
+                "month",
+                &[
+                    ("", q(&month.title)),
+                    ("weekdays", month.weekdays.concat()),
+                    ("lead", num(month.lead)),
+                ],
+            );
+            for (name, key) in [("earlier", &month.earlier), ("later", &month.later)] {
+                if let Some(key) = key {
+                    action_of(out, depth + 1, name, key);
+                }
+            }
+            for day in &month.days {
+                let mark = match day.mark() {
+                    wire::RoomDayMark::Unspecified => "",
+                    wire::RoomDayMark::Filled => "filled",
+                    wire::RoomDayMark::Dashed => "dashed",
+                };
+                out.line(
+                    depth + 1,
+                    "day",
+                    &[
+                        ("", q(&day.label)),
+                        ("", mark.to_owned()),
+                        ("today", set(day.today)),
+                        ("said", q(&day.a11y_label)),
+                        ("", sel(&day.selector_id)),
+                    ],
+                );
+            }
+            for key in &month.legend {
+                out.line(depth + 1, "legend", &[("", q(&key.label))]);
+            }
+        }
+        B::Sets(sets) => {
+            out.line(depth, "sets", &[("", q(&sets.columns.join(" | ")))]);
+            for row in &sets.rows {
+                out.line(
+                    depth + 1,
+                    "set",
+                    &[
+                        ("", q(&row.label)),
+                        ("last", q(&row.last)),
+                        ("said", q(&row.last_a11y)),
+                        ("ticked", set(row.ticked)),
+                        ("tick", q(&row.tick_a11y)),
+                        ("", sel(&row.tick_selector_id)),
+                    ],
+                );
+                for field in &row.boxes {
+                    field_of(out, depth + 2, field);
+                }
+            }
+        }
         B::HealthMetrics(cards) => {
             out.line(depth, "health_metrics", &[]);
             for card in &cards.metrics {
@@ -1278,16 +1562,17 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("dimmed", flag(message.dimmed)),
                     ],
                 );
-                if let Some(work) = &message.work {
-                    out.line(
-                        depth + 2,
-                        "work",
-                        &[
-                            ("", q(&work.label)),
-                            ("running", flag(work.running)),
-                            ("steps", q(&work.steps.join(" | "))),
-                        ],
-                    );
+                if !message.looking.is_empty() {
+                    out.line(depth + 2, "looking", &[("", q(&message.looking))]);
+                }
+                for part in &message.parts {
+                    rich_of(out, depth + 2, &part.prose);
+                    if !part.code.is_empty() {
+                        out.line(depth + 2, "code", &[("", q(&part.code))]);
+                    }
+                }
+                if let Some(reply) = &message.reply {
+                    chat_reply_of(out, depth + 2, reply);
                 }
                 if let Some(ended) = &message.ended {
                     out.line(
@@ -1321,48 +1606,12 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     );
                 }
                 if let Some(change) = &message.change {
-                    out.line(
-                        depth + 2,
-                        "change",
-                        &[("", q(&change.heading)), ("note", q(&change.note))],
-                    );
-                    for step in &change.steps {
-                        out.line(
-                            depth + 3,
-                            "step",
-                            &[
-                                ("", q(&step.title)),
-                                ("receipt", q(&step.receipt)),
-                                ("note", q(&step.note)),
-                                (
-                                    "undo",
-                                    step.undo
-                                        .as_ref()
-                                        .map(|undo| sel(&undo.selector_id))
-                                        .unwrap_or_default(),
-                                ),
-                            ],
-                        );
-                    }
-                    for action in &change.actions {
-                        out.line(
-                            depth + 3,
-                            "action",
-                            &[("", q(&action.label)), ("", sel(&action.selector_id))],
-                        );
-                    }
+                    chat_change_of(out, depth + 2, change);
                 }
                 for action in &message.menu {
                     out.line(
                         depth + 2,
                         "menu",
-                        &[("", q(&action.label)), ("", sel(&action.selector_id))],
-                    );
-                }
-                for action in &message.actions {
-                    out.line(
-                        depth + 2,
-                        "action",
                         &[("", q(&action.label)), ("", sel(&action.selector_id))],
                     );
                 }
@@ -1438,6 +1687,19 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             if !grid.overdue_label.is_empty() {
                 out.line(depth + 1, "overdue", &[("", q(&grid.overdue_label))]);
             }
+            for bar in &grid.bars {
+                let title = bar.item.as_ref().map_or("", |item| item.title.as_str());
+                out.line(
+                    depth + 1,
+                    "bar",
+                    &[
+                        ("", q(title)),
+                        ("column", num(bar.column)),
+                        ("span", num(bar.span)),
+                        ("row", num(bar.row)),
+                    ],
+                );
+            }
             for day in &grid.strip {
                 out.line(
                     depth + 1,
@@ -1492,8 +1754,13 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ("end", num(item.end_minute)),
                             ("hue", q(&item.hue_key)),
                             ("a11y", q(&item.a11y_label)),
+                            ("movable", flag(item.movable)),
+                            ("minutes", num(item.length_minutes)),
                         ],
                     );
+                    if let Some(menu) = &item.menu {
+                        menu_of(out, depth + 3, menu);
+                    }
                 }
             }
         }
@@ -1605,17 +1872,16 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         &[("", q(&viewer.original_error))],
                     );
                 }
+                if let Some(live) = &viewer.live {
+                    live_photo_of(out, depth + 2, live);
+                }
                 if let Some(info) = &viewer.info {
-                    out.line(
-                        depth + 2,
-                        "info",
-                        &[("when", q(&info.when_line)), ("file", q(&info.file_name))],
-                    );
+                    out.line(depth + 2, "info", &[("file", q(&info.file_name))]);
                     if let Some(field) = &info.caption {
                         field_of(out, depth + 3, field);
                     }
-                    if let Some(adjust) = &info.adjust {
-                        action_of(out, depth + 3, "adjust", adjust);
+                    if let Some(taken) = &info.taken {
+                        photo_fact(out, depth + 3, "taken", taken);
                     }
                     if let Some(camera) = &info.camera {
                         out.line(
@@ -1631,20 +1897,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         );
                     }
                     for fact in &info.facts {
-                        let glyph = q(&fact.icon);
-                        out.line(
-                            depth + 3,
-                            "fact",
-                            &[
-                                ("", sel(&fact.selector_id)),
-                                ("sym", glyph),
-                                ("label", q(&fact.label)),
-                                ("value", q(&fact.value)),
-                            ],
-                        );
-                        for link in &fact.links {
-                            action_of(out, depth + 4, "link", link);
-                        }
+                        photo_fact(out, depth + 3, "fact", fact);
                     }
                     if let Some(tags) = &info.tags {
                         tags_of(out, depth + 3, tags);
@@ -1674,6 +1927,25 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 out.line(depth + 1, "byline", &[("", q(&editor.byline))]);
             }
             rich_of(out, depth + 2, &editor.rich);
+            if let Some(caret) = editor.caret {
+                let end = editor.caret_end.unwrap_or(caret);
+                out.line(depth + 1, "caret", &[("", format!("{caret}..{end}"))]);
+            }
+            for part in &editor.parts {
+                let kind = lower(part.kind().as_str_name(), "ROOM_NOTE_PART_KIND_");
+                out.line(
+                    depth + 1,
+                    "part",
+                    &[("", kind), ("", format!("{}..{}", part.start, part.end))],
+                );
+            }
+            for keys in &editor.keys {
+                let place = lower(keys.place().as_str_name(), "ROOM_NOTE_PLACE_");
+                out.line(depth + 1, "keys", &[("", place)]);
+                for key in &keys.keys {
+                    note_key_of(out, depth + 2, key);
+                }
+            }
             if let Some(autosave) = &editor.autosave {
                 autosave_of(out, depth + 1, autosave);
             }
@@ -1690,34 +1962,82 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 media_of(out, depth + 1, asset);
             }
         }
-        B::PhotoCrop(crop) => {
-            let photo = crop
-                .photo
-                .as_ref()
-                .map(|thumb| thumb.r#ref.clone())
-                .unwrap_or_default();
+        B::PdfPage(page) => pdf_page_of(out, depth, page),
+        B::PdfPages(pages) => {
+            out.line(depth, "pdf_pages", &[("", q(&pages.caption))]);
+            for tile in &pages.pages {
+                out.line(
+                    depth + 1,
+                    "page",
+                    &[
+                        ("", sel(&tile.selector_id)),
+                        ("", q(&tile.label)),
+                        ("of", num(tile.page)),
+                        ("quarters", num(tile.quarters)),
+                        ("picked", flag(tile.picked)),
+                        (
+                            "a11y",
+                            q(tile.file.as_ref().map_or("", |file| file.alt.as_str())),
+                        ),
+                    ],
+                );
+                for action in &tile.moves {
+                    action_of(out, depth + 2, "move", action);
+                }
+            }
+            if let Some(add) = &pages.add {
+                action_of(out, depth + 1, "add", add);
+            }
+        }
+        B::Made(made) => {
             out.line(
                 depth,
-                "photo_crop",
+                "made",
+                &[("", q(&made.text)), ("large", flag(made.large))],
+            );
+            if let Some(again) = &made.again {
+                action_of(out, depth + 1, "again", again);
+            }
+        }
+        B::Signature(signature) => {
+            out.line(
+                depth,
+                "signature",
                 &[
-                    ("", sel(&crop.selector_id)),
-                    ("photo", q(&photo)),
-                    ("aspect", num(crop.aspect_milli)),
-                    ("quarters", num(crop.quarters)),
-                    ("flip", flag(crop.flip_horizontal)),
+                    ("", sel(&signature.selector_id)),
+                    ("", q(&signature.a11y_label)),
+                    ("pad", flag(signature.pad)),
+                    ("strokes", num(signature.strokes.len())),
+                    ("hint", q(&signature.hint)),
+                ],
+            );
+            if let Some(remove) = &signature.remove {
+                action_of(out, depth + 1, "remove", remove);
+            }
+        }
+        B::PhotoCrop(crop) => photo_crop_of(out, depth, crop),
+        B::PhotoCircle(circle) => {
+            let photo = circle.photo.clone().unwrap_or_default();
+            out.line(
+                depth,
+                "photo_circle",
+                &[
+                    ("", sel(&circle.selector_id)),
+                    ("photo", q(&photo.r#ref)),
+                    ("shot", q(&photo.content_hash)),
+                    ("alt", q(&photo.alt)),
                     (
                         "crop",
                         format!(
                             "{},{},{},{}",
-                            crop.crop_x_milli,
-                            crop.crop_y_milli,
-                            crop.crop_w_milli,
-                            crop.crop_h_milli
+                            circle.crop_x_milli,
+                            circle.crop_y_milli,
+                            circle.crop_w_milli,
+                            circle.crop_h_milli
                         ),
                     ),
-                    ("straighten", num(crop.straighten)),
-                    ("hint", q(&crop.hint)),
-                    ("slider", q(&crop.straighten_label)),
+                    ("hint", q(&circle.hint)),
+                    ("size", q(&circle.size_label)),
                 ],
             );
         }
@@ -1756,6 +2076,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ("x", q(&point.x_label)),
                             ("y", q(&point.y_label)),
                             ("a11y", q(&point.a11y_label)),
+                            ("running", flag(point.running)),
                         ],
                     );
                 }
@@ -1785,6 +2106,81 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
     }
 }
 
+fn pdf_rect(rect: Option<&wire::RoomPdfRect>) -> String {
+    rect.map(|rect| format!("{:.1},{:.1},{:.1},{:.1}", rect.x, rect.y, rect.w, rect.h))
+        .unwrap_or_default()
+}
+
+fn pdf_page_of(out: &mut Out, depth: usize, page: &wire::RoomPdfPage) {
+    let tool = wire::RoomPdfTool::try_from(page.tool)
+        .ok()
+        .filter(|tool| *tool != wire::RoomPdfTool::Unspecified)
+        .map(|tool| lower(tool.as_str_name(), "ROOM_PDF_TOOL_"))
+        .unwrap_or_default();
+    out.line(
+        depth,
+        "pdf_page",
+        &[
+            ("", sel(&page.selector_id)),
+            ("page", format!("{}/{}", page.page, page.pages)),
+            ("size", format!("{:.0}x{:.0}", page.width, page.height)),
+            ("tool", tool),
+            (
+                "ink",
+                page.ink
+                    .as_ref()
+                    .map(|ink| format!("{:06X}", ink.rgb))
+                    .unwrap_or_default(),
+            ),
+            ("find", q(&page.find)),
+            ("current", num(page.find_current)),
+            ("caption", q(&page.caption)),
+        ],
+    );
+    for (name, key) in [("previous", &page.previous_page), ("next", &page.next_page)] {
+        if let Some(key) = key {
+            action_of(out, depth + 1, name, key);
+        }
+    }
+    for mark in &page.marks {
+        out.line(
+            depth + 1,
+            "mark",
+            &[
+                ("", sel(&mark.selector_id)),
+                ("", q(&mark.label)),
+                ("washes", num(mark.washes.len())),
+                ("strokes", num(mark.strokes.len())),
+                (
+                    "words",
+                    q(mark.text.as_ref().map_or("", |text| text.words.as_str())),
+                ),
+                ("box", pdf_rect(mark.r#box.as_ref())),
+                ("picked", flag(mark.picked)),
+                ("move", sel(&mark.move_selector_id)),
+            ],
+        );
+        for action in mark.remove.iter().chain(&mark.moves) {
+            action_of(out, depth + 2, "action", action);
+        }
+    }
+    for field in &page.fields {
+        out.line(
+            depth + 1,
+            "field",
+            &[
+                ("", sel(&field.selector_id)),
+                ("", q(&field.label)),
+                ("value", q(&field.value)),
+                ("on", flag(field.on)),
+                ("current", flag(field.current)),
+                ("read_only", flag(field.read_only)),
+                ("box", pdf_rect(field.r#box.as_ref())),
+            ],
+        );
+    }
+}
+
 fn media_of(out: &mut Out, depth: usize, media: &wire::RoomMedia) {
     let kind = wire::RoomMediaKind::try_from(media.kind)
         .map(|kind| lower(kind.as_str_name(), "ROOM_MEDIA_KIND_"))
@@ -1803,9 +2199,189 @@ fn media_of(out: &mut Out, depth: usize, media: &wire::RoomMedia) {
                     .unwrap_or_default()),
             ),
             ("caption", q(&media.caption)),
+            ("open", q(&media.open_label)),
             ("duration", q(&media.duration_label)),
         ],
     );
+}
+
+fn rgb_of(rgb: u32) -> String {
+    format!("{rgb:06x}")
+}
+
+fn colours_of(colours: Option<&wire::RoomPhotoColours>) -> String {
+    let Some(colours) = colours.filter(|colours| !colours.unchanged) else {
+        return String::new();
+    };
+    let matrix = colours
+        .matrix
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let curve = colours
+        .curve
+        .iter()
+        .step_by(51)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{matrix}/{curve}")
+}
+
+fn live_photo_of(out: &mut Out, depth: usize, live: &wire::RoomLivePhoto) {
+    out.line(
+        depth,
+        "live",
+        &[
+            ("", q(&live.badge)),
+            ("", q(&live.badge_icon)),
+            ("clip", set(!live.motion_ref.is_empty())),
+            ("plays", num(live.plays)),
+            ("sound", flag(live.sound_on)),
+            ("hint", q(&live.hold_hint)),
+            ("note", q(&live.note)),
+            ("error", q(&live.error)),
+        ],
+    );
+    for (name, action) in [
+        ("play", &live.play),
+        ("sound", &live.sound),
+        ("get", &live.get),
+    ] {
+        if let Some(action) = action {
+            action_of(out, depth + 1, name, action);
+        }
+    }
+}
+
+fn photo_crop_of(out: &mut Out, depth: usize, crop: &wire::RoomPhotoCrop) {
+    if let Some(trim) = &crop.trim {
+        out.line(
+            depth,
+            "trim",
+            &[
+                ("", sel(&crop.selector_id)),
+                ("", q(&trim.kept_label)),
+                ("start", num(trim.start_ms)),
+                ("", q(&trim.start_label)),
+                ("end", num(trim.end_ms)),
+                ("", q(&trim.end_label)),
+                ("length", num(trim.length_ms)),
+            ],
+        );
+        for (name, step) in [
+            (&trim.start_name, &trim.start_earlier),
+            (&trim.start_name, &trim.start_later),
+            (&trim.end_name, &trim.end_earlier),
+            (&trim.end_name, &trim.end_later),
+        ] {
+            if let Some(step) = step {
+                action_of(out, depth + 1, name, step);
+            }
+        }
+        return;
+    }
+    if let Some(slider) = &crop.slider {
+        out.line(
+            depth,
+            "slider",
+            &[
+                ("", sel(&crop.selector_id)),
+                ("", q(&slider.label)),
+                ("value", q(&slider.value_label)),
+                ("at", num(slider.value)),
+                ("least", num(slider.least)),
+                ("most", num(slider.most)),
+            ],
+        );
+        return;
+    }
+    let photo = crop
+        .photo
+        .as_ref()
+        .map(|thumb| thumb.r#ref.clone())
+        .unwrap_or_default();
+    let stage = match crop.stage() {
+        wire::RoomPhotoStage::Unspecified => String::new(),
+        stage => lower(stage.as_str_name(), "ROOM_PHOTO_STAGE_"),
+    };
+    out.line(
+        depth,
+        "photo_crop",
+        &[
+            ("", sel(&crop.selector_id)),
+            ("photo", q(&photo)),
+            ("stage", stage),
+            ("aspect", num(crop.aspect_milli)),
+            ("quarters", num(crop.quarters)),
+            ("flip", flag(crop.flip_horizontal)),
+            (
+                "crop",
+                format!(
+                    "{},{},{},{}",
+                    crop.crop_x_milli, crop.crop_y_milli, crop.crop_w_milli, crop.crop_h_milli
+                ),
+            ),
+            ("straighten", num(crop.straighten)),
+            ("colours", colours_of(crop.colours.as_ref())),
+            ("badge", q(&crop.badge)),
+            ("histogram_wanted", set(crop.histogram_wanted)),
+            ("hint", q(&crop.hint)),
+            (
+                "cut",
+                crop.cut
+                    .as_ref()
+                    .map(|cut| {
+                        let sound = if cut.keep_sound { "sound" } else { "no sound" };
+                        format!("{}..{} {sound}", cut.start_ms, cut.end_ms)
+                    })
+                    .unwrap_or_default(),
+            ),
+            ("play", q(&crop.play_label)),
+        ],
+    );
+    if let Some(compare) = &crop.compare {
+        action_of(out, depth + 1, "compare", compare);
+    }
+    if let Some(drawing) = &crop.drawing {
+        drawing_of(out, depth + 1, drawing);
+    }
+}
+
+fn drawing_of(out: &mut Out, depth: usize, drawing: &wire::RoomPhotoDrawing) {
+    let tool = match drawing.tool() {
+        wire::RoomPhotoDrawTool::Unspecified => String::new(),
+        tool => lower(tool.as_str_name(), "ROOM_PHOTO_DRAW_TOOL_"),
+    };
+    out.line(
+        depth,
+        "drawing",
+        &[("tool", tool), ("pen", set(drawing.pen.is_some()))],
+    );
+    for mark in &drawing.marks {
+        let (name, at) = match mark.kind.as_ref() {
+            Some(wire::room_photo_mark::Kind::Stroke(stroke)) => (
+                "stroke",
+                format!("{}*{}", stroke.width, stroke.points.len() / 2),
+            ),
+            Some(wire::room_photo_mark::Kind::Words(words)) => {
+                ("words", format!("{}@{},{}", words.size, words.x, words.y))
+            }
+            None => continue,
+        };
+        out.line(
+            depth + 1,
+            name,
+            &[
+                ("", q(&mark.a11y_label)),
+                ("at", at),
+                ("rgb", rgb_of(mark.rgb)),
+                ("opacity", num(mark.opacity_percent)),
+                ("selected", set(mark.selected)),
+            ],
+        );
+    }
 }
 
 fn choice_of(out: &mut Out, depth: usize, head: &str, choice: &wire::RoomChoice) {
@@ -1828,9 +2404,29 @@ fn choice_of(out: &mut Out, depth: usize, head: &str, choice: &wire::RoomChoice)
             &[
                 ("", q(&option.label)),
                 ("id", q(&option.id)),
+                ("rgb", option.rgb.map(rgb_of).unwrap_or_default()),
+                ("colours", colours_of(option.colours.as_ref())),
                 ("selected", flag(option.selected)),
             ],
         );
+    }
+}
+
+fn note_key_of(out: &mut Out, depth: usize, key: &wire::RoomNoteKey) {
+    let action = key.action.clone().unwrap_or_default();
+    out.line(
+        depth,
+        "key",
+        &[
+            ("", q(&action.label)),
+            ("sym", q(&action.symbol())),
+            ("in_row", set(key.in_row)),
+            ("divided", set(key.divided)),
+            ("destructive", set(action.destructive)),
+        ],
+    );
+    for item in &key.menu {
+        note_key_of(out, depth + 1, item);
     }
 }
 
@@ -1843,6 +2439,9 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
             wire::RoomRichLineKind::Check => "check",
             wire::RoomRichLineKind::Quote => "quote",
             wire::RoomRichLineKind::Blank => "blank",
+            wire::RoomRichLineKind::Table => "table",
+            wire::RoomRichLineKind::Code => "code_block",
+            wire::RoomRichLineKind::Picture => "picture",
             _ => "para",
         };
         out.line(
@@ -1856,29 +2455,86 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
                 ("", sel(&line.toggle_selector_id)),
             ],
         );
-        for span in &line.spans {
-            let kind = match span.kind() {
-                wire::RoomRichSpanKind::Code => "code",
-                wire::RoomRichSpanKind::Link => "link",
-                wire::RoomRichSpanKind::Mention => "mention",
-                wire::RoomRichSpanKind::Missing => "missing",
-                wire::RoomRichSpanKind::Trashed => "trashed",
-                wire::RoomRichSpanKind::Added => "added",
-                wire::RoomRichSpanKind::Removed => "removed",
-                _ => "text",
-            };
+        spans_of(out, depth + 1, &line.spans);
+        for (row, held) in line.table.iter().flat_map(|table| &table.rows).enumerate() {
+            for (column, cell) in held.cells.iter().enumerate() {
+                out.line(
+                    depth + 1,
+                    "cell",
+                    &[("", format!("{row}/{column}")), ("", q(&cell.text))],
+                );
+                spans_of(out, depth + 2, &cell.spans);
+            }
+        }
+        if let Some(code) = &line.code {
             out.line(
                 depth + 1,
-                kind,
-                &[
-                    ("", q(&span.text)),
-                    ("bold", flag(span.bold)),
-                    ("italic", flag(span.italic)),
-                    ("hue", span.hue_key.clone()),
-                    ("", sel(&span.selector_id)),
-                ],
+                "text",
+                &[("label", q(&code.label)), ("", q(&code.text))],
             );
+            if let Some(copy) = &code.copy {
+                action_of(out, depth + 1, "copy", copy);
+            }
         }
+        if let Some(picture) = &line.picture {
+            out.line(depth + 1, "caption", &[("", q(&picture.caption))]);
+            if let Some(media) = &picture.media {
+                media_of(out, depth + 1, media);
+            }
+            if let Some(menu) = &picture.menu {
+                menu_of(out, depth + 1, menu);
+            }
+        }
+    }
+}
+
+fn spans_of(out: &mut Out, depth: usize, spans: &[wire::RoomRichSpan]) {
+    for span in spans {
+        let kind = match span.kind() {
+            wire::RoomRichSpanKind::Code => "code",
+            wire::RoomRichSpanKind::Link => "link",
+            wire::RoomRichSpanKind::Mention => "mention",
+            wire::RoomRichSpanKind::Missing => "missing",
+            wire::RoomRichSpanKind::Trashed => "trashed",
+            wire::RoomRichSpanKind::Added => "added",
+            wire::RoomRichSpanKind::Removed => "removed",
+            wire::RoomRichSpanKind::Web => "web",
+            _ => "text",
+        };
+        out.line(
+            depth,
+            kind,
+            &[
+                ("", q(&span.text)),
+                ("bold", flag(span.bold)),
+                ("italic", flag(span.italic)),
+                ("strike", set(span.strike)),
+                ("highlight", set(span.highlight)),
+                ("url", set(!span.url.is_empty())),
+                ("hue", span.hue_key.clone()),
+                ("", sel(&span.selector_id)),
+            ],
+        );
+        if let Some(menu) = &span.menu {
+            menu_of(out, depth + 1, menu);
+        }
+    }
+}
+
+fn photo_fact(out: &mut Out, depth: usize, name: &str, fact: &wire::RoomPhotoFact) {
+    let glyph = q(&fact.icon);
+    out.line(
+        depth,
+        name,
+        &[
+            ("", sel(&fact.selector_id)),
+            ("sym", glyph),
+            ("label", q(&fact.label)),
+            ("value", q(&fact.value)),
+        ],
+    );
+    for link in &fact.links {
+        action_of(out, depth + 1, "link", link);
     }
 }
 
@@ -1957,6 +2613,7 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
         Some(I::Item(_)) => "item",
         Some(I::File(_)) => "file",
         Some(I::Secret(_)) => "secret",
+        Some(I::Slider(_)) => "slider",
         None => "field",
     };
     let value = match &field.input {
@@ -1972,16 +2629,20 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             money.exponent
         ),
         Some(I::Moment(moment)) => format!(
-            "{}{}{} value={} zone={}",
+            "{}{}{} value={} zone={}{}",
             q(&moment.display),
             named("day", &moment.day_label),
             named("time", &moment.time_label),
             q(&moment.value),
-            q(&moment.zone)
+            q(&moment.zone),
+            if moment.month_open { " month_open" } else { "" }
         ),
         Some(I::Toggle(toggle)) => if toggle.on { "on" } else { "off" }.to_owned(),
         Some(I::Item(pick)) => q(&pick.display),
         Some(I::File(pick)) => q(&pick.display),
+        Some(I::Slider(slider)) => {
+            format!("{} of {}..{}", slider.value, slider.least, slider.most)
+        }
         Some(I::Secret(secret)) => match (secret.value.is_empty(), secret.shown) {
             (true, _) => "secret".to_owned(),
             (false, true) => "secret given shown".to_owned(),
@@ -2012,11 +2673,18 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
                 out.line(
                     depth + 1,
                     "option",
-                    &[("", q(&option.label)), ("selected", flag(option.selected))],
+                    &[
+                        ("", q(&option.label)),
+                        ("meta", q(&option.meta)),
+                        ("selected", flag(option.selected)),
+                    ],
                 );
             }
         }
         Some(I::Text(text)) => {
+            if !text.read_words.is_empty() {
+                out.line(depth + 1, "read", &[("", q(&text.read_words.join(" | ")))]);
+            }
             if !text.chips.is_empty() {
                 out.line(depth + 1, "chips", &[("", chips_of(&text.chips))]);
             }

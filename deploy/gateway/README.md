@@ -1,6 +1,6 @@
 # Running a Centraid gateway
 
-Use the [deployment guide](../README.md) to install the binary or run the container. One vault pairs with one gateway. The phone starts every backup and is the only writer.
+Use the [deployment guide](../README.md) to install the binary or run the container. A family can use one gateway for several independent vaults. Each vault pairs with one gateway and has one phone that writes its backups. Use a fresh pairing code for each family member and keep each vault’s recovery key separate.
 
 ## First pairing
 

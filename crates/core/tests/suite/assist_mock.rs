@@ -73,6 +73,7 @@ fn a_reminder_request_parks_a_change_card_and_confirm_writes_it() {
         .assist(Ask::Confirm(wire::AssistConfirmRequest {
             session_id: session,
             pending_id: pending.pending_id,
+            left_out: Vec::new(),
         }))
         .expect("confirm answers")
         .kind
@@ -90,9 +91,8 @@ fn a_read_that_matches_nothing_says_so() {
     let session = sample.start("");
     let sent = sample.send(session, 1, "When did I last see the plumber?");
     let answer = answered(&sent);
-    assert!(answer.found_nothing);
     assert!(answer.cards.is_empty());
-    assert_eq!(answer.text, "Nothing in your vault answers that.");
+    assert_eq!(answer.text, "I found nothing about a plumber.");
 }
 
 #[test]

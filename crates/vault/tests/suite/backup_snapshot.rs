@@ -100,6 +100,18 @@ fn first_snapshot_streams_every_range_without_a_disk_spool() {
 }
 
 #[test]
+fn a_new_vault_groups_commit_metadata_in_one_backup_range() {
+    let rig = Rig::new("commit metadata");
+    let pin = centraid_vault::pagesource::PinnedPages::begin(rig.vault().path()).expect("pin");
+    let range = |table| {
+        let page = pin.root_page(table).expect("page lookup").expect("table");
+        (page - 1) * pin.page_size() / tree::RANGE_BYTES as u64
+    };
+    assert_eq!(range("vault"), range("search_owed"));
+    assert_eq!(range("vault"), range("sqlite_sequence"));
+}
+
+#[test]
 fn one_page_edit_reads_one_range_and_updates_the_accumulator() {
     let rig = Rig::new("one-page-v7");
     rig.grow(40, "ranges");
@@ -630,4 +642,44 @@ fn the_blob_scan_probe_catches_a_forced_reconcile_on_a_new_pin() {
     );
     assert!(probe.load(std::sync::atomic::Ordering::Relaxed) > 0);
     centraid_vault::testdoor::clear_backup_blob_read_probe(rig.vault()).expect("clears probe");
+}
+
+#[test]
+fn a_restored_widget_keeps_its_recipe_and_reference_to_the_original_note() {
+    use centraid_vault::{Command, CommandStatus, Principal, commands::Registry};
+    use serde_json::json;
+
+    let rig = Rig::new("restored-widget");
+    let note = common::insert_note(rig.vault(), "Packing list").expect("note");
+    let recipe = json!({
+        "layout":"mix", "size":"large", "look":"own",
+        "parts":[
+            {"source":"note","item_id":note},
+            {"source":"water","button":true}
+        ]
+    });
+    let result = rig
+        .vault()
+        .execute(
+            &Registry::with_system_commands().expect("registry"),
+            &Principal::owner("phone"),
+            &Command::new("widget.add", json!({"title":"Travel","recipe":recipe})),
+        )
+        .expect("create widget");
+    assert_eq!(
+        result.status,
+        CommandStatus::Executed,
+        "{:?}",
+        result.detail
+    );
+    let store = MemoryStore::new("desk");
+    rig.pair(&store);
+    let taken = rig.snapshot(T0);
+    let restored = restore_taken(&rig, &store, &taken);
+    assert_eq!(restored["widget"].len(), 1);
+    assert!(restored["widget"][0].contains(&note));
+    assert_eq!(
+        restored,
+        centraid_vault::backup::drill::dump(rig.vault()).expect("dump")
+    );
 }

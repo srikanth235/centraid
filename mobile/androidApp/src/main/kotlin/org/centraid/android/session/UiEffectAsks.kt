@@ -13,7 +13,7 @@ internal class UiEffectAsks {
     val preview = DocumentPreviewDoor()
     val scanNextPage = ScanNextPageDoor()
     val permission = PendingUiAsk<String, Boolean>()
-    val media = PendingUiAsk<Array<String>, Map<String, Boolean>>()
+    val permissions = PendingUiAsk<Array<String>, Map<String, Boolean>>()
     val file = PendingUiAsk<Array<String>, Uri?>()
     val files = PendingUiAsk<Array<String>, List<Uri>>()
     val photos = PendingUiAsk<PickVisualMediaRequest, List<Uri>>()

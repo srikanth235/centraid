@@ -69,7 +69,7 @@ fn list(vault: &Vault, registry: &Registry, title: &str) -> String {
     go(
         vault,
         registry,
-        "container.create",
+        "container.add",
         json!({"id": id, "kind": "list", "title": title}),
     );
     id

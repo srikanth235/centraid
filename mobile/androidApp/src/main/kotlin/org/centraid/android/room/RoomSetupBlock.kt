@@ -23,7 +23,7 @@ import org.centraid.android.kit.kitTextStyle
 
 /**
  * HOME'S DAY-ONE CARD (`FirstHome`, `AndroidFirstHome`): the next step and how many are done, drawn
- * only while day one lasts. Rust states every word; a tap opens the "Finish setting up" sheet.
+ * only while day one lasts. Rust states every word; a tap opens the "Your setup" sheet.
  */
 @Composable
 internal fun RoomSetupBlock(setup: RoomSetup, onTap: (String) -> Unit, modifier: Modifier = Modifier) {

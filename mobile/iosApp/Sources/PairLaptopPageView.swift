@@ -44,6 +44,12 @@ struct PairLaptopPageView: View {
     }
 
     var body: some View {
+        // Cancel from Backup can finish the screen while the setup guide is still visible.
+        content.onChange(of: state.finished, initial: true) { _, done in if done { onDone() } }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if state.hasGuide {
             VStack(spacing: 0) {
                 HStack {
@@ -220,7 +226,6 @@ struct PairLaptopPageView: View {
                 }
             }
         }
-        .onChange(of: state.finished, initial: true) { _, done in if done { onDone() } }
     }
 }
 

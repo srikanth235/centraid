@@ -139,6 +139,9 @@ impl FakeShell {
     }
 }
 
+/// Where a phone over a directory of vaults keeps the copy its fill extension reads.
+pub const FILL_FOLDER: &str = "locker-fill";
+
 /// A core plus what a shell would have drawn from it.
 pub struct Driver {
     pub handle: Handle,
@@ -326,7 +329,12 @@ impl Driver {
         let mut config = centraid_core::ShelfConfig::new(dir);
         config.dev_seed = dev_seed.map(str::to_owned);
         config.pkarr_relays = Some(Vec::new());
-        Self::fronting(runtime, shelf, CoreConfig::fronting(config), prepare)
+        let mut config = CoreConfig::fronting(config);
+        config.filling = centraid_core::locker_fill::keeper::Keeper::at(
+            dir.join(FILL_FOLDER),
+            crate::backup::line::holds,
+        );
+        Self::fronting(runtime, shelf, config, prepare)
     }
 
     /// [`Self::shelved`] as a shell opens it after the open answered damaged: `restoreDamaged`.

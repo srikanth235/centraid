@@ -31,6 +31,8 @@ use rusqlite::OptionalExtension;
 use serde_json::json;
 
 use crate::commands::entity::lookup_live;
+use crate::commands::measurement::{self, MeasurementState};
+use crate::commands::money;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
 use crate::history::{self, Scope};
@@ -61,10 +63,16 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx,
         ctx.required_str("id")?,
         ctx.input["seq"].as_i64().unwrap_or_default(),
+        false,
     )
 }
 
-fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Option<String>> {
+fn pre_restore_pair(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    seq: i64,
+    require_task_home: bool,
+) -> Result<Option<String>> {
     if let Some(sentence) = lookup_live(ctx.connection(), id)?.err() {
         return Ok(Some(sentence));
     }
@@ -84,11 +92,43 @@ fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Opti
     ) else {
         return Ok(None);
     };
+    // Earlier versions may keep a missing home. The editor's Undo promises the whole
+    // move, including the section, or none of the save can be taken back.
+    if require_task_home && let Some(task) = wanted.get("task") {
+        let parent = wanted["entity"]["parent_id"].as_str();
+        if let Some(sentence) =
+            super::entity::home_refusal(connection, crate::model::Kind::Task, Some(id), parent)?
+        {
+            return Ok(Some(sentence));
+        }
+        if let Some(sentence) =
+            super::task::section_refusal(ctx, parent, task["section_id"].as_str())?
+        {
+            return Ok(Some(sentence));
+        }
+    }
     let fixed = STATEMENT_FIXED.iter().any(|column| {
         wanted["txn"].get(column) != now["txn"].get(column) && now["txn"].get(column).is_some()
     });
     if fixed && is_statement_line(connection, id)? {
         return Ok(Some(STATEMENT_LINE_SAYS.to_owned()));
+    }
+    if let Some(amount) = wanted["txn"]["amount_minor"].as_i64() {
+        let moving = wanted["txn"]["account_id"] != now["txn"]["account_id"];
+        if let Some(sentence) = super::txn::transfer_change(connection, id, amount, moving)? {
+            return Ok(Some(sentence));
+        }
+    }
+    if let (Some(payer), Some(currency)) = (
+        wanted
+            .pointer("/account/loan_paying_id")
+            .and_then(serde_json::Value::as_str),
+        wanted
+            .pointer("/account/currency")
+            .and_then(serde_json::Value::as_str),
+    ) && let Some(reason) = super::loan::payer_check(connection, id, currency, payer)?
+    {
+        return Ok(Some(reason));
     }
     if let Some(was) = history::other_currency(&wanted, &now)
         && let Some(sentence) = crate::commands::money::rescale_sentence(connection, id, was)?
@@ -138,53 +178,53 @@ struct StatementLayoutUndo {
 struct CheckpointUndo {
     account_id: String,
     day: String,
-    expected_balance_minor: Option<i64>,
-    restore_balance_minor: Option<i64>,
+    expected_balance: Option<String>,
+    restore_balance: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
 struct MeasurementUndo {
     person_id: String,
     day: String,
+    #[serde(flatten)]
+    first: FigureUndo,
+    #[serde(default)]
+    others: Vec<FigureUndo>,
+}
+
+impl MeasurementUndo {
+    fn figures(&self) -> impl Iterator<Item = &FigureUndo> {
+        std::iter::once(&self.first).chain(&self.others)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct FigureUndo {
     metric: String,
     expected_current: Option<MeasurementState>,
     restore: Option<MeasurementState>,
 }
 
-#[derive(serde::Deserialize)]
-struct MeasurementState {
-    #[serde(default)]
-    value: Option<f64>,
-    #[serde(default)]
-    manual_value: Option<f64>,
-    stated: Option<f64>,
-    origin_id: Option<String>,
-}
-
-impl MeasurementState {
-    fn effective_manual(&self) -> Option<f64> {
-        if self.manual_value.is_some() {
-            return self.manual_value;
+impl FigureUndo {
+    fn matches(&self, held: Option<&MeasurementState>) -> bool {
+        fn source(row: Option<&MeasurementState>) -> (Option<u64>, Option<&str>) {
+            (
+                row.and_then(|s| s.stated_value.map(f64::to_bits)),
+                row.and_then(|s| s.origin_id.as_deref()),
+            )
         }
-        if self.stated.is_none() {
-            return self.value;
-        }
-        match (self.value, self.stated) {
-            (Some(v), Some(s)) if v.to_bits() != s.to_bits() => Some(v),
-            _ => None,
-        }
+        let expected = self.expected_current.as_ref();
+        let value = |row: &MeasurementState| row.value.to_bits();
+        held.map(value) == expected.map(value)
+            && source(held) == source(expected)
+            && source(held) == source(self.restore.as_ref())
     }
-}
-
-fn default_budget_currency() -> String {
-    "USD".to_owned()
 }
 
 #[derive(serde::Deserialize)]
 struct BudgetUndo {
     category_id: String,
     month: String,
-    #[serde(default = "default_budget_currency")]
     currency: String,
     expected_current: Option<BudgetState>,
     restore: Option<BudgetState>,
@@ -192,12 +232,23 @@ struct BudgetUndo {
 
 #[derive(serde::Deserialize)]
 struct BudgetState {
-    amount_minor: i64,
+    amount: String,
     carry: bool,
 }
 
 #[derive(serde::Deserialize)]
+struct TaskStarUndo {
+    id: String,
+    expected_rev: i64,
+    starred: bool,
+    expected_starred_at: Option<i64>,
+}
+
+#[derive(serde::Deserialize)]
 struct RestoreManyInput {
+    task_star: Option<TaskStarUndo>,
+    #[serde(default)]
+    require_task_home: bool,
     #[serde(default)]
     items: Vec<RestoreManyItem>,
     #[serde(default)]
@@ -214,7 +265,7 @@ struct RestoreManyInput {
 
 /// A statement import may contain up to 20,000 lines. Undo handles those targets
 /// in bounded chunks, but keeps the whole request in the command transaction.
-const RESTORE_MANY_MAX_TARGETS: usize = 20_000;
+pub const RESTORE_MANY_MAX_TARGETS: usize = 20_000;
 const RESTORE_MANY_CHUNK: usize = 500;
 
 fn trash_roots(ctx: &CommandCtx<'_, '_>, items: &[TrashManyItem]) -> Result<Vec<String>> {
@@ -363,7 +414,10 @@ fn pre_import_metadata(
                 |row| row.get(0),
             )
             .optional()?;
-        if held != item.expected_balance_minor {
+        let currency = money::account_currency(ctx.connection(), &item.account_id)?;
+        let balance = |raw: &str| money::signed(raw, &currency);
+        item.restore_balance.as_deref().map(balance).transpose()?;
+        if held != item.expected_balance.as_deref().map(balance).transpose()? {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
     }
@@ -372,7 +426,12 @@ fn pre_import_metadata(
 
 fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let input: RestoreManyInput = ctx.parse_input()?;
-    let total = input.items.len().saturating_add(input.trash_items.len());
+    let mut total = input.items.len().saturating_add(input.trash_items.len());
+    if let Some(star) = &input.task_star
+        && !input.items.iter().any(|item| item.id == star.id)
+    {
+        total = total.saturating_add(1);
+    }
     if total == 0
         && input.statement_layouts.is_empty()
         && input.checkpoints.is_empty()
@@ -388,6 +447,25 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "At most {RESTORE_MANY_MAX_TARGETS} records can be restored at once."
         )));
     }
+    if let Some(star) = &input.task_star {
+        // Stars have no revision. Check the instant as well, so clearing and
+        // starring again doesn't let an old Undo remove the newer star.
+        let current: Option<Option<i64>> = ctx
+            .connection()
+            .query_row(
+                "SELECT starred_at FROM entity
+                 WHERE id = ?1 AND kind = 'task' AND deleted_at IS NULL",
+                [crate::id::parse_id_bytes(&star.id)?],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if star.starred == star.expected_starred_at.is_some()
+            || current != Some(star.expected_starred_at)
+            || revision_head(ctx, &star.id)? != star.expected_rev
+        {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
+    }
     if let Some(sentence) = pre_import_metadata(ctx, &input)? {
         return Ok(Some(sentence));
     }
@@ -396,47 +474,25 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     let mut measurement_keys = std::collections::BTreeSet::new();
     for item in &input.measurements {
-        if !measurement_keys.insert((
-            item.person_id.as_str(),
-            item.day.as_str(),
-            item.metric.as_str(),
-        )) {
-            return Ok(Some("Couldn’t undo that in one step.".to_owned()));
+        let connection = ctx.connection();
+        if !measurement::is_live_person(connection, &item.person_id)?
+            || !measurement::is_day(connection, &item.day)?
+        {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
         }
         let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
-        let live_person: bool = ctx.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM entity WHERE id = ?1 AND kind = 'person' AND deleted_at IS NULL)",
-            [person_bytes],
-            |row| row.get(0),
-        )?;
-        let valid_day: bool =
-            ctx.connection()
-                .query_row("SELECT date(?1) IS ?1", [&item.day], |row| row.get(0))?;
-        let metric_is_total: bool = ctx.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM health_metric WHERE code = ?1 AND cadence = 'total')",
-            [&item.metric],
-            |row| row.get(0),
-        )?;
-        if !live_person || !valid_day || !metric_is_total {
-            return Ok(Some(CHANGED_SINCE.to_owned()));
-        }
-        let held: Option<(Option<f64>, Option<f64>, Option<String>)> = ctx
-            .connection()
-            .query_row(
-                "SELECT manual_value, stated_value, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-                rusqlite::params![person_bytes, item.day, item.metric],
-                |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
-            )
-            .optional()?;
-        let expected = item.expected_current.as_ref().map(|state| {
-            (
-                state.effective_manual(),
-                state.stated,
-                state.origin_id.as_deref(),
-            )
-        });
-        if !same_measurement_state(held, expected) {
-            return Ok(Some(CHANGED_SINCE.to_owned()));
+        for figure in item.figures() {
+            if !measurement_keys.insert(figure.metric.as_str()) {
+                return Ok(Some("Couldn’t undo that in one step.".to_owned()));
+            }
+            let restore = figure.restore.as_ref().map(|row| row.value);
+            if measurement::total_refusal(connection, &figure.metric, restore)?.is_some() {
+                return Ok(Some(CHANGED_SINCE.to_owned()));
+            }
+            let held = measurement::state(connection, &person_bytes, &item.day, &figure.metric)?;
+            if !figure.matches(held.as_ref()) {
+                return Ok(Some(CHANGED_SINCE.to_owned()));
+            }
         }
     }
     let mut budget_keys = std::collections::BTreeSet::new();
@@ -467,10 +523,11 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let expected = item
-            .expected_current
-            .as_ref()
-            .map(|state| (state.amount_minor, state.carry));
+        let state = |state: &BudgetState| {
+            money::parse(&state.amount, &item.currency).map(|n| (n, state.carry))
+        };
+        item.restore.as_ref().map(state).transpose()?;
+        let expected = item.expected_current.as_ref().map(state).transpose()?;
         if held != expected {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
@@ -486,7 +543,9 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             if !seen.insert(item.id.as_str()) {
                 return Ok(Some("Couldn’t undo that in one step.".to_owned()));
             }
-            if let Some(sentence) = pre_restore_pair(ctx, &item.id, item.seq)? {
+            if let Some(sentence) =
+                pre_restore_pair(ctx, &item.id, item.seq, input.require_task_home)?
+            {
                 return Ok(Some(sentence));
             }
             if history::edit_version(ctx.connection(), &item.id)? != item.expected_rev {
@@ -535,32 +594,6 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
-fn same_measurement_state(
-    left: Option<(Option<f64>, Option<f64>, Option<String>)>,
-    right: Option<(Option<f64>, Option<f64>, Option<&str>)>,
-) -> bool {
-    match (left, right) {
-        (
-            Some((manual, stated, origin)),
-            Some((expected_manual, expected_stated, expected_origin)),
-        ) => {
-            same_optional_float(manual, expected_manual)
-                && same_optional_float(stated, expected_stated)
-                && origin.as_deref() == expected_origin
-        }
-        (None, None) => true,
-        _ => false,
-    }
-}
-
-fn same_optional_float(left: Option<f64>, right: Option<f64>) -> bool {
-    match (left, right) {
-        (Some(left), Some(right)) => left.to_bits() == right.to_bits(),
-        (None, None) => true,
-        _ => false,
-    }
-}
-
 /// Stable order in which everything comes after whatever in the batch holds it, at any depth: a
 /// record restored before its holder would find what it points at inside the holder still gone.
 pub(crate) fn holders_first<T>(
@@ -598,6 +631,14 @@ pub(crate) fn holders_first<T>(
 
 fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RestoreManyInput = ctx.parse_input()?;
+    if let Some(star) = &input.task_star {
+        let command = if star.starred {
+            "flag.set"
+        } else {
+            "flag.clear"
+        };
+        (ctx.apply)(command, json!({ "id": star.id, "flag": "starred" }))?;
+    }
     let mut restored = Vec::new();
     let ordered = holders_first(ctx, input.items.iter().collect(), |item| &item.id)?;
     for chunk in ordered.chunks(RESTORE_MANY_CHUNK) {
@@ -672,7 +713,9 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let mut checkpoints = Vec::new();
     for item in &input.checkpoints {
         let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
-        if let Some(balance) = item.restore_balance_minor {
+        if let Some(raw) = &item.restore_balance {
+            let currency = money::account_currency(ctx.connection(), &item.account_id)?;
+            let balance = money::signed(raw, &currency)?;
             ctx.connection().execute(
                 "INSERT INTO checkpoint(account_id, day, balance_minor) VALUES (?1, ?2, ?3)
                  ON CONFLICT(account_id, day) DO UPDATE SET balance_minor = excluded.balance_minor",
@@ -686,22 +729,20 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         }
         checkpoints.push(serde_json::json!({ "account_id": item.account_id, "day": item.day }));
     }
+    let mut measurements = Vec::new();
     for item in &input.measurements {
         let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
-        if let Some(state) = &item.restore {
-            let origin_bytes = crate::id::parse_opt_id_bytes(state.origin_id.as_deref())?;
-            ctx.connection().execute(
-                "INSERT INTO measurement (person_id, day, metric, manual_value, stated_value, origin_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(person_id, day, metric) DO UPDATE SET
-                   manual_value = excluded.manual_value, stated_value = excluded.stated_value, origin_id = excluded.origin_id",
-                rusqlite::params![person_bytes, item.day, item.metric, state.effective_manual(), state.stated, origin_bytes],
+        for figure in item.figures() {
+            measurement::set_value(
+                ctx.connection(),
+                &person_bytes,
+                &item.day,
+                &figure.metric,
+                figure.restore.as_ref().map(|row| row.value),
             )?;
-        } else {
-            ctx.connection().execute(
-                "DELETE FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-                rusqlite::params![person_bytes, item.day, item.metric],
-            )?;
+            measurements.push(
+                json!({"person_id": item.person_id, "day": item.day, "metric": figure.metric}),
+            );
         }
     }
     for item in &input.budgets {
@@ -716,7 +757,7 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                     category_bytes,
                     item.month,
                     item.currency,
-                    state.amount_minor,
+                    money::parse(&state.amount, &item.currency)?,
                     state.carry
                 ],
             )?;
@@ -728,7 +769,7 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         }
     }
     Ok(
-        serde_json::json!({ "items": restored, "trashed": trashed, "statement_layouts": layouts, "checkpoints": checkpoints, "measurements": input.measurements.iter().map(|item| json!({"person_id": item.person_id, "day": item.day, "metric": item.metric})).collect::<Vec<_>>(), "budgets": input.budgets.iter().map(|item| json!({"category_id": item.category_id, "month": item.month, "currency": item.currency})).collect::<Vec<_>>() }),
+        serde_json::json!({ "items": restored, "trashed": trashed, "statement_layouts": layouts, "checkpoints": checkpoints, "measurements": measurements, "budgets": input.budgets.iter().map(|item| json!({"category_id": item.category_id, "month": item.month, "currency": item.currency})).collect::<Vec<_>>() }),
     )
 }
 
@@ -941,7 +982,7 @@ const RESTORE: &[CommandCondition] = &[CommandCondition {
 
 const RESTORE_MANY: &[CommandCondition] = &[CommandCondition {
     predicate: "every record is live and each version is in its history",
-    check: pre_restore_many,
+    check: |ctx| money::checked(pre_restore_many(ctx)),
 }];
 
 const UNDO: &[CommandCondition] = &[CommandCondition {
@@ -984,32 +1025,31 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   "oneOf": [
                     { "type": "null" },
                     {
-                      "type": "object", "required": ["amount_minor", "carry"],
+                      "type": "object", "required": ["amount", "carry"],
                       "additionalProperties": false,
                       "properties": {
-                        "amount_minor": { "type": "integer", "minimum": 0 },
+                        "amount": { "type": "string", "minLength": 1 },
                         "carry": { "type": "boolean" }
                       }
                     }
                   ]
                 },
-                "measurement_state": {
-                  "oneOf": [
-                    { "type": "null" },
-                    {
-                      "type": "object", "required": ["value", "stated", "origin_id"],
-                      "additionalProperties": false,
-                      "properties": {
-                        "value": { "type": "number", "minimum": 0 },
-                        "manual_value": { "type": ["number", "null"], "minimum": 0 },
-                        "stated": { "type": ["number", "null"], "minimum": 0 },
-                        "origin_id": { "type": ["string", "null"], "minLength": 1 }
-                      }
-                    }
-                  ]
-                }
+                "measurement_state": "##,
+                measurement::state_schema!(),
+                r##"
               },
               "properties": {
+                "require_task_home": { "type": "boolean" },
+                "task_star": {
+                  "type": "object", "required": ["id", "expected_rev", "starred", "expected_starred_at"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": { "type": "string", "minLength": 1 },
+                    "expected_rev": { "type": "integer", "minimum": 0 },
+                    "starred": { "type": "boolean" },
+                    "expected_starred_at": { "type": ["integer", "null"] }
+                  }
+                },
                 "items": {
                   "type": "array", "maxItems": 20000,
                   "items": {
@@ -1035,7 +1075,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   }
                 },
                 "statement_layouts": {
-                  "type": "array", "maxItems": 1,
+                  "type": "array", "maxItems": 200,
                   "items": {
                     "type": "object", "required": ["account_id", "expected_layout", "restore_layout"],
                     "additionalProperties": false,
@@ -1047,20 +1087,20 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   }
                 },
                 "checkpoints": {
-                  "type": "array", "maxItems": 1,
+                  "type": "array", "maxItems": 200,
                   "items": {
-                    "type": "object", "required": ["account_id", "day", "expected_balance_minor", "restore_balance_minor"],
+                    "type": "object", "required": ["account_id", "day", "expected_balance", "restore_balance"],
                     "additionalProperties": false,
                     "properties": {
                       "account_id": { "type": "string", "minLength": 1 },
                       "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-                      "expected_balance_minor": { "type": ["integer", "null"] },
-                      "restore_balance_minor": { "type": ["integer", "null"] }
+                      "expected_balance": { "type": ["string", "null"], "minLength": 1 },
+                      "restore_balance": { "type": ["string", "null"], "minLength": 1 }
                     }
                   }
                 },
                 "measurements": {
-                  "type": "array", "maxItems": 1,
+                  "type": "array", "maxItems": 200,
                   "items": {
                     "type": "object",
                     "required": ["person_id", "day", "metric", "expected_current", "restore"],
@@ -1070,15 +1110,27 @@ pub fn definitions() -> Vec<CommandDefinition> {
                       "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
                       "metric": { "type": "string", "minLength": 1 },
                       "expected_current": { "$ref": "#/$defs/measurement_state" },
-                      "restore": { "$ref": "#/$defs/measurement_state" }
+                      "restore": { "$ref": "#/$defs/measurement_state" },
+                      "others": {
+                        "type":"array", "maxItems":4,
+                        "items":{
+                          "type":"object","required":["metric","expected_current","restore"],
+                          "additionalProperties":false,
+                          "properties":{
+                            "metric":{"type":"string","minLength":1},
+                            "expected_current":{"$ref":"#/$defs/measurement_state"},
+                            "restore":{"$ref":"#/$defs/measurement_state"}
+                          }
+                        }
+                      }
                     }
                   }
                 },
                 "budgets": {
-                  "type": "array", "maxItems": 1,
+                  "type": "array", "maxItems": 200,
                   "items": {
                     "type": "object",
-                    "required": ["category_id", "month", "expected_current", "restore"],
+                    "required": ["category_id", "month", "currency", "expected_current", "restore"],
                     "additionalProperties": false,
                     "properties": {
                       "category_id": { "type": "string", "minLength": 1 },

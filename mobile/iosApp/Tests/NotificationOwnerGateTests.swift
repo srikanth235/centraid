@@ -119,13 +119,36 @@ final class NotificationOwnerGateTests: XCTestCase {
         XCTAssertTrue(backend.rememberedImmediates(owner: "vault-A").contains("receipt"))
     }
 
-    func testOnlyTypedUnpairedLaunchClearsThePersistedOwnerSchedule() async {
+    func testAPlaceAlreadyWatchedIsLeftAloneUntilItsWordsChange() async {
+        let gate = NotificationOwnerGate(activeOwner: "vault-A")
+        let backend = DelayedNotificationBackend(requests: [:])
+        var schedule = Centraid_Core_V1_ScheduleNotifications.with {
+            $0.ownerVaultID = "vault-A"
+            $0.all = [.with {
+                $0.notificationID = "market"
+                $0.ownerVaultID = "vault-A"
+                $0.title = "Buy milk"
+                $0.place = .with { $0.radiusM = 150 }
+            }]
+        }
+        for _ in 0..<2 { _ = await Notifications.schedule(schedule, gate: gate, backend: backend) }
+        XCTAssertEqual(backend.postAttempts, 1)
+        schedule.all[0].title = "Buy oat milk"
+        let answer = await Notifications.schedule(schedule, gate: gate, backend: backend)
+        XCTAssertEqual(backend.postAttempts, 2)
+        XCTAssertEqual(answer.location, .granted)
+    }
+
+    func testOnlyTypedUnpairedLaunchClearsThePersistedOwnerSchedule() async throws {
+        // The test host may also establish its real notification owner during launch.
+        let suite = "NotificationOwnerGateTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let activeOwnerKey = "centraid.notification.active-vault"
-        defer { UserDefaults.standard.removeObject(forKey: activeOwnerKey) }
         for outcome in [NotifyLaunchTestCore.Outcome.unpaired, .noChange, .transport] {
             let gate = NotificationOwnerGate(activeOwner: "vault-A")
             let backend = DelayedNotificationBackend(requests: ["same-id": "vault-A"])
-            UserDefaults.standard.set("vault-A", forKey: activeOwnerKey)
+            defaults.set("vault-A", forKey: activeOwnerKey)
             var request = Centraid_Core_V1_NotifyRequest()
             request.kind = .launched(.init())
 
@@ -133,17 +156,18 @@ final class NotificationOwnerGateTests: XCTestCase {
                 request,
                 core: NotifyLaunchTestCore(outcome: outcome),
                 gate: gate,
-                backend: backend
+                backend: backend,
+                defaults: defaults
             )
 
             if outcome == .unpaired {
                 XCTAssertNil(gate.activeOwner)
                 XCTAssertTrue(backend.snapshot().isEmpty)
-                XCTAssertNil(UserDefaults.standard.string(forKey: activeOwnerKey))
+                XCTAssertNil(defaults.string(forKey: activeOwnerKey))
             } else {
                 XCTAssertEqual(gate.activeOwner, "vault-A")
                 XCTAssertEqual(backend.snapshot(), ["same-id": "vault-A"])
-                XCTAssertEqual(UserDefaults.standard.string(forKey: activeOwnerKey), "vault-A")
+                XCTAssertEqual(defaults.string(forKey: activeOwnerKey), "vault-A")
             }
         }
     }
@@ -199,6 +223,7 @@ private actor NotifyLaunchTestCore: ScreenCore {
 @MainActor
 private final class DelayedNotificationBackend: NotificationScheduleBackend {
     private var requests: [String: String]
+    private var words: [String: [String]] = [:]
     var holdNextInventory = false
     var holdNextPost = false
     private var inventoryStarted: CheckedContinuation<Void, Never>?
@@ -218,6 +243,8 @@ private final class DelayedNotificationBackend: NotificationScheduleBackend {
     func permissionState() async -> NotificationPermissionState { .granted }
 
     func requestPermission() async -> Bool { true }
+
+    func locationAccess() async -> Centraid_Core_V1_LocationAccess { .granted }
 
     func setCategories(_: [Centraid_Core_V1_NotificationCategory]) {}
 
@@ -257,6 +284,7 @@ private final class DelayedNotificationBackend: NotificationScheduleBackend {
             throw PostFailure.failed
         }
         requests[item.notificationID] = item.ownerVaultID
+        words[item.notificationID] = [item.title, item.body]
         guard holdNextPost else { return }
         holdNextPost = false
         await withCheckedContinuation { continuation in
@@ -295,7 +323,9 @@ private final class DelayedNotificationBackend: NotificationScheduleBackend {
     }
 
     private func records() -> [NotificationOSRecord] {
-        requests.map { NotificationOSRecord(id: $0.key, ownerVaultID: $0.value, sourceFingerprint: "") }
+        requests.map {
+            NotificationOSRecord(id: $0.key, ownerVaultID: $0.value, sourceFingerprint: "", words: words[$0.key] ?? [])
+        }
     }
 
     private enum PostFailure: Error { case failed }

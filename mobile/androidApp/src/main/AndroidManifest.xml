@@ -41,6 +41,14 @@
          (`PhotoAccessRemedy`); a reader then asks for the unredacted bytes
          with `MediaStore.setRequireOriginal`. -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <!-- Where the phone is: roughly, for what a new item saves, and precisely and all the time only for
+         a reminder that rings at a place. Asked when the member turns the first on or chooses a place. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.network" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- The camera, for pair.laptop's scan of the laptop's square (#1047 E6), Docs' Scan and Photos'
          Take a photo, asked for when the member taps one of them. Not required: a phone without a
          camera pairs by paste and hides the rest. -->
@@ -116,7 +124,24 @@
          workout says which app recorded it by that app's name. -->
     <queries>
         <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tel" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="sms" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <!-- An app that asks for a login is known by its certificate, which Android shows only of apps named here. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <!-- An installed but unavailable Block Store cannot be treated as an empty store. -->
         <package android:name="com.google.android.gms" />
@@ -186,8 +211,10 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Keep NEW_TASK senders from reusing MainActivity and dropping the next share. -->
         <activity
             android:name="org.centraid.android.share.ShareInReceiverActivity"
+            android:taskAffinity=""
             android:excludeFromRecents="true"
             android:exported="true"
             android:noHistory="true"
@@ -218,39 +245,82 @@
             </intent-filter>
         </activity>
 
-        <!-- Home-screen widgets (`glance/`): home_screen only (never keyguard). -->
+        <activity
+            android:name=".glance.ChooseWidgetActivity"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <receiver android:name=".glance.WidgetButton" android:exported="false" />
+        <receiver android:name=".glance.ConfirmWidget" android:exported="false" />
         <receiver
-            android:name="org.centraid.android.glance.UpNextWidget"
-            android:exported="true"
+            android:name=".glance.SmallWidget"
+            android:exported="false"
+            android:label="@string/widget_member">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/member_small" />
+        </receiver>
+        <receiver
+            android:name=".glance.MediumWidget"
+            android:exported="false"
+            android:label="@string/widget_member">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/member_medium" />
+        </receiver>
+        <receiver
+            android:name=".glance.LargeWidget"
+            android:exported="false"
+            android:label="@string/widget_member">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/member_large" />
+        </receiver>
+        <!-- The widgets that need no choice. No widget is ever offered for a locked phone. -->
+        <receiver
+            android:name=".glance.TodayWidget"
+            android:exported="false"
             android:label="@string/widget_today">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/glance_up_next_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ready_today" />
         </receiver>
         <receiver
-            android:name="org.centraid.android.glance.RemindersWidget"
-            android:exported="true"
+            android:name=".glance.RemindersWidget"
+            android:exported="false"
             android:label="@string/widget_reminders">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/glance_reminders_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ready_reminders" />
         </receiver>
         <receiver
-            android:name="org.centraid.android.glance.HealthWidget"
-            android:exported="true"
+            android:name=".glance.HealthWidget"
+            android:exported="false"
             android:label="@string/widget_health">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/glance_health_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ready_health" />
         </receiver>
 
         <!-- THE TWO WAYS "BACK UP NOW" KEEPS THE PROCESS ALIVE (#1080). Neither
@@ -268,6 +338,9 @@
         <!-- Notification receivers (`notify/`). None is exported. -->
         <receiver
             android:name="org.centraid.android.notify.NotifyAlarmReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="org.centraid.android.notify.NotifyPlaceReceiver"
             android:exported="false" />
         <receiver
             android:name="org.centraid.android.notify.NotifyActionReceiver"
@@ -296,6 +369,32 @@
                 android:name="android.autofill"
                 android:resource="@xml/centraid_autofill_service" />
         </service>
+
+        <!-- Android 14 and later: passkeys, and passwords an app asks for by name. -->
+        <service
+            android:name="org.centraid.android.autofill.CentraidCredentialService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Centraid"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/centraid_credential_provider" />
+        </service>
+
+        <!-- Locker's page over another app. It is in no list of recent apps, and turning the phone keeps it. -->
+        <activity
+            android:name="org.centraid.android.autofill.FillActivity"
+            android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="Locker"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Centraid.Over"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- "Send a copy" (#816): the copies `PhotoHandOff` writes, and
              nothing else. Not exported; a receiving app reads one copy

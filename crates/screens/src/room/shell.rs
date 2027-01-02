@@ -65,10 +65,12 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::reminders::registry())
         .merge(super::notes::registry())
         .merge(super::tags::registry())
+        .merge(super::pdf::registry())
         .merge(super::docs::registry())
         .merge(super::photos::registry())
         .merge(super::health::registry())
         .merge(super::locker::registry())
+        .merge(super::fill::registry())
         .merge(super::organize::registry())
         .merge(super::naming::registry())
         .merge(super::person_links::registry())
@@ -78,6 +80,8 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::home::registry())
         .merge(super::home_add::registry())
         .merge(super::setup::registry())
+        .merge(super::member_widgets::registry())
+        .merge(super::snooze::registry())
 }
 
 fn on_ios(door: &dyn super::door::Door) -> bool {
@@ -100,7 +104,9 @@ fn stored_door(door: &dyn super::door::Door, key: &str, default: &str) -> String
         .unwrap_or_else(|| default.to_owned())
 }
 
-fn status_of(door: &dyn super::door::Door) -> Result<wire::BackupStatusResponse, String> {
+pub(super) fn status_of(
+    door: &dyn super::door::Door,
+) -> Result<wire::BackupStatusResponse, String> {
     let response = door
         .call(&wire::Request {
             kind: Some(wire::request::Kind::BackupStatus(
@@ -138,10 +144,18 @@ pub(super) fn tells_ago(said: &str, (_, reading, now): &Line) -> bool {
         .is_some_and(|at| said.contains(&line::ago(EN, at, *now)))
 }
 
-/// "21 of 156 photos" while photos still come in, the same count Home and Backup say.
-pub(super) fn photos_coming(door: &dyn super::door::Door) -> Option<String> {
-    let status = status_of(door).ok()?;
-    line::photos_coming(EN, &reading::Reading::from_wire(&status))
+/// Import progress or a read failure. Only a library with pending imports tracks ledger changes.
+pub(super) fn photos_coming(b: &mut Build<'_>) -> (Option<String>, bool) {
+    let Ok(status) = status_of(b.door) else {
+        return (None, false);
+    };
+    let reading = reading::Reading::from_wire(&status);
+    let pending = reading.discovery_pending > reading.discovery_unreadable;
+    let sentence = line::photos_coming(EN, &reading);
+    if pending || sentence.is_some() {
+        b.watch(&BACKUP_TABLES);
+    }
+    (sentence, pending)
 }
 
 pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
@@ -315,6 +329,15 @@ impl RoomScreen for Settings {
         .mark(blocks::glyph_mark("Backup", "graphite"))
         .chevron()
         .into_block();
+        let fill_row = blocks::row(
+            &mut b.sel,
+            "row/locker-fill",
+            &crate::strings::locker::fill_on_title(EN),
+            Handler::Open(super::fill::TURN_ON.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Key", "app.locker"))
+        .chevron()
+        .into_block();
         let restore_row = blocks::row(
             &mut b.sel,
             "row/restore",
@@ -322,6 +345,24 @@ impl RoomScreen for Settings {
             Handler::Tag(OPEN_RESTORE.to_owned()),
         )
         .mark(blocks::glyph_mark("Download", "graphite"))
+        .chevron()
+        .into_block();
+        let setup_row = blocks::row(
+            &mut b.sel,
+            "row/setup",
+            &home_words::courtyard_title(EN),
+            Handler::Open(super::setup::COURTYARD.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Sliders", "graphite"))
+        .chevron()
+        .into_block();
+        let widgets_row = blocks::row(
+            &mut b.sel,
+            "row/widgets",
+            &settings_words::settings_widgets(EN),
+            Handler::Open(super::member_widgets::ROOT.into()),
+        )
+        .mark(blocks::glyph_mark("Grid", "graphite"))
         .chevron()
         .into_block();
         let apps_row = blocks::row(
@@ -388,6 +429,8 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(apps_row)
+            .block(widgets_row)
+            .block(setup_row)
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -395,6 +438,7 @@ impl RoomScreen for Settings {
                 &settings_words::settings_locker(EN),
             )
             .style(wire::RoomSectionStyle::Eyebrow)
+            .block(fill_row)
             .block(locker_lock_block)
             .block(blocks::footnote(&if locker_lock == "minute" {
                 settings_words::settings_locker_lock_note_minute(EN)
@@ -681,7 +725,7 @@ mod tests {
     struct Phone {
         path: std::path::PathBuf,
         now: Cell<i64>,
-        acked: i64,
+        backup: wire::BackupStatusResponse,
         found: String,
         asked: RefCell<Vec<&'static str>>,
     }
@@ -694,7 +738,17 @@ mod tests {
             Self {
                 path,
                 now: Cell::new(now + 2 * MINUTE_MS),
-                acked: now,
+                backup: wire::BackupStatusResponse {
+                    acked_at_ms: Some(now),
+                    destinations: vec![wire::Destination {
+                        gateway_id: "study".to_owned(),
+                        label: "Study computer".to_owned(),
+                        last_seen_ms: now,
+                        last_ack_ms: now,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
                 found: String::new(),
                 asked: RefCell::default(),
             }
@@ -734,19 +788,7 @@ mod tests {
                 return Err(Refused("not asked here".to_owned()));
             };
             Ok(wire::Response {
-                kind: Some(wire::response::Kind::BackupStatus(
-                    wire::BackupStatusResponse {
-                        acked_at_ms: Some(self.acked),
-                        destinations: vec![wire::Destination {
-                            gateway_id: "study".to_owned(),
-                            label: "Study computer".to_owned(),
-                            last_seen_ms: self.acked,
-                            last_ack_ms: self.acked,
-                            ..Default::default()
-                        }],
-                        ..Default::default()
-                    },
-                )),
+                kind: Some(wire::response::Kind::BackupStatus(self.backup.clone())),
             })
         }
 
@@ -771,6 +813,38 @@ mod tests {
                 },
             )))
         }
+    }
+
+    #[test]
+    fn photos_refresh_the_import_count_until_the_ledger_catches_up() {
+        fn subtitle(room: &wire::Room) -> &str {
+            &room.header.as_ref().expect("library header").subtitle
+        }
+
+        let dir = tempfile::tempdir().expect("a directory");
+        let handle = vault(dir.path(), "photos-import");
+        let mut phone = Phone::new(&handle);
+        phone.backup = wire::BackupStatusResponse {
+            photos_total: 4,
+            discovery_pending: 2,
+            ..Default::default()
+        };
+        let mut rooms = Rooms::new(super::super::photos::registry());
+        let opened = rooms.open(&phone, "photos", "main", true).expect("library");
+        assert_eq!(subtitle(&opened.room), "2 of 4 photos");
+
+        phone.backup.photos_total = 3;
+        phone.backup.discovery_pending = 1;
+        let refreshed = rooms.changed(&phone, ["backup"]);
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0].instance, opened.instance);
+        assert_eq!(subtitle(&refreshed[0].room), "2 of 3 photos");
+
+        phone.backup.discovery_pending = 0;
+        let settled = rooms.changed(&phone, ["backup"]);
+        assert_eq!(settled.len(), 1);
+        assert!(subtitle(&settled[0].room).is_empty());
+        assert!(rooms.changed(&phone, ["backup"]).is_empty());
     }
 
     fn minute() -> wire::RoomEvent {
@@ -814,7 +888,7 @@ mod tests {
         let handle = vault(dir.path(), "aging");
         made(
             &handle,
-            "note.create",
+            "note.add",
             serde_json::json!({ "title": "Plans", "body": "" }),
         );
         for (key, registry) in [

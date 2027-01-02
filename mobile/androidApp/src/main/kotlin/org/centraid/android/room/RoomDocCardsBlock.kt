@@ -2,7 +2,6 @@ package org.centraid.android.room
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,14 +34,15 @@ import centraid.core.v1.RoomDocCard
 import centraid.core.v1.RoomDocCards
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.ContentImage
-import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.kitCard
+import org.centraid.android.kit.kitBorderedCard
 
-private const val DOC_COLUMNS = 3
+internal const val DOC_COLUMNS = 3
 private val TILE_RADIUS = 20.dp
 private val TILE_PREVIEW_RADIUS = 12.dp
 
@@ -61,12 +62,22 @@ internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, mod
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         cards.cards.chunked(columns).forEach { line ->
-            // One small centred card to a row at the largest text, so two documents stay in view.
-            Row(Modifier.fillMaxWidth(if (columns == 1) 0.62f else 1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                line.forEach { card -> DocCard(card, onTap, Modifier.weight(1f)) }
-                repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
-            }
+            RoomDocCardLine(line, columns, onTap)
         }
+    }
+}
+
+@Composable
+internal fun RoomDocCardLine(
+    line: List<RoomDocCard>,
+    columns: Int,
+    onTap: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // One small centred card to a row at the largest text, so two documents stay in view.
+    Row(modifier.fillMaxWidth(if (columns == 1) 0.62f else 1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        line.forEach { card -> DocCard(card, onTap, Modifier.weight(1f)) }
+        repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
@@ -80,13 +91,15 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
     val menu = card.menu
     Column(
         modifier
-            .clip(RoundedCornerShape(TILE_RADIUS))
-            .background(Surface.card)
+            .kitCard(RoundedCornerShape(TILE_RADIUS))
             .combinedClickable(
                 onClick = { onTap(card.selector_id) },
                 onLongClick = if (menu != null) ({ menuOpen = true }) else null,
             )
-            .semantics { contentDescription = card.a11y_label }
+            .semantics {
+                contentDescription = card.a11y_label
+                if (card.picking) selected = card.selected
+            }
             .testTag(card.selector_id)
             .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -95,9 +108,7 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.94f)
-                .clip(shape)
-                .background(Surface.card)
-                .border(KitGeometry.HAIRLINE, Surface.border, shape),
+                .kitBorderedCard(shape),
             contentAlignment = Alignment.Center,
         ) {
             if (docPreview is DocPreview.Lines && card.badge.isNotEmpty()) {

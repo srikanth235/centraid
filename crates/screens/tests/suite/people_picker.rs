@@ -45,7 +45,7 @@ fn members(handle: &Handle, list: &str) -> Vec<String> {
 fn list(handle: &Handle) -> String {
     command(
         handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "list", "title": "Friends" }),
         "list",
     )["id"]
@@ -315,7 +315,8 @@ fn a_number_just_added_takes_the_keyboard_and_reads_as_what_it_is() {
     }
     let page = rendered(&open(&handle, &format!("person/{ada}")));
     assert!(
-        page.contains("Home phone") && page.contains("Home email"),
+        page.contains("\"Home\" \"+44 7700 900111\"")
+            && page.contains("\"Home email\" \"ada@example.com\""),
         "{page}"
     );
 }

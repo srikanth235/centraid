@@ -33,6 +33,26 @@ final class ShareInboxWriterTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: last.directory.path))
     }
 
+    func testRetryReadsCurrentSizeWhenProviderReusesAFileURL() throws {
+        let dir = try makeTempDir()
+        let source = dir.appendingPathComponent("updated.bin")
+        var writer = ShareInboxWriter(inboxDirectory: dir.appendingPathComponent("inbox"), byteLimit: 3)
+        try Data([1, 2, 3, 4]).write(to: source)
+        XCTAssertEqual(try source.resourceValues(forKeys: [.fileSizeKey]).fileSize, 4)
+        XCTAssertThrowsError(try writer.writeFile(at: source, utiOrMime: "public.data")) {
+            XCTAssertEqual($0 as? ShareInboxWriter.Failure, .payloadTooLarge)
+        }
+        XCTAssertEqual(writer.remainingBytes, 3)
+
+        let update = Data([5, 6, 7])
+        try update.write(to: source, options: .atomic)
+        let item = try writer.writeFile(at: source, utiOrMime: "public.data")
+        writer.record(item)
+        XCTAssertEqual(try Data(contentsOf: item.directory.appendingPathComponent("payload")), update)
+        XCTAssertEqual(writer.savedCount, 1)
+        XCTAssertEqual(writer.remainingBytes, 0)
+    }
+
     func testWriteTextAndURLFollowD2ManifestContract() throws {
         let inbox = try makeTempDir()
         let writer = ShareInboxWriter(inboxDirectory: inbox)
@@ -329,45 +349,66 @@ final class ShareInboxWriterTests: XCTestCase {
     }
 
     #if os(iOS)
-    func testNotificationCategoriesEnforceDoneOnlyForTasks() {
-        var doneAction = Centraid_Core_V1_NotificationAction()
-        doneAction.verb = .done
-        doneAction.label = "Done"
+    func testNotificationCategoriesCarryTheirSnoozesAndDoneOnlyForTasks() {
+        func action(
+            _ verb: Centraid_Core_V1_NotificationVerb, _ label: String, _ snooze: String = ""
+        ) -> Centraid_Core_V1_NotificationAction {
+            var action = Centraid_Core_V1_NotificationAction()
+            action.verb = verb
+            action.label = label
+            action.snooze = snooze
+            return action
+        }
+        let held = ["alert.task", Notifications.eventCategoryID].map { id in
+            var category = Centraid_Core_V1_NotificationCategory()
+            category.categoryID = id
+            category.actions = [
+                action(.done, "Done"),
+                action(.snooze, "In 10 minutes", "10m"),
+                action(.snooze, "Tomorrow morning", "tomorrow"),
+            ]
+            return category
+        }
 
-        var snoozeAction = Centraid_Core_V1_NotificationAction()
-        snoozeAction.verb = .snoozeHour
-        snoozeAction.label = "Snooze"
-
-        var eventCat = Centraid_Core_V1_NotificationCategory()
-        eventCat.categoryID = Notifications.eventCategoryID
-        eventCat.actions = [doneAction, snoozeAction]
-
-        let categories = Notifications.notificationCategories(from: [eventCat])
+        let categories = Notifications.notificationCategories(from: held)
         let byID = Dictionary(uniqueKeysWithValues: categories.map { ($0.identifier, $0) })
-
         XCTAssertEqual(
-            byID[Notifications.taskCategoryID]?.actions.map(\.identifier),
-            [Notifications.doneActionID, Notifications.snoozeActionID]
+            byID["alert.task"]?.actions.map(\.identifier),
+            [Notifications.doneActionID, "snooze:10m", "snooze:tomorrow"]
         )
+        XCTAssertEqual(byID["alert.task"]?.actions.map(\.title), ["Done", "In 10 minutes", "Tomorrow morning"])
         XCTAssertEqual(
             byID[Notifications.eventCategoryID]?.actions.map(\.identifier),
-            [Notifications.snoozeActionID]
-        )
-        XCTAssertEqual(
-            byID[Notifications.personCategoryID]?.actions.map(\.identifier),
-            [Notifications.snoozeActionID]
-        )
-        XCTAssertEqual(
-            byID[Notifications.lockerItemCategoryID]?.actions.map(\.identifier),
-            [Notifications.snoozeActionID]
+            ["snooze:10m", "snooze:tomorrow"]
         )
 
         XCTAssertEqual(Notifications.verb(forActionIdentifier: "done"), .done)
-        XCTAssertEqual(Notifications.verb(forActionIdentifier: "snooze"), .snoozeHour)
+        XCTAssertEqual(Notifications.verb(forActionIdentifier: "snooze:tomorrow"), .snooze)
+        XCTAssertEqual(Notifications.snooze(forActionIdentifier: "snooze:tomorrow"), "tomorrow")
+        XCTAssertEqual(Notifications.snooze(forActionIdentifier: "done"), "")
         XCTAssertEqual(
             Notifications.verb(forActionIdentifier: String(Centraid_Core_V1_NotificationVerb.done.rawValue)),
             .done
         )
+    }
+
+    func testASnoozePressKeepsItsAlertAndItsChoice() throws {
+        let press = NotificationOutbox.Press(
+            pressID: "press-1",
+            notificationID: "alert|r1",
+            verb: Centraid_Core_V1_NotificationVerb.snooze.rawValue,
+            entityID: "event-1",
+            reminderID: "reminder-1",
+            snooze: "10m",
+            atMs: 1,
+            ownerVaultId: "vault-a"
+        )
+        let kept = try JSONDecoder().decode(NotificationOutbox.Press.self, from: JSONEncoder().encode(press))
+        XCTAssertEqual(kept, press)
+        let proto = try XCTUnwrap(kept.proto())
+        XCTAssertEqual(proto.verb, .snooze)
+        XCTAssertEqual(proto.reminderID, "reminder-1")
+        XCTAssertEqual(proto.snooze, "10m")
     }
     #endif
 }

@@ -12,7 +12,7 @@ enum NotificationPlan {
     struct Plan: Equatable {
         var removePending: [String]
         var removeDelivered: [String]
-        /// The ids to add, in the set's order: every timed one still to come.
+        /// The ids to add, in the set's order: every timed one still to come and every place.
         var schedule: [Centraid_Core_V1_PendingNotification]
         /// The immediates (receipts) not already on the screen.
         var post: [Centraid_Core_V1_PendingNotification]
@@ -39,7 +39,7 @@ enum NotificationPlan {
             latest[item.notificationID] = item
         }
         let items = order.compactMap { latest[$0] }
-        let schedule = items.filter { !$0.immediate && $0.fireAtMs > nowMs }
+        let schedule = items.filter { !$0.immediate && ($0.hasPlace || $0.fireAtMs > nowMs) }
         let scheduled = Set(schedule.map(\.notificationID))
         return Plan(
             removePending: Array(Set(pending.filter { !scheduled.contains($0) })).sorted(),

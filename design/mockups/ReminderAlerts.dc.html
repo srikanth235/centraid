@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alerts on the lock screen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div data-keep style="position: absolute; left: 0; right: 0; top: 0; bottom: 0; background: linear-gradient(170deg, #35506B, #5B7F8E 45%, #C9A57C);"></div><div style="position: relative; padding-top: 84px; text-align: center; color: var(--on-fill);"><div style="font-size: 18px; font-weight: 600;">Wednesday 4 November</div><div style="font-size: 84px; line-height: 1.05; font-weight: 600; letter-spacing: -2px;">17:42</div></div><div style="position: relative; margin-top: 60px;"><div style="margin: 10px 12px 0; border-radius: 22px; background: var(--glass-solid); overflow: hidden;"><div style="display: flex; gap: 12px; padding: 14px;"><span aria-hidden="true" style="flex: none; width: 40px; height: 40px; border-radius: 10px; background: var(--app-reminders-fill); display: inline-flex; align-items: center; justify-content: center;"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.500 7-11.500a7 7 0 00-14 0C5 14.500 12 21 12 21z"></path><circle cx="12" cy="9.500" r="2.500"></circle></svg></span><div style="flex: 1; min-width: 0;"><div style="display: flex; justify-content: space-between; gap: 8px;"><span style="font-size: 16px; font-weight: 600;">Buy milk and bread</span><span style="font-size: 13px; color: var(--text-meta); white-space: nowrap;">now</span></div><div style="font-size: 15px; line-height: 1.35;">You’ve arrived at Corner Market</div></div></div></div><div style="margin: 10px 12px 0; border-radius: 22px; background: var(--glass-solid); overflow: hidden;"><div style="display: flex; gap: 12px; padding: 14px;"><span aria-hidden="true" style="flex: none; width: 40px; height: 40px; border-radius: 10px; background: var(--app-reminders-fill); display: inline-flex; align-items: center; justify-content: center;"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0112 0v5l1.500 2h-15zM10 21h4"></path></svg></span><div style="flex: 1; min-width: 0;"><div style="display: flex; justify-content: space-between; gap: 8px;"><span style="font-size: 16px; font-weight: 600;">Pay the electricity bill</span><span style="font-size: 13px; color: var(--text-meta); white-space: nowrap;">2 min ago</span></div><div style="font-size: 15px; line-height: 1.35;">Due today · Home</div></div></div><div style="display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 0 16px; border-top: 1px solid var(--surface-border); font-size: 16px;">Done<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></div><div style="display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 0 16px; border-top: 1px solid var(--surface-border); font-size: 16px;">In 10 minutes<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></div><div style="display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 0 16px; border-top: 1px solid var(--surface-border); font-size: 16px;">In 1 hour<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></div><div style="display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 0 16px; border-top: 1px solid var(--surface-border); font-size: 16px;">Tomorrow morning<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></div></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

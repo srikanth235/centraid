@@ -164,11 +164,66 @@ impl Frame {
                         label: label.to_owned(),
                         destructive,
                         on,
+                        disabled: false,
                     },
                 )
                 .collect(),
+            labelled: false,
         });
         self
+    }
+
+    #[must_use]
+    pub fn timer(mut self, timer: Option<wire::RoomTimer>) -> Self {
+        self.0.timer = timer;
+        self
+    }
+
+    /// The tools of a page being worked on, each with its words under its glyph:
+    /// `(id, icon, label, on, enabled, handler)`.
+    #[must_use]
+    pub fn tool_bar(
+        mut self,
+        sel: &mut Sel,
+        keys: Vec<(&str, &str, String, bool, bool, Handler)>,
+    ) -> Self {
+        self.0.action_bar = Some(wire::RoomActionBar {
+            keys: keys
+                .into_iter()
+                .map(|(id, icon, label, on, enabled, handler)| wire::RoomBarKey {
+                    selector_id: sel.on(id, handler),
+                    icon: icon.to_owned(),
+                    label,
+                    destructive: false,
+                    on,
+                    disabled: !enabled,
+                })
+                .collect(),
+            labelled: true,
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn float_bar(mut self, bar: wire::RoomFloatBar) -> Self {
+        self.0.float_bar = Some(bar);
+        self
+    }
+
+    #[must_use]
+    pub fn verb(self, sel: &mut Sel, label: &str, enabled: bool, handler: Handler) -> Self {
+        let mut frame = self.key(
+            sel,
+            "header/verb",
+            wire::RoomKeyRole::Verb,
+            "",
+            label,
+            handler,
+        );
+        if let Some(key) = frame.header().keys.last_mut() {
+            key.enabled = enabled;
+        }
+        frame
     }
 
     /// The page's one verb, pinned under the scrolling blocks.
@@ -290,6 +345,7 @@ impl Frame {
             remove_selector_id: clear_selector_id.clone(),
             icon: String::new(),
             selector_id: String::new(),
+            remove_label: String::new(),
         });
         let sheet = (!filters.is_empty()).then(|| {
             let mut sections = filters;
@@ -309,6 +365,24 @@ impl Frame {
                 ..super::blocks::menu("filter/sheet", sections, sel)
             }
         });
+        let mut names = Vec::new();
+        if let Some(item) = &select {
+            names.push(item.label.as_str());
+        }
+        if let Some(sheet) = &sheet {
+            names.push(sheet.title.as_str());
+        }
+        names.extend(
+            menu.sections
+                .iter()
+                .map(|s| s.heading.as_str())
+                .filter(|h| !h.trim().is_empty()),
+        );
+        let accessibility_label = if names.is_empty() {
+            crate::strings::shared::kit_filter(crate::strings::Locale::En)
+        } else {
+            names.join(", ")
+        };
         if let Some(sheet) = &sheet
             && (!menu.sections.is_empty() || select.is_some())
         {
@@ -329,6 +403,7 @@ impl Frame {
                 .insert(0, super::blocks::menu_section("", vec![select]));
         }
         self.header().filter = Some(wire::RoomFilterMenu {
+            accessibility_label,
             menu: Some(menu),
             filtering,
             clear_selector_id,
@@ -381,6 +456,7 @@ impl Frame {
                 remove_selector_id: clear_item.selector_id.clone(),
                 icon: String::new(),
                 selector_id: String::new(),
+                remove_label: String::new(),
             });
             if let Some(menu) = filter.menu.as_mut() {
                 menu.sections
@@ -390,22 +466,59 @@ impl Frame {
         self
     }
 
-    /// The funnel with "Select" as its first item: an app root's primary key is its `+`, so a list
-    /// that is not Photos finds its selection mode here, not on another key.
     #[must_use]
     pub fn filter_select(
-        self,
+        mut self,
         sel: &mut Sel,
-        menu: wire::RoomMenu,
+        mut menu: wire::RoomMenu,
         filters: Vec<wire::RoomMenuSection>,
         ui: &Ui,
     ) -> Self {
-        let select = super::blocks::menu_item(
+        let searching = !ui.search_term().trim().is_empty();
+        if ui.selecting() || searching {
+            for section in menu.sections.iter().chain(&filters) {
+                sel.retire_menu_items(&section.items);
+            }
+            if ui.selecting() {
+                return self;
+            }
+        }
+        if !ui.has_rows() {
+            if searching || (menu.sections.is_empty() && filters.is_empty()) {
+                if searching && ui.filtering() {
+                    self.header().subtitle =
+                        crate::strings::shared::search_all_items(crate::strings::Locale::En);
+                }
+                return self;
+            }
+            return self.filter(sel, menu, filters, ui);
+        }
+        let mut select = super::blocks::menu_item(
             sel,
             "filter/select",
             &crate::strings::shared::menu_select(crate::strings::Locale::En),
             Handler::SelectMode(true),
         );
+        let mut rows = menu.sections.iter().flat_map(|section| &section.items);
+        if !menu.sections.is_empty() && rows.all(|row| !row.icon.is_empty()) {
+            select = super::blocks::iconed_item(select, "CheckCircle");
+        }
+        if searching {
+            // Search spans the app. Keep selection available and restore the list controls on close.
+            let accessibility_label = select.label.clone();
+            menu.sections = vec![super::blocks::menu_section("", vec![select])];
+            let header = self.header();
+            header.filter = Some(wire::RoomFilterMenu {
+                accessibility_label,
+                menu: Some(menu),
+                ..wire::RoomFilterMenu::default()
+            });
+            if ui.filtering() {
+                header.subtitle =
+                    crate::strings::shared::search_all_items(crate::strings::Locale::En);
+            }
+            return self;
+        }
         self.funnel(sel, menu, filters, ui, Some(select))
     }
 
@@ -660,8 +773,55 @@ mod funnel_tests {
     }
 
     #[test]
+    fn searching_announces_only_the_action_left_in_the_menu() {
+        let mut ui = Ui::default();
+        ui.set_term("book");
+        ui.list(["row".into()]);
+        assert_eq!(funnel(&ui, true).accessibility_label, "Select");
+    }
+
+    #[test]
+    fn headings_name_the_menu_even_without_a_filter_sheet() {
+        for select in [false, true] {
+            let mut sel = Sel::new();
+            let view = blocks::menu_item(&mut sel, "view/month", "Month", Handler::Tag("m".into()));
+            let menu = blocks::menu(
+                "view",
+                vec![blocks::menu_section("Calendar view", vec![view])],
+                &mut sel,
+            );
+            let frame = room(wire::RoomKind::AppPlace, "k");
+            let mut ui = Ui::default();
+            ui.list(["row".into()]);
+            let frame = if select {
+                frame.filter_select(&mut sel, menu, vec![], &ui)
+            } else {
+                frame.filter(&mut sel, menu, vec![], &ui)
+            };
+            let funnel = frame.0.header.and_then(|h| h.filter).expect("a menu");
+            assert_eq!(
+                funnel.accessibility_label,
+                if select {
+                    "Select, Calendar view"
+                } else {
+                    "Calendar view"
+                }
+            );
+        }
+    }
+
+    #[test]
     fn the_menu_keeps_select_and_sort_and_the_filters_go_to_their_sheet() {
-        let funnel = funnel(&Ui::default(), true);
+        let mut ui = Ui::default();
+        let empty = funnel(&ui, true);
+        assert_eq!(empty.accessibility_label, "Filter, Sort");
+        assert_eq!(
+            labels(&empty.menu.expect("keep list controls")),
+            ["Filter", "Newest"]
+        );
+        ui.list(["row".into()]);
+        let funnel = funnel(&ui, true);
+        assert_eq!(funnel.accessibility_label, "Select, Filter, Sort");
         let menu = funnel.menu.expect("a menu");
         assert_eq!(labels(&menu), ["Select", "Filter", "Newest"]);
         assert!(menu.sections[1].items[0].opens_filters);
@@ -674,7 +834,12 @@ mod funnel_tests {
     fn a_filter_on_names_itself_on_the_filter_item_and_heads_the_sheet_with_clear() {
         let mut ui = Ui::default();
         ui.toggle_filter("filter/starred");
+        let empty = funnel(&ui, false);
+        assert_eq!(empty.accessibility_label, "Filter");
+        assert_eq!(empty.chip.expect("keep clear on empty").label, "Starred");
+        ui.list(["row".into()]);
         let funnel = funnel(&ui, false);
+        assert_eq!(funnel.accessibility_label, "Select, Filter");
         assert!(funnel.filtering);
         let menu = funnel.menu.expect("a menu");
         assert_eq!(menu.sections[1].items[0].secondary, "Starred");
@@ -722,5 +887,6 @@ mod funnel_tests {
                 .is_empty()
         );
         assert!(funnel.filters.is_some());
+        assert_eq!(funnel.accessibility_label, "Filter");
     }
 }

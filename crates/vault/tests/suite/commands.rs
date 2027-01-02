@@ -33,7 +33,7 @@ fn run(
 fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_else() {
     let registry = registry();
     let names = registry.names();
-    for expected in [
+    let required = [
         "entity.retitle",
         "entity.move",
         "entity.trash",
@@ -51,9 +51,8 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "link.remove",
         "link.add_mention",
         "link.remove_mention",
-        "container.create",
-        "container.style",
-        "container.move",
+        "container.add",
+        "container.edit",
         "blob.stage",
         "blob.collect",
         "derivative.write",
@@ -61,7 +60,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "follow.stop",
         "follow.take_stated",
         "history.undo",
-        "note.create",
+        "note.add",
         "note.edit",
         "vault.rename",
         "reminder.add",
@@ -76,7 +75,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "follow.statement",
         "locker.mark_used",
         "note.restore_version",
-        "event.propose",
+        "event.add",
         "event.edit",
         "event.cancel",
         "event.respond",
@@ -88,47 +87,82 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "task.reopen",
         "task.cancel",
         "document.add",
-        "document.create_text",
         "document.edit",
+        "document.edit_pdf",
+        "document.set_signature",
         "document.replace",
         "document.restore_version",
         "photo.add",
         "photo.edit",
-        "photo.set_place",
         "album.set_cover",
         "place.add",
         "place.locate",
         "account.add",
         "account.edit",
-        "account.set_opening",
         "account.remember_layout",
         "txn.categorize",
         "txn.link_transfer",
         "txn.unlink_transfer",
+        "event.set_new_alerts",
         "budget.set",
-        "budget.set_carry",
-        "checkpoint.record",
+        "checkpoint.add",
         "category.add",
         "rule.add",
         "rule.edit",
         "rule.delete",
         "rule.apply",
         "measurement.record",
-        "measurement.log",
+        "measurement.add",
         "measurement.clear",
-        "workout.log",
+        "measurement.edit",
+        "health.import",
+        "medicine.add",
+        "medicine.edit",
+        "medicine.record",
+        "cycle_day.add",
+        "cycle_day.edit",
+        "food_entry.add",
+        "food_entry.edit",
+        "water.add",
+        "water.remove",
+        "water.restore",
+        "workout.add",
         "workout.edit",
+        "widget.add",
+        "widget.edit",
         "thread.save_turn",
+        "thread.revise_reply",
         "thread.settle_proposal",
         "task_list.section_add",
         "task_list.section_edit",
         "task_list.section_remove",
-    ] {
+    ];
+    for expected in required {
         assert!(names.contains(&expected), "`{expected}` is not registered");
+        let command = registry.get(expected).expect("registered");
+        assert_eq!(
+            command.definition.owner_schema,
+            expected.split_once('.').unwrap().0,
+            "{expected}"
+        );
+    }
+    for retired in [
+        "container.style",
+        "container.move",
+        "account.set_opening",
+        "photo.set_place",
+        "budget.set_carry",
+        "workout.log",
+        "workout.save",
+        "reading.log",
+        "reading.remove",
+        "reading.restore",
+    ] {
+        assert!(!names.contains(&retired), "`{retired}` still registered");
     }
     // A per-kind verb belongs to its app; an app's schema joins this list with its commands;
     // `vault` is the singleton's own.
-    for name in &names {
+    for name in names.iter().filter(|name| !required.contains(name)) {
         let schema = name.split('.').next().unwrap_or_default();
         assert!(
             [
@@ -150,8 +184,10 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
                 "event",
                 "task",
                 "task_list",
+                "task_filter",
                 "person",
                 "touch",
+                "goal",
                 "account",
                 "txn",
                 "category",
@@ -160,6 +196,9 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
                 "checkpoint",
                 "rule",
                 "health",
+                "medicine",
+                "cycle_day",
+                "food_entry",
                 "measurement",
                 "reading",
                 "workout",
@@ -170,7 +209,8 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
                 "album",
                 "place",
             ]
-            .contains(&schema),
+            .contains(&schema)
+                || matches!(*name, "water.add" | "water.remove" | "water.restore"),
             "`{name}` is not a shared verb or Locker's"
         );
     }
@@ -191,13 +231,13 @@ fn a_command_executes_and_reports_the_tables_it_changed() {
     run(
         &scratch.vault,
         &registry,
-        "container.create",
+        "container.add",
         serde_json::json!({"kind": "notebook", "title": "First"}),
     );
     let outcome = run(
         &scratch.vault,
         &registry,
-        "container.create",
+        "container.add",
         serde_json::json!({"kind": "notebook", "title": "Recipes"}),
     );
     assert_eq!(

@@ -13,14 +13,18 @@ pub mod connected;
 pub mod docs;
 pub mod entity;
 pub mod health;
+pub mod known_places;
 pub mod locker;
+pub mod moments;
 pub mod money;
 pub mod notes;
 pub mod people;
 pub mod photos;
+pub mod reminder_filters;
 pub mod reminders;
 pub mod shared;
 pub mod tags;
+pub mod widgets;
 
 pub(crate) fn instant(row: &Row<'_>, col: &str) -> rusqlite::Result<String> {
     let ms: i64 = row.get(col)?;
@@ -109,6 +113,10 @@ pub struct Trashed {
     pub n: i64,
     /// What went to the trash with it, by kind.
     pub went: Vec<Held>,
+    /// A trashed account cannot be erased while any of its transactions are live.
+    pub protected_account: bool,
+    /// Videos share the photo entity kind but need their own name and preview in Trash.
+    pub is_video: bool,
 }
 
 impl Trashed {
@@ -121,6 +129,8 @@ impl Trashed {
             purge_at: instant(row, "purge_at")?,
             n: row.get("n")?,
             went: went(&row.get::<_, String>("went")?),
+            protected_account: row.get("protected_account")?,
+            is_video: row.get("is_video")?,
         })
     }
 }
@@ -181,16 +191,30 @@ impl Held {
     }
 }
 
+macro_rules! trash_title_sql {
+    () => {
+        "CASE WHEN t.kind = 'note' AND t.title = '' THEN (SELECT n.sort_title FROM note n WHERE n.id = t.id) ELSE t.title END"
+    };
+}
+pub(crate) use trash_title_sql;
+
 /// A Trash list over the kinds named, as `'a', 'b'`: `entity_trashed` in the order the trash is
 /// emptied, newest first, ending in the row number.
 macro_rules! trash {
     ($name:literal, $kinds:literal) => {
+        $crate::apps::trash!($name, $kinds, "t.title")
+    };
+    ($name:literal, $kinds:literal, $title:expr $(, $table:literal)*) => {
+        $crate::apps::trash!(@read $name, $kinds, $title, "0" $(, $table)*)
+    };
+    (@read $name:literal, $kinds:literal, $title:expr, $protected:expr $(, $table:literal)*) => {
         $crate::read::read(
             $crate::read::ReadDecl {
                 name: $name,
                 shape: $crate::read::Shape::PagedList,
                 sql: concat!(
-                    "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, ",
+                    "SELECT t.id, t.kind, ", $title, " AS title, t.deleted_at, t.purge_at, t.n, ",
+                    $protected, " AS protected_account, 0 AS is_video, ",
                     $crate::apps::went_sql!(),
                     " FROM entity t INDEXED BY entity_trashed \
                      WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL AND t.kind IN (",
@@ -199,7 +223,7 @@ macro_rules! trash {
                      ORDER BY t.deleted_at DESC, t.n DESC LIMIT :n"
                 ),
                 params: &[],
-                reads: &["entity"],
+                reads: &["entity" $(, $table)*],
                 across: &[],
                 bound: $crate::read::DEFAULT_PAGE,
                 cursor: &[
@@ -223,13 +247,17 @@ pub const READS: &[ReadDecl] = crate::concat_slices!(
     docs::READS,
     entity::READS,
     health::READS,
+    known_places::READS,
     locker::READS,
+    moments::READS,
     money::READS,
     notes::READS,
     people::READS,
     photos::READS,
+    reminder_filters::READS,
     reminders::READS,
     shared::READS,
+    widgets::READS,
     tags::READS,
 );
 
@@ -246,4 +274,5 @@ pub const KINDS: &[KindDecl] = crate::concat_slices!(
     photos::KINDS,
     reminders::KINDS,
     shared::KINDS,
+    widgets::KINDS,
 );

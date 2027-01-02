@@ -45,12 +45,15 @@
 //! neither be thrown away nor expanded to the wrong dates.
 
 mod commands;
+pub use commands::INLINE_ELIGIBLE;
 mod follow;
 mod guests;
 mod import_ics;
+mod new_alerts;
 pub mod reads;
 mod split;
 mod times;
+pub use new_alerts::new_event_alert;
 pub use split::rule_before;
 pub(crate) use times::moved_end;
 
@@ -65,12 +68,13 @@ use crate::time::rrule;
 pub fn definitions() -> Vec<crate::commands::CommandDefinition> {
     let mut definitions = commands::definitions();
     definitions.extend(import_ics::definitions());
+    definitions.extend(new_alerts::definitions());
     definitions
 }
 pub use follow::CHILD_ATTACHMENTS;
 pub(crate) use follow::{
-    follow_home, overrides_canon, overrides_merge, overrides_read, overrides_take, reminders_canon,
-    reminders_merge, reminders_read, reminders_take, settle, shape,
+    follow_home, overrides_canon, overrides_merge, overrides_read, overrides_stamp, overrides_take,
+    reminders_canon, reminders_merge, reminders_read, reminders_take, settle, shape,
 };
 pub use guests::{GUEST_ADDRESS_KIND, GUESTS, GuestIn, address_key, guests_of, person_of_address};
 pub(crate) use guests::{guests_canon, guests_items, guests_merge, guests_read, guests_take};
@@ -97,8 +101,8 @@ pub struct NewEvent<'a> {
     /// An RFC 5545 recurrence rule, when the event repeats.
     pub rule: Option<&'a str>,
     /// The calendar it is on; the vault's own when none is named.
-    pub calendar_id: Option<&'a str>,
-    /// Minutes before it starts; a minute once. An event has no default alert.
+    pub parent_id: Option<&'a str>,
+    /// Minutes before it starts; a minute once.
     pub reminders: &'a [i64],
     pub description: Option<&'a str>,
     /// What a person wrote for where (free text, D5).
@@ -126,7 +130,7 @@ pub struct NewEvent<'a> {
 /// SQLite's refusal, or a sentence for a calendar that cannot hold it.
 pub fn found(ctx: &CommandCtx<'_, '_>, event: &NewEvent<'_>) -> Result<String> {
     let title = event.title.trim();
-    let calendar = event.calendar_id.unwrap_or(DEFAULT_CALENDAR_ID);
+    let calendar = event.parent_id.unwrap_or(DEFAULT_CALENDAR_ID);
     let id = match event.id {
         Some(id) => id.to_owned(),
         None => ctx.next_id(),

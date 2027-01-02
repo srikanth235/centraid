@@ -47,7 +47,7 @@ fn a_form_for_something_new_opens_in_its_first_text_field_and_an_edit_opens_in_n
     let person = made("person.add", json!({ "title": "Ana" }));
     let task = made("task.add", json!({ "title": "Rent" }));
     let event = made(
-        "event.propose",
+        "event.add",
         json!({ "title": "Dentist", "starts": "2026-12-01T09:00", "timing": "floating" }),
     );
     for route in [

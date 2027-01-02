@@ -127,7 +127,7 @@ final class AccessibilityAuditTests: XCTestCase {
         Root(name: "Notes", tile: "tile/notes", more: true, add: ["key/add", "header/add"]),
         Root(name: "People", tile: "tile/people", more: true, add: ["key/add", "header/add"]),
         Root(name: "Docs", tile: "tile/docs", more: true, add: ["key/add", "header/add"]),
-        Root(name: "Money", tile: "tile/money", more: true, add: ["key/add", "header/add"]),
+        Root(name: "Money", tile: "tile/money", more: true, add: ["key/add"]),
         Root(name: "Health", tile: "tile/health", more: true, add: []),
         Root(name: "Photos", tile: "tile/photos", more: false, add: []),
     ]
@@ -158,6 +158,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 XCTFail("\(mode) / \(root.name): the page did not open (Home is still showing)")
                 continue
             }
+            if root.name == "Photos" { app.goOnToPhotoLibrary() }
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
                 let period = app.el("header/period")
@@ -691,7 +692,7 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("editor-body").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Back to Notes$", "^Title$", "^Note$", "^Checklist$", "^Text style$", "^Mention$", "^Hide keyboard$"],
+            ["^Back to Notes$", "^Title \\(optional\\)$", "^Note$", "^Checklist$", "^Text style$", "^Insert$", "^Mention an item$", "^Hide keyboard$"],
             flow: "open a note"
         )
     }
@@ -1131,8 +1132,6 @@ final class AccessibilityAuditTests: XCTestCase {
         Exemption(screen: "Money", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
         Exemption(screen: "People", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
         Exemption(screen: "Photos", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
-        // The native Select toolbar verb grows from 62 to 71.67 pt across the audit's text-size range.
-        Exemption(screen: "Photos", type: .dynamicType, id: "header/select", label: "^Select$", exactScreen: true),
         Exemption(screen: "Reminders", type: .dynamicType, id: "kit-header-title", label: nil),
         Exemption(screen: "People Add", type: .dynamicType, id: "kit-editor-close", label: nil),
         Exemption(screen: "People Add", type: .dynamicType, id: "kit-autosave-status", label: nil),

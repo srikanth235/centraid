@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alerts</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--chip-stone); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div style="position: absolute; left: 0; right: 0; top: 40px; bottom: 0; background: var(--surface-page); border-radius: 28px 28px 0 0; padding: 16px 16px 0; box-sizing: border-box; overflow: hidden;">
+<!-- part:Header variant="sheet" t0="Alerts" t1="Done" -->
+<div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; line-height: 1.2;"><div style="font-size: 17px; font-weight: 600;" data-slot="t0">Alerts</div></div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button style="height: 44px; padding: 0 18px; border-radius: 22px; border: none; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; flex-shrink: 0; white-space: nowrap;" data-slot="t1">Done</button></div></div>
+<!-- /part -->
+<div style="margin: 12px 0px 0; background: var(--surface-card); border-radius: 16px; overflow: hidden;"><div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">At 09:00, 2 weeks before</span></span><button aria-label="Remove 2 weeks before" style="width: 44px; height: 44px; border: none; background: none; padding: 0; flex-shrink: 0; display: flex; align-items: center; justify-content: center; margin-right: -10px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div></div>
+<div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">1 day before</span></span><button aria-label="Remove 1 day before" style="width: 44px; height: 44px; border: none; background: none; padding: 0; flex-shrink: 0; display: flex; align-items: center; justify-content: center; margin-right: -10px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div></div>
+<div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">30 minutes before</span></span><button aria-label="Remove 30 minutes before" style="width: 44px; height: 44px; border: none; background: none; padding: 0; flex-shrink: 0; display: flex; align-items: center; justify-content: center; margin-right: -10px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div></div>
+<div style="display: flex; align-items: baseline; justify-content: space-between; margin: 20px 4px 6px;"><h2 style="margin: 0; font-size: 16px; font-weight: 600;">Add another</h2></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0px 0;"><button aria-pressed="false" style="min-height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 15px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;">At the start</button><button aria-pressed="false" style="min-height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 15px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;">10 minutes</button><button aria-pressed="false" style="min-height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 15px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;">1 hour</button><button aria-pressed="false" style="min-height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 15px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;">2 hours</button><button aria-pressed="false" style="min-height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 15px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;">1 week</button></div>
+<div style="display: flex; align-items: baseline; justify-content: space-between; margin: 20px 4px 6px;"><h2 style="margin: 0; font-size: 16px; font-weight: 600;">Choose the time</h2></div>
+<div style="margin: 12px 0px 0; background: var(--surface-card); border-radius: 16px; overflow: hidden;"><div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">How long before</span></span><span style="height: 34px; min-width: 56px; padding: 0 12px; box-sizing: border-box; border-radius: 10px; background: var(--surface-line); display: inline-flex; align-items: center; justify-content: center; font-size: 16px;">3</span></div></div>
+<div style="padding: 10px 14px 12px;"><div role="radiogroup" style="display: flex; background: var(--surface-fill); border-radius: 13px; padding: 3px; margin: 0px 0px 0;"><span role="radio" aria-checked="false" style="flex: 1; min-height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--text-body);">Minutes</span><span role="radio" aria-checked="false" style="flex: 1; min-height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--text-body);">Hours</span><span role="radio" aria-checked="false" style="flex: 1; min-height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--text-body);">Days</span><span role="radio" aria-checked="true" style="flex: 1; min-height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 15px; background: var(--surface-chosen); font-weight: 600;">Weeks</span></div>
+</div></div>
+<button style="display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% - 0px); box-sizing: border-box; min-height: 50px; margin: 12px 0px 0; border-radius: 25px; font-size: 16px; font-weight: 600; text-decoration: none; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink);">Add 3 weeks before</button>
+
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

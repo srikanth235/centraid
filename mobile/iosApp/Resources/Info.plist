@@ -38,8 +38,16 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>CentraidLockerFillKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)org.centraid.Centraid.fill</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tel</string>
+		<string>sms</string>
+		<string>mailto</string>
+	</array>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_centraid-gateway._tcp</string>
@@ -47,7 +55,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Centraid copies your calendar's events into Calendar, in your own vault on this phone.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read the QR code when you pair a backup device.</string>
+	<string>Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read QR codes when you pair a backup device or add a one-time code to Locker.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Centraid copies the contacts you choose into People, in your own vault on this phone.</string>
 	<key>NSFaceIDUsageDescription</key>
@@ -56,6 +64,10 @@
 	<string>Centraid reads the daily totals, readings and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Centraid finds your backup device on this network, to back up your vault and to restore it.</string>
+	<key>NSLocationDefaultAccuracyReduced</key>
+	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Centraid can remind you when you arrive at a place or leave it, and can save your approximate location with new items in your vault.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Centraid listens while you dictate a question to Chat, and the words are made on this phone and never leave it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

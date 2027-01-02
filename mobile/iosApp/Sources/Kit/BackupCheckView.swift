@@ -45,7 +45,7 @@ struct BackupCheckView: View {
                             }
                         }
                         .kitCard()
-                        .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+                        .clipShape(Surface.cardShape)
                     }
                     if shown.contains(BackupCheckControls.leftOut) {
                         Text(state.leftOut)

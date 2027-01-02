@@ -136,7 +136,7 @@ fn encrypted_vault_hides_plaintext_on_disk_and_supports_edits_fts5_and_pagesourc
             &vault,
             &registry,
             &clock,
-            "note.create",
+            "note.add",
             json!({ "title": "Encrypted Secret", "body": SQLCIPHER_CANARY }),
         );
         let note_id = note["id"].as_str().expect("note id").to_owned();
@@ -263,6 +263,34 @@ fn page_count(vault: &Vault) -> i64 {
     vault
         .read(|connection| Ok(connection.query_row("PRAGMA page_count", [], |row| row.get(0))?))
         .expect("the count reads")
+}
+
+#[test]
+fn a_note_save_preserves_disk_full_when_sqlite_already_rolled_back() {
+    let scratch = common::Scratch::durable_founded("note-full").expect("founded vault");
+    let vault = &scratch.vault;
+    let registry = Registry::with_system_commands().expect("commands");
+    let owner = Principal::owner("phone");
+    let title = "Trip planning";
+    let save = VaultCommand::new(
+        "note.add",
+        json!({ "title": title, "body": "Travel plans. ".repeat(4096) }),
+    );
+    let copies = || {
+        vault
+            .read(|db| Ok(centraid_vault::testdoor::live_entities_titled(db, title)))
+            .expect("count notes")
+    };
+    cap_pages(vault, page_count(vault));
+    let error = vault
+        .execute(&registry, &owner, &save)
+        .expect_err("the note needs more pages");
+    assert!(error.is_disk_full(), "{error}");
+    assert_eq!(copies(), 0);
+    cap_pages(vault, 1_073_741_823);
+    let saved = vault.execute(&registry, &owner, &save).expect("retry");
+    assert_eq!(saved.status, CommandStatus::Executed);
+    assert_eq!(copies(), 1);
 }
 
 #[test]
@@ -853,4 +881,32 @@ fn a_protected_shelf_holds_no_plain_database_and_reopens_only_with_its_secret() 
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn two_openers_of_one_sample_both_find_it_encrypted_and_whole() {
+    use centraid_vault::file::protection::Protection;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let path = home.join("vault.db");
+    let vault = Vault::create(&path).unwrap();
+    vault.found("Orchids", "Me").unwrap();
+    vault.finish().unwrap();
+    let guard = Protection::mount(dir.path(), [41; 32]).unwrap();
+    let together = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                together.wait();
+                guard.encrypt_samples().unwrap();
+                assert!(Vault::probe_shelf_entry(&path).unwrap().is_some());
+            });
+        }
+    });
+    assert!(
+        !std::fs::read(&path)
+            .unwrap()
+            .starts_with(b"SQLite format 3")
+    );
 }

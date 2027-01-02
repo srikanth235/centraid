@@ -46,11 +46,32 @@ class KeepTimeTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     fun aRoomIsAskedForItsTimesAtOnceAndEachMinuteAfter() = runTest {
         val client = client(backgroundScope)
+        client.minuteClock = { 59_900L + testScheduler.currentTime }
         backgroundScope.launch { client.keepTime(1) }
         runCurrent()
         assertEquals(1, asked.size)
-        repeat(3) { advanceTimeBy(60_001) }
+        advanceTimeBy(100)
+        assertEquals(1, asked.size)
+        runCurrent()
+        assertEquals(2, asked.size)
+        repeat(2) { advanceTimeBy(60_001) }
         assertEquals(4, asked.size)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun aClockJumpDuringARequestCatchesUpOnceThenWaitsForTheNewBoundary() = runTest {
+        val client = client(backgroundScope)
+        client.minuteClock = { if (asked.isEmpty()) 120_000L else 30_000L + testScheduler.currentTime }
+        backgroundScope.launch { client.keepTime(1) }
+        runCurrent()
+        assertEquals(1, asked.size)
+        advanceTimeBy(2)
+        assertEquals(2, asked.size)
+        advanceTimeBy(29_998)
+        assertEquals(2, asked.size)
+        runCurrent()
+        assertEquals(3, asked.size)
     }
 
     @Test
@@ -59,6 +80,7 @@ class KeepTimeTest {
             override val lifecycle = LifecycleRegistry(this)
         }
         val client = client(CoroutineScope(Dispatchers.Unconfined))
+        client.minuteClock = { rule.mainClock.currentTime }
         var front by mutableStateOf(RoomShown(instance = 1, room = Room(key = "notes")))
         rule.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.CREATED }
         rule.setContent {

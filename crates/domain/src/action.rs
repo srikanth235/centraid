@@ -9,7 +9,7 @@
 
 /// The verbs a member or the assistant intends. System verbs belong to services such as
 /// chat history and are never exposed to the assistant as actions.
-pub const ACTION_VERBS: [&str; 90] = [
+pub const ACTION_VERBS: [&str; 102] = [
     "add",
     "add_date",
     "add_guest",
@@ -17,7 +17,10 @@ pub const ACTION_VERBS: [&str; 90] = [
     "add_note",
     "add_org",
     "add_relationship",
+    "add_repeat",
+    "append",
     "apply",
+    "apply_repeat",
     "asset_add",
     "asset_remove",
     "asset_reorder",
@@ -26,8 +29,6 @@ pub const ACTION_VERBS: [&str; 90] = [
     "clear",
     "complete",
     "confirm_match",
-    "create",
-    "create_text",
     "delete",
     "dismiss_match",
     "duplicate_item",
@@ -36,6 +37,8 @@ pub const ACTION_VERBS: [&str; 90] = [
     "edit_item",
     "edit_occurrence",
     "edit_org",
+    "edit_repeat",
+    "edit_pdf",
     "empty_trash",
     "export",
     "export_all",
@@ -48,23 +51,25 @@ pub const ACTION_VERBS: [&str; 90] = [
     "import_apple_xml",
     "import_csv",
     "import_ics",
+    "import_loan_payment",
+    "import_repeat",
     "import_vcf",
     "keep_here",
     "keep_version",
     "link_transfer",
     "locate",
     "mark_gone",
-    "log",
     "merge",
     "move",
     "organize",
+    "pay_loan",
     "prefer_contact_point",
-    "propose",
     "purge",
     "record",
     "remove",
     "remove_contact_point",
     "remove_date",
+    "remove_item",
     "remove_org",
     "remove_field",
     "add_mention",
@@ -76,7 +81,9 @@ pub const ACTION_VERBS: [&str; 90] = [
     "reorder_contact_points",
     "replace",
     "respond",
+    "respond_repeat",
     "restore",
+    "restore_repeat",
     "restore_version",
     "retitle",
     "save",
@@ -86,24 +93,29 @@ pub const ACTION_VERBS: [&str; 90] = [
     "section_remove",
     "set",
     "set_avatar",
-    "set_carry",
+    "set_birthday_alerts",
     "set_cover",
     "set_field",
-    "set_opening",
+    "set_loan",
+    "set_new_alerts",
     "set_passkey",
-    "set_place",
+    "set_relationship",
+    "set_signature",
     "snooze",
     "split",
     "stop",
-    "style",
+    "stop_repeat",
     "take_stated",
+    "toggle_item",
     "totp_code",
+    "transfer",
     "trash",
+    "undo_loan_payment",
     "unlink_transfer",
 ];
 
 /// Internal service operations, including transcript management.
-pub const SYSTEM_VERBS: [&str; 23] = [
+pub const SYSTEM_VERBS: [&str; 24] = [
     "advance_cursor",
     "calendar",
     "camera_roll",
@@ -121,6 +133,7 @@ pub const SYSTEM_VERBS: [&str; 23] = [
     "reminders",
     "remember_layout",
     "restore_many",
+    "revise_reply",
     "save_turn",
     "settle_proposal",
     "stage",
@@ -155,6 +168,17 @@ pub enum Ty {
     NullableOneOf(&'static [&'static str]),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatInput {
+    Argument,
+    Ask,
+    Defaulted,
+    Precondition,
+    Provenance,
+    Selection,
+    AppOnly,
+}
+
 /// One field of an action's input.
 #[derive(Debug, Clone, Copy)]
 pub struct Field {
@@ -163,16 +187,52 @@ pub struct Field {
     pub required: bool,
     /// An id the core mints when the input leaves it out.
     pub minted: bool,
+    pub screen: bool,
+    pub money: bool,
+    pub chat: Option<ChatInput>,
+    pub semantic: Option<SemanticType>,
+    pub unit: Option<&'static str>,
+    pub accepts_interval: bool,
+}
+
+impl Field {
+    #[must_use]
+    pub const fn money(mut self) -> Self {
+        self.money = true;
+        self.typed(SemanticType::Money).unit("major")
+    }
+
+    #[must_use]
+    pub const fn chat(mut self, policy: ChatInput) -> Self {
+        self.chat = Some(policy);
+        self
+    }
+
+    #[must_use]
+    pub const fn typed(mut self, semantic: SemanticType) -> Self {
+        self.semantic = Some(semantic);
+        self
+    }
+
+    #[must_use]
+    pub const fn interval(mut self) -> Self {
+        self.accepts_interval = true;
+        self
+    }
+
+    #[must_use]
+    pub const fn unit(mut self, unit: &'static str) -> Self {
+        self.unit = Some(unit);
+        self
+    }
 }
 
 /// A required field.
 #[must_use]
 pub const fn req(name: &'static str, ty: Ty) -> Field {
     Field {
-        name,
-        ty,
         required: true,
-        minted: false,
+        ..opt(name, ty)
     }
 }
 
@@ -184,6 +244,26 @@ pub const fn opt(name: &'static str, ty: Ty) -> Field {
         ty,
         required: false,
         minted: false,
+        screen: false,
+        money: false,
+        chat: None,
+        semantic: match ty {
+            Ty::Text | Ty::NullableText => Some(SemanticType::Text),
+            Ty::Bool => Some(SemanticType::Bool),
+            Ty::Int | Ty::Num => Some(SemanticType::Number),
+            Ty::OneOf(words) | Ty::NullableOneOf(words) => Some(SemanticType::Enum(words)),
+            Ty::List | Ty::Object => None,
+        },
+        unit: None,
+        accepts_interval: false,
+    }
+}
+
+#[must_use]
+pub const fn screen(name: &'static str, ty: Ty) -> Field {
+    Field {
+        screen: true,
+        ..opt(name, ty)
     }
 }
 
@@ -191,10 +271,8 @@ pub const fn opt(name: &'static str, ty: Ty) -> Field {
 #[must_use]
 pub const fn mint(name: &'static str) -> Field {
     Field {
-        name,
-        ty: Ty::Text,
-        required: false,
         minted: true,
+        ..opt(name, Ty::Text)
     }
 }
 
@@ -202,10 +280,8 @@ pub const fn mint(name: &'static str) -> Field {
 #[must_use]
 pub const fn mint_req(name: &'static str) -> Field {
     Field {
-        name,
-        ty: Ty::Text,
         required: true,
-        minted: true,
+        ..mint(name)
     }
 }
 
@@ -279,8 +355,6 @@ pub struct Say {
     /// Chat kinds ([`crate::chat::KINDS`]), by id.
     pub kinds: &'static [&'static str],
     pub qualifier: Option<&'static str>,
-    /// `(input field, the names the model says it under)`, the first name canonical.
-    pub names: &'static [(&'static str, &'static [&'static str])],
     /// `(input field, JSON)` for a field this action can only take one value of.
     pub fixed: &'static [(&'static str, &'static str)],
     /// `(input field, JSON)` for a field the model leaves out and the action fills.
@@ -298,9 +372,24 @@ pub enum Chat {
     Card(Handoff, Say),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Planner {
+    InApp,
+    Write,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgumentRule {
+    Required,
+    Standalone(&'static str),
+    AtLeastOne(&'static [&'static str]),
+}
+
 /// One action.
 #[derive(Debug, Clone, Copy)]
 pub struct ActionDecl {
+    pub planner: Planner,
+    pub arguments: ArgumentRule,
     /// An entity kind, or a command group (`entity`, `flag`, `edge`, …).
     pub kind: &'static str,
     pub verb: &'static str,
@@ -319,8 +408,6 @@ pub struct ActionDecl {
     pub inverse: Inverse,
     pub confirm: Confirm,
     pub chat: Chat,
-    /// Staged chat names, retained so builder calls work in either order.
-    pub chat_names: &'static [(&'static str, &'static [&'static str])],
     /// Staged fixed chat fields, retained so builder calls work in either order.
     pub chat_fixed: &'static [(&'static str, &'static str)],
     /// Staged filled chat fields, retained so builder calls work in either order.
@@ -361,12 +448,15 @@ impl ActionDecl {
 /// its chat surface.
 #[must_use]
 pub const fn act(
+    planner: Planner,
     kind: &'static str,
     verb: &'static str,
     command: &'static str,
     input: &'static [Field],
 ) -> ActionDecl {
     ActionDecl {
+        planner,
+        arguments: ArgumentRule::Required,
         kind,
         verb,
         qualifier: None,
@@ -378,7 +468,6 @@ pub const fn act(
         inverse: Inverse::Restore,
         confirm: Confirm::None,
         chat: Chat::Handoff(Handoff::PickFile),
-        chat_names: &[],
         chat_fixed: &[],
         chat_filled: &[],
     }
@@ -389,6 +478,12 @@ impl ActionDecl {
     #[must_use]
     pub const fn q(mut self, qualifier: &'static str) -> Self {
         self.qualifier = Some(qualifier);
+        self
+    }
+
+    #[must_use]
+    pub const fn arguments(mut self, rule: ArgumentRule) -> Self {
+        self.arguments = rule;
         self
     }
 
@@ -444,7 +539,6 @@ impl ActionDecl {
             verb,
             kinds,
             qualifier: None,
-            names: self.chat_names,
             fixed: self.chat_fixed,
             filled: self.chat_filled,
         });
@@ -463,25 +557,9 @@ impl ActionDecl {
             verb,
             kinds,
             qualifier: Some(qualifier),
-            names: self.chat_names,
             fixed: self.chat_fixed,
             filled: self.chat_filled,
         });
-        self
-    }
-
-    /// The names the model says the input fields under.
-    #[must_use]
-    pub const fn names(
-        mut self,
-        names: &'static [(&'static str, &'static [&'static str])],
-    ) -> Self {
-        self.chat_names = names;
-        if let Chat::Direct(say) = &mut self.chat {
-            say.names = names;
-        } else if let Chat::Card(_, say) = &mut self.chat {
-            say.names = names;
-        }
         self
     }
 
@@ -523,7 +601,6 @@ impl ActionDecl {
                 verb,
                 kinds,
                 qualifier: None,
-                names: self.chat_names,
                 fixed: self.chat_fixed,
                 filled: self.chat_filled,
             },
@@ -543,7 +620,7 @@ impl ActionDecl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticType {
     Text,
-    MoneyMinor,
+    Money,
     Date,
     DateTime,
     Number,
@@ -553,67 +630,72 @@ pub enum SemanticType {
     Bool,
     EntityRef,
     SetRef,
+    TextList(usize),
+    RefList(usize),
+    Splits(usize),
     Enum(&'static [&'static str]),
 }
 
-/// Returns the semantic type for one field of `decl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceRole {
+    Owner,
+    ForeignKey,
+    Edge,
+    Members,
+    Section,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reference {
+    pub role: ReferenceRole,
+    pub targets: &'static [&'static str],
+}
+
 #[must_use]
-pub fn semantic_type(decl: &ActionDecl, field: &Field) -> SemanticType {
-    let name = field.name;
-    match field.ty {
-        Ty::OneOf(vals) | Ty::NullableOneOf(vals) => SemanticType::Enum(vals),
-        Ty::Bool => SemanticType::Bool,
-        Ty::Int | Ty::Num => {
-            if name.ends_with("_minor") || name == "amount" || name == "balance" {
-                SemanticType::MoneyMinor
-            } else {
-                SemanticType::Number
-            }
+pub fn reference(op: &str, field: &str) -> Option<Reference> {
+    use ReferenceRole::{Edge, ForeignKey, Members, Owner, Section};
+    use centraid_vault::lookups::{CONTAINER_PARENT_KINDS, Kind, PARENT_KINDS};
+
+    let kind = op.split('.').next().unwrap_or(op);
+    let (role, targets): (_, &'static [&'static str]) = match (kind, field) {
+        ("entity", "parent_id") => (Owner, &PARENT_KINDS),
+        ("container", "parent_id") => (Owner, &CONTAINER_PARENT_KINDS),
+        ("document", "parent_id")
+            if matches!(op, "document" | "document.add" | "document.add/pdf") =>
+        {
+            (Owner, centraid_vault::commands::document::AUTHORED_PARENTS)
         }
-        Ty::List => {
-            if name == "ids" {
-                SemanticType::SetRef
-            } else if matches!(name, "people" | "guests" | "tags") {
-                SemanticType::EntityRef
-            } else {
-                SemanticType::Text
-            }
+        (_, "parent_id") => (Owner, Kind::parse(kind).map_or(&[][..], Kind::parent_kinds)),
+        ("task", "section_id") => (Section, &["task_section"]),
+        ("task", "next_id") => (ForeignKey, &["task"]),
+        ("txn", "other_id") => (ForeignKey, &["txn"]),
+        ("person", "from" | "into") => (ForeignKey, &["person"]),
+        ("place", "from" | "into") => (ForeignKey, &["place"]),
+        ("person" | "list", "list_id") => (Edge, &["list"]),
+        ("task" | "task_list", "list_id") => (ForeignKey, &["task_list"]),
+        (_, "account_id" | "from_account_id" | "to_account_id") => (ForeignKey, &["account"]),
+        (_, "category_id") => (ForeignKey, &["category"]),
+        (_, "person_id" | "target") => (ForeignKey, &["person"]),
+        (_, "related_id") => (Edge, &["person"]),
+        (_, "people" | "guests") => (Members, &["person"]),
+        (_, "place_id") => (ForeignKey, &["place"]),
+        (_, "note_id") => (ForeignKey, &["note"]),
+        (_, "photo_id") => (ForeignKey, &["photo"]),
+        (_, "album_id") => (Edge, &["album"]),
+        ("entity" | "flag" | "tag", "id" | "ids") => return None,
+        ("rule", "id" | "ids") => (ForeignKey, &["rule"]),
+        (_, "id" | "ids") => {
+            let index = Kind::parse(kind)? as usize;
+            (ForeignKey, &Kind::CODES[index..=index])
         }
-        Ty::Text | Ty::NullableText | Ty::Object => {
-            if decl.command == "person.save_contact_point" && name == "value" {
-                SemanticType::ContactValue
-            } else if name == "phone" || name.ends_with("_phone") {
-                SemanticType::Phone
-            } else if name == "email" || name.ends_with("_email") {
-                SemanticType::Email
-            } else if matches!(name, "starts" | "ends" | "occurred_at" | "remind_at")
-                || name.ends_with("_at")
-            {
-                SemanticType::DateTime
-            } else if matches!(
-                name,
-                "due" | "day" | "date" | "month" | "opening_on" | "posted_on"
-            ) || name.ends_with("_on")
-            {
-                SemanticType::Date
-            } else if name == "id"
-                || name == "from"
-                || name == "to"
-                || name == "target"
-                || name == "source"
-                || name.ends_with("_id")
-            {
-                SemanticType::EntityRef
-            } else {
-                SemanticType::Text
-            }
-        }
-    }
+        _ => return None,
+    };
+    Some(Reference { role, targets })
 }
 
 /// Human-readable label for a proposal field pill.
 #[must_use]
-pub fn field_label(field_name: &str) -> &'static str {
+pub fn field_label(kind: &str, field_name: &str) -> &'static str {
     match field_name {
         "title" | "name" => "Title",
         "body" | "description" | "summary" | "note" => "Details",
@@ -623,15 +705,22 @@ pub fn field_label(field_name: &str) -> &'static str {
         "posted_on" | "date" | "day" | "opening_on" => "Date",
         "month" => "Month",
         "remind_at" => "Remind at",
-        "amount_minor" | "amount" => "Amount",
+        "amount" => "Amount",
         "balance" => "Balance",
         "account_id" => "Account",
         "category_id" => "Category",
         "person_id" | "target" => "Person",
-        "calendar_id" => "Calendar",
-        "list_id" | "parent_id" => "List",
-        "notebook_id" => "Notebook",
-        "folder_id" => "Folder",
+        "list_id" => "List",
+        "parent_id" => match kind {
+            "task" => "List or task",
+            "note" | "notebook" => "Notebook",
+            "document" | "folder" => "Folder",
+            "event" => "Calendar",
+            "goal" => "Account",
+            "category" => "Category",
+            _ => "Destination",
+        },
+        "section_id" => "Section",
         "album_id" => "Album",
         "id" | "ids" => "Item",
         "phone" => "Phone",
@@ -644,6 +733,13 @@ pub fn field_label(field_name: &str) -> &'static str {
         "merchant" => "Merchant",
         "currency" => "Currency",
         "tag" | "tags" => "Tag",
+        "guests" | "people" => "People",
+        "rule" => "Repeats",
+        "duration_min" | "moving_s" => "Duration",
+        "distance_m" => "Distance",
+        "shift" => "Shift",
+        "notes" | "memo" => "Notes",
+        "items" => "Items",
         _ => "Field",
     }
 }
@@ -658,15 +754,20 @@ pub fn slot_prompt(kind: &str, field_name: &str) -> &'static str {
         (_, "remind_at") => "When should I remind you?",
         (_, "posted_on" | "date" | "day" | "opening_on") => "What date?",
         (_, "month") => "Which month?",
-        (_, "amount_minor" | "amount") => "What is the amount?",
+        (_, "amount") => "What is the amount?",
         (_, "balance") => "What is the balance?",
         (_, "account_id") => "Which account?",
         (_, "category_id") => "Which category?",
         (_, "person_id" | "target") => "Which person?",
-        (_, "calendar_id") => "Which calendar?",
+        ("event", "parent_id") => "Which calendar?",
+        ("task", "parent_id") => "Which list or task?",
+        ("note" | "notebook", "parent_id") => "Which notebook?",
+        ("document" | "folder", "parent_id") => "Which folder?",
+        ("goal", "parent_id") => "Which account?",
+        ("category", "parent_id") => "Which category?",
+        (_, "parent_id") => "Where should it go?",
         (_, "list_id") => "Which list?",
-        (_, "notebook_id") => "Which notebook?",
-        (_, "folder_id") => "Which folder?",
+        (_, "section_id") => "Which section?",
         (_, "album_id") => "Which album?",
         ("person", "title" | "name") => "What is their name?",
         ("task", "title" | "name") => "What should the task be called?",

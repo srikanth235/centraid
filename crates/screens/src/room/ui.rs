@@ -48,6 +48,7 @@ impl Place {
 
 #[derive(Debug, Clone, Default)]
 pub struct Ui {
+    pub(super) inline: super::inline::Editor,
     pub(super) chat_origin: ChatOrigin,
     search_open: bool,
     pub search_pending: bool,
@@ -69,10 +70,13 @@ pub struct Ui {
     search_page_loaded: bool,
     pub search_page_failed: bool,
     search_hits: Vec<Target>,
+    search_buffered: Vec<Target>,
+    search_refresh_limit: usize,
     search_corrected: String,
     selecting: bool,
     picked: BTreeSet<String>,
     listed: Vec<String>,
+    listed_here: usize,
     filters: BTreeSet<String>,
     lens: Option<String>,
     scroll: Option<Scroll>,
@@ -154,10 +158,10 @@ impl Ui {
                 .cloned()
                 .collect()
         } else {
-            let rows = if self.listed.is_empty() {
-                &handlers.rows
+            let rows = if self.listed_here == 0 {
+                handlers.rows.as_slice()
             } else {
-                &self.listed
+                &self.listed[..self.listed_here]
             };
             let mut seen = BTreeSet::new();
             rows.iter()
@@ -194,14 +198,8 @@ impl Ui {
 
     pub fn set_term(&mut self, term: &str) {
         if self.term.trim() != term.trim() {
-            let previous = if self.search_private || term.trim().is_empty() {
-                Vec::new()
-            } else {
-                std::mem::take(&mut self.search_hits)
-            };
             self.clear_search_results();
             self.search_private = false;
-            self.search_hits = previous;
         }
         self.search_open = true;
         term.clone_into(&mut self.term);
@@ -219,8 +217,14 @@ impl Ui {
         self.search_after.as_ref()
     }
 
-    pub fn search_next(&self) -> Option<&PageCursor> {
-        self.search_next.as_ref()
+    pub fn has_more_search_hits(&self) -> bool {
+        self.search_next.is_some() || !self.search_buffered.is_empty()
+    }
+
+    pub(super) fn buffered_picks(&self) -> impl Iterator<Item = &Target> {
+        self.search_buffered
+            .iter()
+            .filter(|hit| self.is_picked(&hit.id))
     }
 
     pub fn search_page_loaded(&self) -> bool {
@@ -237,9 +241,7 @@ impl Ui {
 
     pub fn begin_search(&mut self, query: &str) {
         if self.search_query != query {
-            let previous = std::mem::take(&mut self.search_hits);
             self.clear_search_results();
-            self.search_hits = previous;
             self.search_query = query.to_owned();
             self.search_applied = query.to_owned();
         }
@@ -253,11 +255,20 @@ impl Ui {
         self.search_page_loaded = false;
         self.search_page_failed = false;
         self.search_hits.clear();
+        self.search_buffered.clear();
     }
 
     /// The search this room is waiting for, or the one it has to ask for now. `None` when the
     /// results shown are those of the last finished search and nothing it covers has changed.
     pub fn next_search(&mut self, home: bool, kinds: &[&str], page: usize) -> Option<Job> {
+        if !self.picked.is_empty()
+            && self.search_job.as_ref().is_some_and(|job| {
+                job.refresh && job.request.page.limit == self.search_refresh_limit
+            })
+        {
+            self.search_job = None;
+            self.search_stale = true;
+        }
         if self.search_job.is_none() && (!self.search_page_loaded || self.search_stale) {
             let refresh = self.search_page_loaded;
             if refresh {
@@ -266,8 +277,11 @@ impl Ui {
             self.search_stale = false;
             self.search_kinds = kinds.iter().map(|kind| (*kind).to_owned()).collect();
             self.search_run += 1;
-            let limit = if refresh {
-                page.max(self.search_hits.len())
+            self.search_refresh_limit = page.max(self.search_hits.len());
+            let limit = if refresh && !self.picked.is_empty() {
+                self.search_refresh_limit.saturating_add(page)
+            } else if refresh {
+                self.search_refresh_limit
             } else {
                 page
             };
@@ -302,14 +316,22 @@ impl Ui {
     }
 
     pub fn accept_search(&mut self, batch: Batch) {
+        // Home asks for a limit per app. Its grouped results have no next page
+        // on which to show a match buffered past a single app's limit.
+        let grouped_home =
+            self.search_job.as_ref().is_some_and(|job| job.home) && batch.scope.is_empty();
         let shown = self.finish_search();
         if self.search_after.is_none() {
             self.search_hits.clear();
+            self.search_buffered.clear();
         }
         self.search_indexing = batch.indexing && (self.search_indexing || !shown);
         self.search_scope = batch.scope;
         self.search_corrected = batch.corrected;
         self.append_search_page(batch.page.rows, batch.page.next);
+        if shown && !grouped_home && self.search_hits.len() > self.search_refresh_limit {
+            self.search_buffered = self.search_hits.split_off(self.search_refresh_limit);
+        }
     }
 
     pub fn append_search_page(&mut self, hits: Vec<Target>, next: Option<PageCursor>) {
@@ -323,6 +345,11 @@ impl Ui {
     }
 
     pub fn advance_search_page(&mut self) -> bool {
+        if !self.search_buffered.is_empty() {
+            self.search_hits.append(&mut self.search_buffered);
+            self.search_stale |= self.search_job.take().is_some();
+            return true;
+        }
         let Some(next) = self.search_next.take() else {
             return false;
         };
@@ -357,6 +384,7 @@ impl Ui {
         self.search_page_loaded = false;
         self.search_page_failed = false;
         self.search_hits.clear();
+        self.search_buffered.clear();
         self.search_corrected.clear();
         self.search_pending = false;
         self.search_indexing = false;
@@ -395,9 +423,23 @@ impl Ui {
         false
     }
 
+    pub(super) fn has_rows(&self) -> bool {
+        self.listed_here > 0
+    }
+
+    #[must_use]
+    pub(super) fn listed_here(&self, id: &str) -> bool {
+        self.listed[..self.listed_here]
+            .iter()
+            .any(|listed| listed == id)
+    }
+
     /// Make `id` picked or not picked, the way a drag across tiles sets a run. True when the target
     /// set is full and the pick was refused.
     pub fn set_picked(&mut self, id: &str, on: bool) -> bool {
+        if !self.selecting || !self.listed_here(id) {
+            return false;
+        }
         if !on {
             self.picked.remove(id);
             return false;
@@ -429,13 +471,47 @@ impl Ui {
 
     /// What the room lists now: what "select all" takes. The builder says it on each build.
     pub fn list(&mut self, ids: impl IntoIterator<Item = String>) {
+        let retained = self.buffered_picks().map(|hit| hit.id.clone()).collect();
+        self.list_window(ids, retained);
+    }
+
+    pub(super) fn list_window(
+        &mut self,
+        ids: impl IntoIterator<Item = String>,
+        retained: Vec<String>,
+    ) {
+        self.checked_list(ids, retained, self.search_next.is_some());
+    }
+
+    pub(super) fn checked_list(
+        &mut self,
+        ids: impl IntoIterator<Item = String>,
+        retained: Vec<String>,
+        unchecked_tail: bool,
+    ) {
         self.listed = ids.into_iter().collect();
+        self.listed_here = self.listed.len();
+        self.listed.extend(retained);
+        let before = self.picked.len();
         self.picked.retain(|id| self.listed.contains(id));
+        if unchecked_tail && self.picked.len() != before {
+            self.picked.clear();
+            self.listed.truncate(self.listed_here);
+        }
+    }
+
+    pub(super) fn pick_all_limit(&self) -> Option<usize> {
+        (self.listed.len() > MAX_TARGETS).then_some(MAX_TARGETS)
     }
 
     pub fn pick_all(&mut self) -> bool {
-        self.picked = self.listed.iter().take(MAX_TARGETS).cloned().collect();
-        self.listed.len() > MAX_TARGETS
+        for id in &self.listed[..self.listed_here] {
+            if self.picked.len() == MAX_TARGETS {
+                break;
+            }
+            self.picked.insert(id.clone());
+        }
+        self.pick_all_limit().is_some()
     }
 
     #[must_use]
@@ -497,6 +573,43 @@ impl Ui {
 mod tests {
     use super::super::selector::{Handler, Sel};
     use super::*;
+
+    #[test]
+    fn selecting_up_to_the_limit_preserves_a_manual_pick_beyond_the_first_batch() {
+        let mut ui = Ui::default();
+        ui.select_mode(true);
+        ui.list((0..=MAX_TARGETS).map(|i| i.to_string()));
+        let last = MAX_TARGETS.to_string();
+        assert_eq!(ui.pick_all_limit(), Some(MAX_TARGETS));
+        assert!(!ui.set_picked(&last, true));
+        assert!(ui.pick_all());
+        assert_eq!(ui.picked_count(), MAX_TARGETS);
+        assert!(ui.is_picked(&last));
+        assert!(!ui.is_picked(&(MAX_TARGETS - 1).to_string()));
+    }
+
+    #[test]
+    fn selecting_all_across_windows_keeps_manual_picks_at_the_limit() {
+        let mut ui = Ui::default();
+        ui.select_mode(true);
+        let prior: Vec<_> = (0..MAX_TARGETS - 2).map(|i| format!("prior-{i}")).collect();
+        ui.list(prior.clone());
+        assert!(!ui.pick_all());
+        ui.list_window(["a", "b", "c"].map(str::to_owned), prior.clone());
+        assert!(!ui.set_picked("c", true));
+        assert!(ui.pick_all());
+        assert_eq!(ui.picked_count(), MAX_TARGETS);
+        assert!(prior.iter().all(|id| ui.is_picked(id)));
+        assert!(ui.is_picked("a") && ui.is_picked("c") && !ui.is_picked("b"));
+        assert!(ui.set_picked("b", true));
+        assert!(!ui.set_picked("c", true));
+        assert!(!ui.set_picked("c", false));
+        assert!(!ui.set_picked("b", true));
+        assert_eq!(ui.picked_count(), MAX_TARGETS);
+        ui.list(["a", "b", "c"].map(str::to_owned));
+        assert!(!ui.pick_all());
+        assert_eq!(ui.picked().collect::<Vec<_>>(), ["a", "b", "c"]);
+    }
 
     #[test]
     fn a_private_search_stays_private_until_its_query_changes() {

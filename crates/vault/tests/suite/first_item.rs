@@ -260,7 +260,7 @@ fn a_real_edit_to_a_starter_becomes_the_members_first_item_at_edit_time() {
             &registry,
             &Principal::owner("founding"),
             &Command::new(
-                "note.create",
+                "note.add",
                 json!({"title": "Ordinary", "teaching_starter": true}),
             ),
         )

@@ -11,6 +11,249 @@ use super::promise_support::{
 
 const FAILED: &str = "Couldn’t load the rest. Try again.";
 
+fn document(handle: &Handle, number: usize) -> String {
+    let name = format!("Page {number:03}.txt");
+    command(
+        handle,
+        "document.add",
+        json!({"title":name,"body_text":"A","media_type":"text/plain"}),
+        &name,
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_new_earlier_document_keeps_a_pick_beyond_the_loaded_page_until_undo() {
+    use super::promise_support::read;
+    use centraid_domain::apps::docs::STARRED;
+    use centraid_domain::read::Args;
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "shifted-doc");
+    let ids: Vec<_> = (1..=52).map(|i| document(&h, i)).collect();
+    let sorted = last(send(&h, &open(&h, "docs"), tap("sort/name-az")));
+    let selecting = last(send(&h, &sorted, tap("filter/select")));
+    let edge = format!("doc/{}", ids[49]);
+    let picked = last(send(&h, &selecting, tap(&edge)));
+    let added = document(&h, 0);
+    let moved = last(send(&h, &picked, tap(&format!("doc/{}", ids[0]))));
+    assert_eq!(
+        moved
+            .room
+            .as_ref()
+            .unwrap()
+            .selection
+            .as_ref()
+            .unwrap()
+            .count,
+        2
+    );
+    let visible = rendered(&moved);
+    assert!(visible.contains(&added));
+    assert!(!visible.contains(&edge));
+    let more = next_page(&moved).expect("the previously picked row is on the next page");
+    let starred = last(send(&h, &moved, tap("selection/star")));
+    let stars = || {
+        read(&h, &STARRED, &Args::new())
+            .into_iter()
+            .map(|d| d.id)
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(stars(), BTreeSet::from([ids[0].clone(), ids[49].clone()]));
+    let undone = last(send(&h, &starred, tap("status/undo")));
+    assert!(stars().is_empty());
+    let full = last(send(&h, &undone, tap(&more)));
+    let text = rendered(&full);
+    let positions = std::iter::once(&added)
+        .chain(&ids)
+        .map(|id| text.find(&format!("doc/{id}")).unwrap());
+    assert!(positions.is_sorted());
+    assert!(next_page(&full).is_none());
+}
+
+#[test]
+fn a_trashed_pick_is_not_kept_just_because_more_pages_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "removed-doc");
+    let docs: Vec<_> = (1..=52).map(|i| document(&h, i)).collect();
+    let sorted = last(send(&h, &open(&h, "docs"), tap("sort/name-az")));
+    let selecting = last(send(&h, &sorted, tap("filter/select")));
+    let picked = last(send(&h, &selecting, tap(&format!("doc/{}", docs[49]))));
+    command(
+        &h,
+        "entity.trash",
+        json!({"ids":[docs[49]]}),
+        "outside-trash",
+    );
+    let kept = last(send(&h, &picked, tap(&format!("doc/{}", docs[0]))));
+    assert!(next_page(&kept).is_some());
+    assert_eq!(kept.room.unwrap().selection.unwrap().count, 1);
+}
+
+#[test]
+fn a_queued_bulk_action_never_applies_only_to_the_pick_that_can_still_be_checked() {
+    use super::promise_support::read;
+    use centraid_domain::apps::docs::STARRED;
+    use centraid_domain::read::Args;
+
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "moved-beyond-check");
+    let ids: Vec<_> = (1..=551).map(|i| document(&h, i)).collect();
+    let sorted = last(send(&h, &open(&h, "docs"), tap("sort/name-az")));
+    let selecting = last(send(&h, &sorted, tap("filter/select")));
+    let first = format!("doc/{}", ids[0]);
+    let one = last(send(&h, &selecting, tap(&first)));
+    let both = last(send(&h, &one, tap(&format!("doc/{}", ids[49]))));
+    assert_eq!(
+        both.room
+            .as_ref()
+            .unwrap()
+            .selection
+            .as_ref()
+            .unwrap()
+            .count,
+        2
+    );
+    command(
+        &h,
+        "document.edit",
+        json!({"id":ids[49],"title":"Zebra.txt"}),
+        "move",
+    );
+    let mut current = both.clone();
+    for _ in 0..2000 {
+        if rendered(&current).contains(&format!("doc/{}", ids[50])) {
+            break;
+        }
+        match h.next_event(std::time::Duration::from_secs(5)) {
+            Ok(Some(wire::Event {
+                kind: Some(wire::event::Kind::Room(next)),
+            })) if next.instance == both.instance => current = *next,
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    assert!(rendered(&current).contains(&first));
+    assert_eq!(
+        current
+            .room
+            .as_ref()
+            .unwrap()
+            .selection
+            .as_ref()
+            .unwrap()
+            .count,
+        0
+    );
+    let _ = send(&h, &both, tap("selection/star"));
+    assert!(read(&h, &STARRED, &Args::new()).is_empty());
+    let chosen = last(send(&h, &current, tap(&first)));
+    let _ = send(&h, &chosen, tap("selection/star"));
+    let starred = read(&h, &STARRED, &Args::new());
+    assert_eq!(starred.len(), 1);
+    assert_eq!(starred[0].id, ids[0]);
+}
+
+#[test]
+fn a_new_best_search_result_does_not_replace_an_existing_pick() {
+    use super::promise_support::{clock, phone_at, read};
+    use centraid_domain::{apps::docs::STARRED, read::Args};
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let time = clock();
+    let h = phone_at(dir.path(), "search-shift", time.clone());
+    let make = |title: &str| {
+        time.advance_ms(1500);
+        command(
+            &h,
+            "document.add",
+            json!({"title":title,"body_text":"Maps","media_type":"text/plain"}),
+            title,
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let ids: Vec<_> = (1..=16)
+        .map(|i| make(&format!("Harbour north {i}")))
+        .collect();
+    let first = super::search_rows::results_from(&h, &open(&h, "docs"), "harbour");
+    let choosing = last(send(&h, &first, tap("filter/select")));
+    let mut shown = last(send(&h, &choosing, tap("selection/all")));
+    let visible = |s: &wire::RoomShown| {
+        let text = rendered(s);
+        ids.iter()
+            .filter(|id| text.contains(&format!("search/hit/{id}")))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    };
+    let picks = visible(&shown);
+    assert_eq!(picks.len(), 10);
+    let added = make("Harbour");
+    for _ in 0..200 {
+        if rendered(&shown).contains(&format!("search/hit/{added}")) {
+            break;
+        }
+        match h.next_event(std::time::Duration::from_secs(5)) {
+            Ok(Some(wire::Event {
+                kind: Some(wire::event::Kind::Room(next)),
+            })) if next.instance == shown.instance => shown = *next,
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    assert!(rendered(&shown).contains(&format!("search/hit/{added}")));
+    assert_eq!(visible(&shown).len(), 9);
+    assert_eq!(
+        shown
+            .room
+            .as_ref()
+            .unwrap()
+            .selection
+            .as_ref()
+            .unwrap()
+            .count,
+        10
+    );
+    let more = next_page(&shown).unwrap();
+    let loaded = last(send(&h, &shown, tap(&more)));
+    assert_eq!(visible(&loaded).len(), 16);
+    assert!(next_page(&loaded).is_none());
+    let starred = last(send(&h, &loaded, tap("selection/star")));
+    let actual = read(&h, &STARRED, &Args::new())
+        .into_iter()
+        .map(|row| row.id)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(actual, picks);
+    last(send(&h, &starred, tap("status/undo")));
+    assert!(read(&h, &STARRED, &Args::new()).is_empty());
+}
+
+#[test]
+fn late_sort_and_filter_taps_do_not_drop_a_selection_from_a_later_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "stale-sort");
+    let docs: Vec<_> = (0..52).map(|i| document(&handle, i)).collect();
+    let list = open(&handle, "docs");
+    let sorted = last(send(&handle, &list, tap("sort/name-az")));
+    let mut view = last(send(&handle, &sorted, tap("filter/select")));
+    let more = next_page(&view).expect("a second page");
+    view = last(send(&handle, &view, tap(&more)));
+    for id in [&docs[0], &docs[51]] {
+        view = last(send(&handle, &view, tap(&format!("doc/{id}"))));
+    }
+    for stale in ["sort/name-za", "type/pdf", "filter/clear"] {
+        let answer = send(&handle, &list, tap(stale));
+        assert!(answer.shown.is_empty(), "{stale}");
+    }
+    view = last(send(&handle, &view, tap(&format!("doc/{}", docs[25]))));
+    assert_eq!(view.room.unwrap().selection.unwrap().count, 3);
+}
+
 pub fn next_page(shown: &wire::RoomShown) -> Option<String> {
     let Some(wire::room::State::Ready(ready)) = &shown.room.as_ref()?.state else {
         return None;
@@ -37,7 +280,7 @@ fn containers(handle: &Handle, kind: &str, many: usize) {
     for index in 0..many {
         command(
             handle,
-            "container.create",
+            "container.add",
             json!({ "kind": kind, "title": format!("Place {index:03}") }),
             &format!("{kind}-{index}"),
         );
@@ -49,7 +292,7 @@ fn notes(handle: &Handle, many: usize) -> Vec<String> {
         .map(|index| {
             command(
                 handle,
-                "note.create",
+                "note.add",
                 json!({ "title": format!("Note {index:03}"), "body": "long list" }),
                 &format!("note-{index}"),
             )["id"]
@@ -77,22 +320,98 @@ fn a_page_is_handed_out_once_however_often_it_is_asked_for() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "paging-once");
     notes(&handle, 120);
-    let shown = open(&handle, "notes");
-    assert_eq!(count(&shown, "row #note/"), 50, "{}", rendered(&shown));
+    assert_three_pages_once(&handle, "notes", "row #note/");
+}
 
-    let asked = next_page(&shown).expect("more notes follow");
-    let second = last(send(&handle, &shown, tap(&asked)));
-    assert_eq!(count(&second, "row #note/"), 100);
-    let again = send_all(&handle, shown.instance, tap(&asked));
+#[test]
+fn a_workout_page_is_consumed_once_even_when_the_last_month_changes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "workouts-page-once");
+    for month in ["2026-10", "2026-11"] {
+        for minute in 0..60 {
+            let starts = format!("{month}-06T07:{minute:02}:00Z");
+            command(
+                &handle,
+                "workout.add",
+                json!({ "kind": "run", "starts": starts, "moving_s": 30 }),
+                &starts,
+            );
+        }
+    }
+    assert_three_pages_once(&handle, "health/workouts", "row #row/");
+}
+
+pub fn assert_three_pages_once(handle: &Handle, key: &str, prefix: &str) {
+    let shown = open(handle, key);
+    assert_eq!(count(&shown, prefix), 50, "{}", rendered(&shown));
+
+    let asked = next_page(&shown).expect("more rows follow");
+    let second = last(send(handle, &shown, tap(&asked)));
+    assert_eq!(count(&second, prefix), 100);
+    let again = send_all(handle, shown.instance, tap(&asked));
     assert!(again.shown.is_empty(), "the same page is not read twice");
 
     let third = last(send(
-        &handle,
+        handle,
         &second,
         tap(&next_page(&second).expect("a last page")),
     ));
-    assert_eq!(count(&third, "row #note/"), 120);
+    assert_eq!(count(&third, prefix), 120);
     assert_eq!(next_page(&third), None);
+}
+
+#[test]
+fn search_pages_are_consumed_once_when_notebooks_give_way_to_notes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-search-kinds");
+    containers(&handle, "notebook", 10);
+    for index in 0..11 {
+        command(
+            &handle,
+            "note.add",
+            json!({ "title": format!("Walk {index}"), "body": "A quiet place" }),
+            &format!("walk-{index}"),
+        );
+    }
+    let results = |mut shown: wire::RoomShown, expected: usize| {
+        for _ in 0..200 {
+            if count(&shown, "row #search/hit/") == expected
+                && (expected == 11 || next_page(&shown).is_some())
+            {
+                return shown;
+            }
+            match handle.next_event(std::time::Duration::from_secs(10)) {
+                Ok(Some(wire::Event {
+                    kind: Some(wire::event::Kind::Room(next)),
+                })) if next.instance == shown.instance => shown = *next,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+        panic!("missing search results: {}", rendered(&shown));
+    };
+    let root = open(&handle, "notes");
+    let field = last(send(&handle, &root, tap("band/search")));
+    let selector = &field
+        .room
+        .as_ref()
+        .and_then(|room| room.search.as_ref())
+        .expect("search field")
+        .selector_id;
+    let first = results(
+        last(send(&handle, &field, text_change(selector, 1, "place"))),
+        0,
+    );
+    let asked = next_page(&first).expect("notes follow the notebooks");
+    let second = results(last(send(&handle, &first, tap(&asked))), 10);
+    let stale = send_all(&handle, first.instance, tap(&asked));
+    assert!(
+        stale.shown.is_empty(),
+        "the old request reached another page"
+    );
+    let next = next_page(&second).expect("one note remains");
+    let last_page = results(last(send(&handle, &second, tap(&next))), 11);
+    assert_eq!(next_page(&last_page), None);
 }
 
 #[test]
@@ -224,7 +543,7 @@ fn a_quiet_calendar_list_reaches_a_far_event_and_then_ends() {
     let mut shown = last(send(&handle, &empty, tap(&lens)));
     command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Far away", "starts": "2027-03-20T10:00", "ends": "2027-03-20T11:00",
                 "timing": "floating" }),
         "far",
@@ -326,4 +645,244 @@ fn every_tag_and_everything_tied_to_a_note_is_reached() {
         drawn.find("#link/add") > drawn.rfind("row #linked/"),
         "Link to… is the last row: {drawn}"
     );
+}
+
+#[test]
+fn notes_can_page_past_a_section_made_entirely_of_stars() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-stars");
+    let ids = notes(&handle, 120);
+    command(
+        &handle,
+        "flag.set",
+        json!({"ids": ids, "flag":"starred"}),
+        "star",
+    );
+    assert_three_pages_once(&handle, "notes", "row #starred/");
+}
+
+#[test]
+fn today_and_calendar_reach_the_last_reminder_through_filters_and_completion() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-today");
+    let ids: Vec<_> = (0..120)
+        .map(|i| {
+            let key = format!("Work {i:03}");
+            command(
+                &handle,
+                "task.add",
+                json!({"title":key, "due":"2026-11-26"}),
+                &key,
+            )["id"]
+                .as_str()
+                .expect("task")
+                .to_owned()
+        })
+        .collect();
+    let today = "reminders/smart/today";
+    let rows = "row #task/";
+    assert_three_pages_once(&handle, today, rows);
+    assert_three_pages_once(&handle, "calendar/reminders", rows);
+    let subtitle = |page: &wire::RoomShown| {
+        page.room
+            .as_ref()
+            .expect("room")
+            .header
+            .as_ref()
+            .expect("header")
+            .subtitle
+            .clone()
+    };
+    let page = open(&handle, today);
+    assert!(subtitle(&page).ends_with("50+ to do"));
+    let page = last(send(
+        &handle,
+        &page,
+        tap(&next_page(&page).expect("second page")),
+    ));
+    assert!(subtitle(&page).ends_with("100+ to do"));
+    let (full, _) = to_the_end(&handle, page.clone());
+    assert!(subtitle(&full).ends_with("120 to do"));
+    let text = rendered(&page);
+    let last_id = ids
+        .iter()
+        .find(|id| !text.contains(id.as_str()))
+        .expect("a final-page task")
+        .as_str();
+    command(
+        &handle,
+        "flag.set",
+        json!({"ids":[last_id],"flag":"starred"}),
+        "star-last",
+    );
+    let first = open(&handle, today);
+    let unfinished = last(send(
+        &handle,
+        &first,
+        tap("reminders-filter-show-completed"),
+    ));
+    let stars = last(send(
+        &handle,
+        &unfinished,
+        tap("reminders-filter-show-starred"),
+    ));
+    assert_eq!(count(&stars, rows), 0);
+    assert!(!subtitle(&stars).contains("to do"));
+    let sparse_calendar = open(&handle, "calendar/reminders");
+    let (calendar_end, asked) = to_the_end(&handle, sparse_calendar);
+    assert_eq!(asked, 2);
+    assert_eq!(count(&calendar_end, rows), 1);
+    assert!(subtitle(&calendar_end).ends_with("1 to do"));
+    assert!(rendered(&calendar_end).contains(last_id));
+    let stars = open(&handle, today);
+    let (last_page, asked) = to_the_end(&handle, stars);
+    assert_eq!(asked, 2);
+    assert_eq!(count(&last_page, rows), 1);
+    let done = last(send(
+        &handle,
+        &last_page,
+        tap(&format!("task/{last_id}/check")),
+    ));
+    assert_eq!(count(&done, rows), 0, "{}", rendered(&done));
+    assert_eq!(next_page(&done), None);
+    let plain = last(send(&handle, &done, tap("reminders-filter-show-starred")));
+    assert_eq!(count(&plain, rows), 119);
+    for id in ids.iter().filter(|id| id.as_str() != last_id) {
+        command(&handle, "task.complete", json!({"id": id}), id);
+    }
+    let first = open(&handle, today);
+    let completed = last(send(
+        &handle,
+        &first,
+        tap("reminders-filter-show-completed"),
+    ));
+    assert!(subtitle(&completed).ends_with("50+ done"));
+    let (end, _) = to_the_end(&handle, completed);
+    assert_eq!(count(&end, rows), 120);
+    assert!(subtitle(&end).ends_with("120 done"));
+    assert!(rendered(&end).contains(last_id));
+}
+
+#[test]
+fn today_stops_before_unrelated_dates_and_finds_plans_across_member_zones() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-planned");
+    let add = |input: serde_json::Value| {
+        let key = input["title"].as_str().expect("task").to_owned();
+        command(&handle, "task.add", input, &key)["id"]
+            .as_str()
+            .expect("id")
+            .to_owned()
+    };
+    let today = "reminders/smart/today";
+    for n in 0..65 {
+        add(json!({"title":format!("Tomorrow {n}"), "due":"2026-11-27T09:00"}));
+        add(json!({"title":format!("Someday {n}")}));
+    }
+    let empty = open(&handle, today);
+    assert_eq!(count(&empty, "row #task/"), 0);
+    assert_eq!(next_page(&empty), None);
+    let expected = [
+        add(json!({"title":"Overdue","due":"2026-10-01"})),
+        add(json!({"title":"All day","due":"2026-11-26","scheduled_on":"2026-11-26"})),
+        add(json!({"title":"Before midnight","due":"2026-11-26T23:59"})),
+        add(json!({"title":"Later deadline","due":"2028-01-15","scheduled_on":"2026-11-26"})),
+        add(json!({"title":"Planned","scheduled_on":"2026-11-26"})),
+        add(
+            json!({"title":"Planned in Tokyo","due":"2026-11-26T15:01:00Z","zone":"Asia/Tokyo","scheduled_on":"2026-11-26"}),
+        ),
+    ];
+    add(
+        json!({"title":"Midnight in California","due":"2026-11-27T08:00:00Z","zone":"America/Los_Angeles"}),
+    );
+    let california = add(
+        json!({"title":"California","due":"2026-11-27T07:59:00Z","zone":"America/Los_Angeles"}),
+    );
+    let tokyo =
+        add(json!({"title":"Tomorrow in Tokyo","due":"2026-11-26T15:00:00Z","zone":"Asia/Tokyo"}));
+    add(json!({"title":"Later","due":"2026-11-27"}));
+    add(json!({"title":"Plan later","scheduled_on":"2026-11-27"}));
+    for (zone, also) in [
+        ("UTC", vec![&tokyo]),
+        ("Asia/Tokyo", vec![]),
+        ("America/Los_Angeles", vec![&tokyo, &california]),
+    ] {
+        for place in [today, "calendar/reminders"] {
+            let page = last(super::room_support::room_call(
+                &handle,
+                wire::room_request::Kind::Open(wire::RoomOpen {
+                    key: place.to_owned(),
+                    tab: "home".to_owned(),
+                    root: true,
+                    time_zone: zone.to_owned(),
+                    ..Default::default()
+                }),
+            ));
+            let text = rendered(&page);
+            assert_eq!(next_page(&page), None);
+            assert_eq!(
+                count(&page, "row #task/"),
+                expected.len() + also.len(),
+                "{zone}: {text}"
+            );
+            for id in expected.iter().chain(also.iter().copied()) {
+                assert!(text.contains(&format!("row #task/{id} ")), "{zone}: {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn automatic_paging_never_inserts_a_batch_above_an_open_quick_entry() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "quick-rows");
+    let list = command(
+        &handle,
+        "container.add",
+        json!({"kind":"task_list","title":"Books"}),
+        "books",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for i in 0..61 {
+        let title = format!("Borrow {i:03}");
+        command(
+            &handle,
+            "task.add",
+            json!({"title":title,"due":"2026-11-26"}),
+            &title,
+        );
+        command(
+            &handle,
+            "task.add",
+            json!({"title":title,"parent_id":list}),
+            &format!("list-{i}"),
+        );
+    }
+    for key in [
+        "reminders/inbox/new",
+        "reminders/inbox",
+        "reminders/smart/today",
+        &format!("reminders/list/{list}"),
+    ] {
+        let first = open(&handle, key);
+        let editing = if key == "reminders/inbox/new" {
+            first
+        } else {
+            assert!(next_page(&first).is_some(), "{key}");
+            last(send(&handle, &first, tap("key/add")))
+        };
+        assert!(rendered(&editing).contains("field/quick"), "{key}");
+        assert_eq!(
+            next_page(&editing),
+            None,
+            "{key}: automatic paging can move the focused form"
+        );
+        let done = last(send(&handle, &editing, tap("key/done")));
+        let next = next_page(&done).unwrap_or_else(|| panic!("{key} must page again after Done"));
+        let end = last(send(&handle, &done, tap(&next)));
+        assert!(rendered(&end).contains("Borrow 060"), "{key}");
+        assert!(next_page(&end).is_none(), "{key}");
+    }
 }

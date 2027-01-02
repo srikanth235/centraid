@@ -1,0 +1,840 @@
+{"family": "account_set_opening", "group": "A", "register": "terse", "text": "opening {acct} {amt}"}
+{"family": "account_set_opening", "group": "A", "register": "terse", "text": "init balance {acct} {amt}"}
+{"family": "account_set_opening", "group": "A", "register": "terse", "text": "start {acct} at {amt}"}
+{"family": "account_set_opening", "group": "A", "register": "terse", "text": "opening owed {acct} {amt}"}
+{"family": "account_set_opening", "group": "A", "register": "terse", "text": "{acct} opening {amt} {date}"}
+{"family": "account_set_opening", "group": "A", "register": "plain", "text": "Set the opening balance for {acct} to {amt}."}
+{"family": "account_set_opening", "group": "A", "register": "plain", "text": "Change {acct}'s starting balance to {amt}."}
+{"family": "account_set_opening", "group": "A", "register": "plain", "text": "Update the initial balance on {acct} to {amt} as of {date}."}
+{"family": "account_set_opening", "group": "A", "register": "plain", "text": "Set {acct} opening balance owed to {amt}."}
+{"family": "account_set_opening", "group": "A", "register": "plain", "text": "Record {amt} as the opening amount for {acct}."}
+{"family": "account_set_opening", "group": "A", "register": "plain", "text": "Fix the starting figure of {acct} to {amt} on {date}."}
+{"family": "account_set_opening", "group": "A", "register": "plain", "text": "Set the beginning balance owed on {acct} to {amt}."}
+{"family": "account_set_opening", "group": "A", "register": "plain", "text": "Save {acct}'s opening balance as {amt} from {date}."}
+{"family": "account_set_opening", "group": "A", "register": "conversational", "text": "When I first imported {acct}, the starting figure was off — set its opening balance to {amt}."}
+{"family": "account_set_opening", "group": "A", "register": "conversational", "text": "Checking my old statement from {date}, update {acct}'s opening balance to {amt}."}
+{"family": "account_set_opening", "group": "A", "register": "conversational", "text": "That card started with money already owing, so mark {acct} opening balance owed as {amt}."}
+{"family": "account_set_opening", "group": "A", "register": "conversational", "text": "Before reconciling anything else, put {amt} down as the initial balance on {acct}."}
+{"family": "account_set_opening", "group": "A", "register": "conversational", "text": "Turns out {acct} kicked off at {amt} on {date}, adjust its opening amount please."}
+{"family": "account_set_opening", "group": "A", "register": "conversational", "text": "Because I forgot to enter the prior debt, set {acct}'s opening owed balance to {amt}."}
+{"family": "account_set_opening", "group": "A", "register": "conversational", "text": "Let's correct the baseline on {acct} so its starting balance reads {amt}."}
+{"family": "account_set_opening", "group": "A", "register": "indirect", "text": "Could you set {acct}'s opening balance to {amt}?"}
+{"family": "account_set_opening", "group": "A", "register": "indirect", "text": "Mind updating the starting balance of {acct} to {amt}?"}
+{"family": "account_set_opening", "group": "A", "register": "indirect", "text": "Any chance we can put {acct}'s opening figure at {amt} on {date}?"}
+{"family": "account_set_opening", "group": "A", "register": "indirect", "text": "Think we should set the opening balance owed on {acct} to {amt}?"}
+{"family": "account_set_opening", "group": "A", "register": "indirect", "text": "How about setting the initial figure for {acct} to {amt}?"}
+{"family": "account_set_opening", "group": "A", "register": "implicit", "text": "{acct} began with {amt} on {date}"}
+{"family": "account_set_opening", "group": "A", "register": "implicit", "text": "starting balance on {acct} should be {amt}"}
+{"family": "account_set_opening", "group": "A", "register": "implicit", "text": "initial balance owed for {acct}: {amt}"}
+{"family": "account_set_opening", "group": "A", "register": "regional", "text": "Pop {amt} as the opening balance on {acct}, cheers."}
+{"family": "account_set_opening", "group": "A", "register": "regional", "text": "Kindly fix {acct}'s starting balance at {amt} from {date}."}
+{"family": "account_set_opening", "group": "B1", "register": "terse", "text": "set start {acct} {amt}"}
+{"family": "account_set_opening", "group": "B1", "register": "plain", "text": "Assign {amt} as the initial balance for {acct}."}
+{"family": "account_set_opening", "group": "B1", "register": "conversational", "text": "Pulled up the first page of {acct} statements from {date}, set its opening balance to {amt}."}
+{"family": "account_set_opening", "group": "B1", "register": "indirect", "text": "Would you mark {acct}'s opening balance owed as {amt}?"}
+{"family": "account_set_opening", "group": "B1", "register": "implicit", "text": "{acct} opened with a balance of {amt}"}
+{"family": "account_set_opening", "group": "B1", "register": "regional", "text": "Stick {amt} in as {acct}'s opening figure, mate."}
+{"family": "account_set_opening", "group": "B2", "register": "terse", "text": "seed bal {acct} {amt}"}
+{"family": "account_set_opening", "group": "B2", "register": "plain", "text": "Adjust the opening amount on {acct} to {amt} dated {date}."}
+{"family": "account_set_opening", "group": "B2", "register": "conversational", "text": "Since I carried a balance into {acct} right away, set its opening owed figure to {amt}."}
+{"family": "account_set_opening", "group": "B2", "register": "indirect", "text": "Care to enter {amt} as the beginning balance for {acct}?"}
+{"family": "account_set_opening", "group": "B2", "register": "implicit", "text": "opening figure for {acct} reads {amt}"}
+{"family": "account_set_opening", "group": "B2", "register": "regional", "text": "Kindly set {acct}'s initial balance to {amt}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "terse", "text": "carry on {cat} {month}"}
+{"family": "budget_carry_toggle", "group": "A", "register": "terse", "text": "carry off {cat} {month}"}
+{"family": "budget_carry_toggle", "group": "A", "register": "terse", "text": "rollover on {cat} {month}"}
+{"family": "budget_carry_toggle", "group": "A", "register": "terse", "text": "no rollover {cat} {month}"}
+{"family": "budget_carry_toggle", "group": "A", "register": "terse", "text": "disable carry {cat} {month}"}
+{"family": "budget_carry_toggle", "group": "A", "register": "plain", "text": "Turn on budget rollover for {cat} in {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "plain", "text": "Turn off rollover for {cat} in {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "plain", "text": "Enable carry-over on my {cat} budget for {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "plain", "text": "Disable carry-over for the {cat} budget in {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "plain", "text": "Let unused {cat} budget roll forward in {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "plain", "text": "Stop carrying unused {cat} budget forward in {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "plain", "text": "Allow {cat} leftover funds to carry into {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "plain", "text": "Switch off {cat} carry-over starting {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "conversational", "text": "I want leftover money to roll over next period, enable carry for {cat} in {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "conversational", "text": "No need to stack leftovers here anymore, disable carry for {cat} in {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "conversational", "text": "My {cat} spending is lumpy across seasons, keep rollover on for {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "conversational", "text": "Want {cat} to reset cleanly every cycle, turn off carry for {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "conversational", "text": "Don't wipe my {cat} surplus yet, turn carry on for {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "conversational", "text": "Better if unused {cat} money expires monthly, turn rollover off for {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "conversational", "text": "Leave the dollar cap alone, just switch on rollover for {cat} in {month}."}
+{"family": "budget_carry_toggle", "group": "A", "register": "indirect", "text": "Could you enable rollover for {cat} in {month}?"}
+{"family": "budget_carry_toggle", "group": "A", "register": "indirect", "text": "Mind disabling rollover on {cat} for {month}?"}
+{"family": "budget_carry_toggle", "group": "A", "register": "indirect", "text": "Any chance we can carry leftover {cat} funds in {month}?"}
+{"family": "budget_carry_toggle", "group": "A", "register": "indirect", "text": "Should we stop rolling over {cat} for {month}?"}
+{"family": "budget_carry_toggle", "group": "A", "register": "indirect", "text": "How about turning carry-over on for {cat} in {month}?"}
+{"family": "budget_carry_toggle", "group": "A", "register": "implicit", "text": "{cat} surplus should roll forward in {month}"}
+{"family": "budget_carry_toggle", "group": "A", "register": "implicit", "text": "clear rollover flag on {cat} for {month}"}
+{"family": "budget_carry_toggle", "group": "A", "register": "implicit", "text": "allow carry-over on {cat} ({month})"}
+{"family": "budget_carry_toggle", "group": "A", "register": "regional", "text": "Keep {cat} rolling over for {month}, cheers."}
+{"family": "budget_carry_toggle", "group": "A", "register": "regional", "text": "Kindly turn off {cat} rollover for {month}."}
+{"family": "budget_carry_toggle", "group": "B1", "register": "terse", "text": "rollover off {cat} {month}"}
+{"family": "budget_carry_toggle", "group": "B1", "register": "plain", "text": "Activate carry-over for {cat} during {month}."}
+{"family": "budget_carry_toggle", "group": "B1", "register": "conversational", "text": "Keep the same cap, just switch off carry-over on {cat} in {month}."}
+{"family": "budget_carry_toggle", "group": "B1", "register": "indirect", "text": "Would you turn rollover on for {cat} in {month}?"}
+{"family": "budget_carry_toggle", "group": "B1", "register": "implicit", "text": "stop {cat} rollover from {month}"}
+{"family": "budget_carry_toggle", "group": "B1", "register": "regional", "text": "Switch {cat} carry on for {month}, ta."}
+{"family": "budget_carry_toggle", "group": "B2", "register": "terse", "text": "enable carry {cat} {month}"}
+{"family": "budget_carry_toggle", "group": "B2", "register": "plain", "text": "Deactivate budget rollover on {cat} for {month}."}
+{"family": "budget_carry_toggle", "group": "B2", "register": "conversational", "text": "Rather than zeroing out leftovers, let {cat} carry forward in {month}."}
+{"family": "budget_carry_toggle", "group": "B2", "register": "indirect", "text": "Care to disable carry-over for {cat} in {month}?"}
+{"family": "budget_carry_toggle", "group": "B2", "register": "implicit", "text": "{cat} rollover stays enabled in {month}"}
+{"family": "budget_carry_toggle", "group": "B2", "register": "regional", "text": "Switch off carry-over on {cat} for {month}, mate."}
+{"family": "checkpoint_record", "group": "A", "register": "terse", "text": "checkpoint {acct} {amt}"}
+{"family": "checkpoint_record", "group": "A", "register": "terse", "text": "reconcile {acct} {amt}"}
+{"family": "checkpoint_record", "group": "A", "register": "terse", "text": "snapshot {acct} {amt} {when}"}
+{"family": "checkpoint_record", "group": "A", "register": "terse", "text": "{acct} actual {amt}"}
+{"family": "checkpoint_record", "group": "A", "register": "terse", "text": "balance check {acct} {amt}"}
+{"family": "checkpoint_record", "group": "A", "register": "plain", "text": "Record a balance checkpoint of {amt} for {acct}."}
+{"family": "checkpoint_record", "group": "A", "register": "plain", "text": "Log {amt} as the reconciled balance for {acct} on {when}."}
+{"family": "checkpoint_record", "group": "A", "register": "plain", "text": "Save a balance snapshot of {amt} on {acct}."}
+{"family": "checkpoint_record", "group": "A", "register": "plain", "text": "Reconcile {acct} to {amt} as of {when}."}
+{"family": "checkpoint_record", "group": "A", "register": "plain", "text": "Mark {acct}'s verified balance as {amt}."}
+{"family": "checkpoint_record", "group": "A", "register": "plain", "text": "Add a checkpoint on {acct} showing {amt} on {when}."}
+{"family": "checkpoint_record", "group": "A", "register": "plain", "text": "Record {acct}'s true balance of {amt}."}
+{"family": "checkpoint_record", "group": "A", "register": "plain", "text": "Note a closing balance checkpoint of {amt} for {acct}."}
+{"family": "checkpoint_record", "group": "A", "register": "conversational", "text": "Just glanced at my bank app and {acct} really holds {amt}, log a checkpoint."}
+{"family": "checkpoint_record", "group": "A", "register": "conversational", "text": "Wrapping up monthly reconciliation for {when}, save a snapshot of {amt} on {acct}."}
+{"family": "checkpoint_record", "group": "A", "register": "conversational", "text": "Not changing the opening figure — record today's {acct} checkpoint at {amt}."}
+{"family": "checkpoint_record", "group": "A", "register": "conversational", "text": "Counted the notes in {acct} and got {amt}, save that balance checkpoint."}
+{"family": "checkpoint_record", "group": "A", "register": "conversational", "text": "My statement on {when} shows {acct} ending at {amt}, jot down a checkpoint."}
+{"family": "checkpoint_record", "group": "A", "register": "conversational", "text": "Want to anchor my numbers from here on, reconcile {acct} to {amt}."}
+{"family": "checkpoint_record", "group": "A", "register": "conversational", "text": "Verified my wallet balance for {when}: {acct} sits at {amt}, checkpoint it."}
+{"family": "checkpoint_record", "group": "A", "register": "indirect", "text": "Could you log a checkpoint of {amt} for {acct}?"}
+{"family": "checkpoint_record", "group": "A", "register": "indirect", "text": "Mind recording a balance snapshot of {amt} on {acct}?"}
+{"family": "checkpoint_record", "group": "A", "register": "indirect", "text": "Any chance we can reconcile {acct} at {amt} for {when}?"}
+{"family": "checkpoint_record", "group": "A", "register": "indirect", "text": "Think we should checkpoint {acct} at {amt}?"}
+{"family": "checkpoint_record", "group": "A", "register": "indirect", "text": "How about saving {amt} as {acct}'s verified balance?"}
+{"family": "checkpoint_record", "group": "A", "register": "implicit", "text": "{acct} stood at {amt} on {when}"}
+{"family": "checkpoint_record", "group": "A", "register": "implicit", "text": "verified balance for {acct} is {amt}"}
+{"family": "checkpoint_record", "group": "A", "register": "implicit", "text": "closing checkpoint {acct}: {amt}"}
+{"family": "checkpoint_record", "group": "A", "register": "regional", "text": "Log {amt} as a checkpoint on {acct}, cheers."}
+{"family": "checkpoint_record", "group": "A", "register": "regional", "text": "Kindly reconcile {acct} to {amt} for {when}."}
+{"family": "checkpoint_record", "group": "B1", "register": "terse", "text": "bal snap {acct} {amt}"}
+{"family": "checkpoint_record", "group": "B1", "register": "plain", "text": "Enter a reconciliation checkpoint of {amt} on {acct}."}
+{"family": "checkpoint_record", "group": "B1", "register": "conversational", "text": "Checked the paper statement for {when}, {acct} closed right at {amt} — log a checkpoint."}
+{"family": "checkpoint_record", "group": "B1", "register": "indirect", "text": "Would you save a balance checkpoint on {acct} at {amt}?"}
+{"family": "checkpoint_record", "group": "B1", "register": "implicit", "text": "{acct} really totals {amt} on {when}"}
+{"family": "checkpoint_record", "group": "B1", "register": "regional", "text": "Mark {acct} reconciled at {amt}, ta."}
+{"family": "checkpoint_record", "group": "B2", "register": "terse", "text": "rec {acct} = {amt}"}
+{"family": "checkpoint_record", "group": "B2", "register": "plain", "text": "Post a balance checkpoint of {amt} against {acct} dated {when}."}
+{"family": "checkpoint_record", "group": "B2", "register": "conversational", "text": "Everything matches the bank screen now, anchor {acct} with a {amt} checkpoint."}
+{"family": "checkpoint_record", "group": "B2", "register": "indirect", "text": "Care to record {amt} as a snapshot for {acct}?"}
+{"family": "checkpoint_record", "group": "B2", "register": "implicit", "text": "statement closing on {acct}: {amt}"}
+{"family": "checkpoint_record", "group": "B2", "register": "regional", "text": "Save {acct}'s actual balance as {amt}, mate."}
+{"family": "rule_add", "group": "A", "register": "terse", "text": "rule contains {pattern} -> {cat}"}
+{"family": "rule_add", "group": "A", "register": "terse", "text": "rule exact {pattern} -> {cat}"}
+{"family": "rule_add", "group": "A", "register": "terse", "text": "rule regex {pattern} -> {cat}"}
+{"family": "rule_add", "group": "A", "register": "terse", "text": "auto-tag {pattern} {cat}"}
+{"family": "rule_add", "group": "A", "register": "terse", "text": "rule {pattern} on {acct} -> {cat}"}
+{"family": "rule_add", "group": "A", "register": "plain", "text": "Add a rule that puts charges containing {pattern} into {cat}."}
+{"family": "rule_add", "group": "A", "register": "plain", "text": "Create an exact rule matching {pattern} to {cat}."}
+{"family": "rule_add", "group": "A", "register": "plain", "text": "Add a regex rule matching {pattern} into {cat}."}
+{"family": "rule_add", "group": "A", "register": "plain", "text": "Auto-categorize merchants containing {pattern} as {cat}."}
+{"family": "rule_add", "group": "A", "register": "plain", "text": "Make a rule for {acct}: containing {pattern} goes to {cat}."}
+{"family": "rule_add", "group": "A", "register": "plain", "text": "Set up a rule where exact text {pattern} maps to {cat}."}
+{"family": "rule_add", "group": "A", "register": "plain", "text": "Whenever a payment includes {pattern}, assign it to {cat}."}
+{"family": "rule_add", "group": "A", "register": "plain", "text": "Create a pattern rule for {pattern} filing under {cat}."}
+{"family": "rule_add", "group": "A", "register": "conversational", "text": "Tired of sorting these by hand every week, add a rule so anything containing {pattern} gets {cat}."}
+{"family": "rule_add", "group": "A", "register": "conversational", "text": "Only when the merchant name is exact {pattern}, send it automatically to {cat}."}
+{"family": "rule_add", "group": "A", "register": "conversational", "text": "For transactions coming off {acct}, make a rule containing {pattern} for {cat}."}
+{"family": "rule_add", "group": "A", "register": "conversational", "text": "Use a regex pattern {pattern} so future charges automatically file into {cat}."}
+{"family": "rule_add", "group": "A", "register": "conversational", "text": "Every time {pattern} shows up on my feed, categorize it automatically under {cat}."}
+{"family": "rule_add", "group": "A", "register": "conversational", "text": "Set up a standing auto-tag rule: anything containing {pattern} belongs in {cat}."}
+{"family": "rule_add", "group": "A", "register": "conversational", "text": "I want my ledger to handle {pattern} itself with an exact rule into {cat}."}
+{"family": "rule_add", "group": "A", "register": "indirect", "text": "Could you create a rule containing {pattern} for {cat}?"}
+{"family": "rule_add", "group": "A", "register": "indirect", "text": "Mind adding an exact rule that files {pattern} as {cat}?"}
+{"family": "rule_add", "group": "A", "register": "indirect", "text": "Any chance we can auto-sort {pattern} into {cat} on {acct}?"}
+{"family": "rule_add", "group": "A", "register": "indirect", "text": "Think we should set a regex rule for {pattern} under {cat}?"}
+{"family": "rule_add", "group": "A", "register": "indirect", "text": "How about automatically tagging anything containing {pattern} as {cat}?"}
+{"family": "rule_add", "group": "A", "register": "implicit", "text": "always file {pattern} under {cat}"}
+{"family": "rule_add", "group": "A", "register": "implicit", "text": "future {pattern} charges belong in {cat}"}
+{"family": "rule_add", "group": "A", "register": "implicit", "text": "new rule on {acct}: {pattern} means {cat}"}
+{"family": "rule_add", "group": "A", "register": "regional", "text": "Stick a rule in so anything containing {pattern} lands in {cat}, cheers."}
+{"family": "rule_add", "group": "A", "register": "regional", "text": "Kindly add an exact rule mapping {pattern} to {cat}."}
+{"family": "rule_add", "group": "B1", "register": "terse", "text": "new rule {pattern} => {cat}"}
+{"family": "rule_add", "group": "B1", "register": "plain", "text": "Save a merchant rule containing {pattern} assigned to {cat}."}
+{"family": "rule_add", "group": "B1", "register": "conversational", "text": "When a charge on {acct} includes {pattern}, route it automatically to {cat} via a new rule."}
+{"family": "rule_add", "group": "B1", "register": "indirect", "text": "Would you add a pattern rule matching {pattern} into {cat}?"}
+{"family": "rule_add", "group": "B1", "register": "implicit", "text": "exact match {pattern} should auto-categorize to {cat}"}
+{"family": "rule_add", "group": "B1", "register": "regional", "text": "Pop a rule in for {pattern} going to {cat}, ta."}
+{"family": "rule_add", "group": "B2", "register": "terse", "text": "add rule: {pattern} = {cat}"}
+{"family": "rule_add", "group": "B2", "register": "plain", "text": "Register an auto-tag rule containing {pattern} under {cat}."}
+{"family": "rule_add", "group": "B2", "register": "conversational", "text": "Save me fixing these next month by setting a regex rule for {pattern} into {cat}."}
+{"family": "rule_add", "group": "B2", "register": "indirect", "text": "Care to create an exact rule for {pattern} into {cat}?"}
+{"family": "rule_add", "group": "B2", "register": "implicit", "text": "route {pattern} on {acct} straight into {cat}"}
+{"family": "rule_add", "group": "B2", "register": "regional", "text": "Kindly configure a rule filing {pattern} as {cat}."}
+{"family": "rule_edit", "group": "A", "register": "terse", "text": "disable rule {rule}"}
+{"family": "rule_edit", "group": "A", "register": "terse", "text": "enable rule {rule}"}
+{"family": "rule_edit", "group": "A", "register": "terse", "text": "pause rule {rule}"}
+{"family": "rule_edit", "group": "A", "register": "terse", "text": "rule {rule} -> {cat}"}
+{"family": "rule_edit", "group": "A", "register": "terse", "text": "edit rule {rule} {cat}"}
+{"family": "rule_edit", "group": "A", "register": "plain", "text": "Turn off the {rule} rule."}
+{"family": "rule_edit", "group": "A", "register": "plain", "text": "Turn on the {rule} rule again."}
+{"family": "rule_edit", "group": "A", "register": "plain", "text": "Change the {rule} rule to file under {cat}."}
+{"family": "rule_edit", "group": "A", "register": "plain", "text": "Pause auto-tagging rule {rule} for now."}
+{"family": "rule_edit", "group": "A", "register": "plain", "text": "Resume the {rule} rule."}
+{"family": "rule_edit", "group": "A", "register": "plain", "text": "Update rule {rule} so it assigns {cat}."}
+{"family": "rule_edit", "group": "A", "register": "plain", "text": "Switch the category on rule {rule} to {cat}."}
+{"family": "rule_edit", "group": "A", "register": "plain", "text": "Disable rule {rule} without deleting it."}
+{"family": "rule_edit", "group": "A", "register": "conversational", "text": "That {rule} rule keeps tagging things wrong, disable it for now."}
+{"family": "rule_edit", "group": "A", "register": "conversational", "text": "Ready to use automatic sorting again, re-enable my {rule} rule."}
+{"family": "rule_edit", "group": "A", "register": "conversational", "text": "Instead of its old bucket, edit the {rule} rule to point to {cat}."}
+{"family": "rule_edit", "group": "A", "register": "conversational", "text": "Don't delete it yet, just pause rule {rule} while I check last month."}
+{"family": "rule_edit", "group": "A", "register": "conversational", "text": "My budget changed recently, redirect the {rule} rule over to {cat}."}
+{"family": "rule_edit", "group": "A", "register": "conversational", "text": "Turns out I still want {rule} active, enable that rule please."}
+{"family": "rule_edit", "group": "A", "register": "conversational", "text": "Adjust the existing {rule} rule so new matches go into {cat}."}
+{"family": "rule_edit", "group": "A", "register": "indirect", "text": "Could you disable the {rule} rule?"}
+{"family": "rule_edit", "group": "A", "register": "indirect", "text": "Mind enabling the {rule} rule?"}
+{"family": "rule_edit", "group": "A", "register": "indirect", "text": "Any chance we can change rule {rule} to {cat}?"}
+{"family": "rule_edit", "group": "A", "register": "indirect", "text": "Think we should pause rule {rule} right now?"}
+{"family": "rule_edit", "group": "A", "register": "indirect", "text": "How about updating rule {rule} to map to {cat}?"}
+{"family": "rule_edit", "group": "A", "register": "implicit", "text": "deactivate the {rule} rule"}
+{"family": "rule_edit", "group": "A", "register": "implicit", "text": "rule {rule} belongs in {cat} now"}
+{"family": "rule_edit", "group": "A", "register": "implicit", "text": "bring rule {rule} back active"}
+{"family": "rule_edit", "group": "A", "register": "regional", "text": "Switch rule {rule} off for now, cheers."}
+{"family": "rule_edit", "group": "A", "register": "regional", "text": "Kindly change rule {rule} over to {cat}."}
+{"family": "rule_edit", "group": "B1", "register": "terse", "text": "resume rule {rule}"}
+{"family": "rule_edit", "group": "B1", "register": "plain", "text": "Modify rule {rule} to target {cat}."}
+{"family": "rule_edit", "group": "B1", "register": "conversational", "text": "Stop deleting my rules — just turn off {rule} temporarily."}
+{"family": "rule_edit", "group": "B1", "register": "indirect", "text": "Would you re-enable rule {rule}?"}
+{"family": "rule_edit", "group": "B1", "register": "implicit", "text": "point the {rule} rule toward {cat}"}
+{"family": "rule_edit", "group": "B1", "register": "regional", "text": "Pause the {rule} rule for us, mate."}
+{"family": "rule_edit", "group": "B2", "register": "terse", "text": "mute rule {rule}"}
+{"family": "rule_edit", "group": "B2", "register": "plain", "text": "Alter rule {rule} so matched payments get {cat}."}
+{"family": "rule_edit", "group": "B2", "register": "conversational", "text": "I accidentally left {rule} off, switch that rule back on."}
+{"family": "rule_edit", "group": "B2", "register": "indirect", "text": "Care to disable rule {rule}?"}
+{"family": "rule_edit", "group": "B2", "register": "implicit", "text": "move rule {rule} destination to {cat}"}
+{"family": "rule_edit", "group": "B2", "register": "regional", "text": "Kindly reactivate the {rule} rule."}
+{"family": "rule_delete", "group": "A", "register": "terse", "text": "delete rule {rule}"}
+{"family": "rule_delete", "group": "A", "register": "terse", "text": "remove rule {rule}"}
+{"family": "rule_delete", "group": "A", "register": "terse", "text": "drop rule {rule}"}
+{"family": "rule_delete", "group": "A", "register": "terse", "text": "rm rule {rule}"}
+{"family": "rule_delete", "group": "A", "register": "terse", "text": "scrap rule {rule}"}
+{"family": "rule_delete", "group": "A", "register": "plain", "text": "Delete the {rule} rule."}
+{"family": "rule_delete", "group": "A", "register": "plain", "text": "Remove the auto-tag rule for {rule}."}
+{"family": "rule_delete", "group": "A", "register": "plain", "text": "Erase rule {rule} from my rules."}
+{"family": "rule_delete", "group": "A", "register": "plain", "text": "Drop the {rule} categorization rule permanently."}
+{"family": "rule_delete", "group": "A", "register": "plain", "text": "Get rid of the {rule} rule."}
+{"family": "rule_delete", "group": "A", "register": "plain", "text": "Clear out rule {rule} from my money settings."}
+{"family": "rule_delete", "group": "A", "register": "plain", "text": "Remove the {rule} merchant rule."}
+{"family": "rule_delete", "group": "A", "register": "plain", "text": "Trash the {rule} auto-categorization rule."}
+{"family": "rule_delete", "group": "A", "register": "conversational", "text": "I never shop there anymore, go ahead and delete the {rule} rule."}
+{"family": "rule_delete", "group": "A", "register": "conversational", "text": "Don't just pause it — wipe out the {rule} rule for good."}
+{"family": "rule_delete", "group": "A", "register": "conversational", "text": "Tidying up my old automation playbook, drop the {rule} rule completely."}
+{"family": "rule_delete", "group": "A", "register": "conversational", "text": "That {rule} mapping is obsolete now, remove it from my rule list."}
+{"family": "rule_delete", "group": "A", "register": "conversational", "text": "I replaced it with a better setup, erase the {rule} rule."}
+{"family": "rule_delete", "group": "A", "register": "conversational", "text": "Before anything else gets auto-tagged wrongly, delete rule {rule}."}
+{"family": "rule_delete", "group": "A", "register": "conversational", "text": "Cleaning house on old rules today, scrap the {rule} rule."}
+{"family": "rule_delete", "group": "A", "register": "indirect", "text": "Could you delete rule {rule}?"}
+{"family": "rule_delete", "group": "A", "register": "indirect", "text": "Mind removing the {rule} rule for me?"}
+{"family": "rule_delete", "group": "A", "register": "indirect", "text": "Any chance we can drop rule {rule}?"}
+{"family": "rule_delete", "group": "A", "register": "indirect", "text": "Think you could scrap the {rule} rule?"}
+{"family": "rule_delete", "group": "A", "register": "indirect", "text": "How about deleting the {rule} categorization rule?"}
+{"family": "rule_delete", "group": "A", "register": "implicit", "text": "no longer need the {rule} rule"}
+{"family": "rule_delete", "group": "A", "register": "implicit", "text": "done with rule {rule} forever"}
+{"family": "rule_delete", "group": "A", "register": "implicit", "text": "{rule} auto-tag rule should go"}
+{"family": "rule_delete", "group": "A", "register": "regional", "text": "Bin the {rule} rule straightaway, cheers."}
+{"family": "rule_delete", "group": "A", "register": "regional", "text": "Kindly remove rule {rule}."}
+{"family": "rule_delete", "group": "B1", "register": "terse", "text": "erase rule {rule}"}
+{"family": "rule_delete", "group": "B1", "register": "plain", "text": "Discard the {rule} categorization rule."}
+{"family": "rule_delete", "group": "B1", "register": "conversational", "text": "Cleaning out stale merchant rules, remove {rule} completely."}
+{"family": "rule_delete", "group": "B1", "register": "indirect", "text": "Would you erase rule {rule}?"}
+{"family": "rule_delete", "group": "B1", "register": "implicit", "text": "tired of the {rule} rule sitting around"}
+{"family": "rule_delete", "group": "B1", "register": "regional", "text": "Chuck out the {rule} rule, ta."}
+{"family": "rule_delete", "group": "B2", "register": "terse", "text": "kill rule {rule}"}
+{"family": "rule_delete", "group": "B2", "register": "plain", "text": "Delete the saved merchant rule {rule}."}
+{"family": "rule_delete", "group": "B2", "register": "conversational", "text": "Rather than disabling it, remove the {rule} rule entirely."}
+{"family": "rule_delete", "group": "B2", "register": "indirect", "text": "Care to clear out rule {rule}?"}
+{"family": "rule_delete", "group": "B2", "register": "implicit", "text": "scrap my obsolete {rule} rule"}
+{"family": "rule_delete", "group": "B2", "register": "regional", "text": "Kindly get rid of rule {rule}."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "terse", "text": "unlink {xfer}"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "terse", "text": "unlink transfer {xfer}"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "terse", "text": "break transfer {xfer}"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "terse", "text": "unpair {xfer}"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "terse", "text": "detach transfer {xfer}"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "plain", "text": "Unlink the transfer {xfer}."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "plain", "text": "Disconnect {xfer} from its paired transfer leg."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "plain", "text": "Break the transfer link on {xfer}."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "plain", "text": "Unpair {xfer} so it counts as a normal entry."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "plain", "text": "Remove the transfer pairing from {xfer}."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "plain", "text": "Separate {xfer} from the matched transfer."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "plain", "text": "Undo the transfer link for {xfer}."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "plain", "text": "Split apart the linked transfer {xfer}."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "conversational", "text": "I linked the wrong pair earlier, unlink {xfer} so I can re-check both entries."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "conversational", "text": "That {xfer} entry isn't actually a transfer match, break the link right now."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "conversational", "text": "Fixing a mismatch in my ledger — disconnect {xfer} from its counterpart."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "conversational", "text": "Before balancing my savings account, unpair the {xfer} transfer."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "conversational", "text": "Oh, {xfer} got paired by mistake, unlink that transfer leg."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "conversational", "text": "Want both sides showing independently again, unlink {xfer}."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "conversational", "text": "Checking my cash flow today, go ahead and detach the transfer link on {xfer}."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "indirect", "text": "Could you unlink transfer {xfer}?"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "indirect", "text": "Mind breaking the pairing on {xfer}?"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "indirect", "text": "Any chance we can unpair {xfer}?"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "indirect", "text": "Think you could detach {xfer} from its transfer match?"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "indirect", "text": "How about undoing the transfer link on {xfer}?"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "implicit", "text": "{xfer} shouldn't be paired as a transfer"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "implicit", "text": "transfer link on {xfer} is wrong"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "implicit", "text": "treat {xfer} as unlinked again"}
+{"family": "txn_unlink_transfer", "group": "A", "register": "regional", "text": "Unpair that {xfer} transfer for us, cheers."}
+{"family": "txn_unlink_transfer", "group": "A", "register": "regional", "text": "Kindly unlink {xfer}."}
+{"family": "txn_unlink_transfer", "group": "B1", "register": "terse", "text": "delink {xfer}"}
+{"family": "txn_unlink_transfer", "group": "B1", "register": "plain", "text": "Clear the paired transfer status on {xfer}."}
+{"family": "txn_unlink_transfer", "group": "B1", "register": "conversational", "text": "Accidentally joined {xfer} as a transfer, break them apart please."}
+{"family": "txn_unlink_transfer", "group": "B1", "register": "indirect", "text": "Would you disconnect the transfer link on {xfer}?"}
+{"family": "txn_unlink_transfer", "group": "B1", "register": "implicit", "text": "{xfer} needs its transfer match removed"}
+{"family": "txn_unlink_transfer", "group": "B1", "register": "regional", "text": "Undo the link on {xfer}, mate."}
+{"family": "txn_unlink_transfer", "group": "B2", "register": "terse", "text": "cut transfer {xfer}"}
+{"family": "txn_unlink_transfer", "group": "B2", "register": "plain", "text": "Unlink the matched transfer record {xfer}."}
+{"family": "txn_unlink_transfer", "group": "B2", "register": "conversational", "text": "Checking my statements, {xfer} was paired to the wrong side — unlink it."}
+{"family": "txn_unlink_transfer", "group": "B2", "register": "indirect", "text": "Care to unpair the {xfer} entry?"}
+{"family": "txn_unlink_transfer", "group": "B2", "register": "implicit", "text": "separate {xfer} back into standalone rows"}
+{"family": "txn_unlink_transfer", "group": "B2", "register": "regional", "text": "Kindly detach the {xfer} transfer link."}
+{"family": "album_set_cover", "group": "A", "register": "terse", "text": "cover {album}: {photo}"}
+{"family": "album_set_cover", "group": "A", "register": "terse", "text": "set cover {photo} on {album}"}
+{"family": "album_set_cover", "group": "A", "register": "terse", "text": "{album} cover = {photo}"}
+{"family": "album_set_cover", "group": "A", "register": "terse", "text": "album cover {album} {photo}"}
+{"family": "album_set_cover", "group": "A", "register": "terse", "text": "use {photo} cover {album}"}
+{"family": "album_set_cover", "group": "A", "register": "plain", "text": "Set {photo} as the cover photo for {album}."}
+{"family": "album_set_cover", "group": "A", "register": "plain", "text": "Change the cover image of {album} to {photo}."}
+{"family": "album_set_cover", "group": "A", "register": "plain", "text": "Use {photo} for the {album} album cover."}
+{"family": "album_set_cover", "group": "A", "register": "plain", "text": "Make {photo} the thumbnail for {album}."}
+{"family": "album_set_cover", "group": "A", "register": "plain", "text": "Update {album}'s cover photo to {photo}."}
+{"family": "album_set_cover", "group": "A", "register": "plain", "text": "Pick {photo} to represent the {album} album."}
+{"family": "album_set_cover", "group": "A", "register": "plain", "text": "Switch the cover on {album} over to {photo}."}
+{"family": "album_set_cover", "group": "A", "register": "plain", "text": "Assign {photo} as the cover for {album}."}
+{"family": "album_set_cover", "group": "A", "register": "conversational", "text": "That shot looks way nicer up front, use {photo} as the cover for {album}."}
+{"family": "album_set_cover", "group": "A", "register": "conversational", "text": "Tired of seeing the blurry default tile, swap {album}'s cover to {photo}."}
+{"family": "album_set_cover", "group": "A", "register": "conversational", "text": "Scrolling through {album}, {photo} captures the mood best — make it the cover."}
+{"family": "album_set_cover", "group": "A", "register": "conversational", "text": "Leave all the pictures inside {album} alone, just change its cover to {photo}."}
+{"family": "album_set_cover", "group": "A", "register": "conversational", "text": "When I browse my gallery grid, I want {photo} showing on the {album} cover."}
+{"family": "album_set_cover", "group": "A", "register": "conversational", "text": "Before sharing the highlights, set {photo} as the front cover of {album}."}
+{"family": "album_set_cover", "group": "A", "register": "conversational", "text": "Actually, {photo} deserves the spotlight on the {album} album cover."}
+{"family": "album_set_cover", "group": "A", "register": "indirect", "text": "Could you make {photo} the cover of {album}?"}
+{"family": "album_set_cover", "group": "A", "register": "indirect", "text": "Mind setting {album}'s cover image to {photo}?"}
+{"family": "album_set_cover", "group": "A", "register": "indirect", "text": "Any chance {photo} can be the cover for {album}?"}
+{"family": "album_set_cover", "group": "A", "register": "indirect", "text": "Think we can swap {album}'s front picture to {photo}?"}
+{"family": "album_set_cover", "group": "A", "register": "indirect", "text": "How about using {photo} as the {album} cover?"}
+{"family": "album_set_cover", "group": "A", "register": "implicit", "text": "{photo} belongs on the front of {album}"}
+{"family": "album_set_cover", "group": "A", "register": "implicit", "text": "want {photo} as {album}'s thumbnail"}
+{"family": "album_set_cover", "group": "A", "register": "implicit", "text": "new cover image for {album}: {photo}"}
+{"family": "album_set_cover", "group": "A", "register": "regional", "text": "Pop {photo} on the cover of {album}, cheers."}
+{"family": "album_set_cover", "group": "A", "register": "regional", "text": "Kindly set {album}'s cover to {photo}."}
+{"family": "album_set_cover", "group": "B1", "register": "terse", "text": "front shot {album} {photo}"}
+{"family": "album_set_cover", "group": "B1", "register": "plain", "text": "Replace {album}'s cover picture with {photo}."}
+{"family": "album_set_cover", "group": "B1", "register": "conversational", "text": "Just tidying my gallery covers, pick {photo} to front {album}."}
+{"family": "album_set_cover", "group": "B1", "register": "indirect", "text": "Would you use {photo} for {album}'s album cover?"}
+{"family": "album_set_cover", "group": "B1", "register": "implicit", "text": "feature {photo} on the {album} cover"}
+{"family": "album_set_cover", "group": "B1", "register": "regional", "text": "Stick {photo} as the {album} cover, ta."}
+{"family": "album_set_cover", "group": "B2", "register": "terse", "text": "cover img {album} -> {photo}"}
+{"family": "album_set_cover", "group": "B2", "register": "plain", "text": "Designate {photo} as the album cover for {album}."}
+{"family": "album_set_cover", "group": "B2", "register": "conversational", "text": "That frame summarizes the whole trip, place {photo} as the cover of {album}."}
+{"family": "album_set_cover", "group": "B2", "register": "indirect", "text": "Care to assign {photo} as {album}'s cover?"}
+{"family": "album_set_cover", "group": "B2", "register": "implicit", "text": "{album} tile should display {photo}"}
+{"family": "album_set_cover", "group": "B2", "register": "regional", "text": "Make {photo} the front photo of {album}, mate."}
+{"family": "entity_purge", "group": "A", "register": "terse", "text": "purge {item_ref}"}
+{"family": "entity_purge", "group": "A", "register": "terse", "text": "delete forever {item_ref}"}
+{"family": "entity_purge", "group": "A", "register": "terse", "text": "shred {item_ref}"}
+{"family": "entity_purge", "group": "A", "register": "terse", "text": "wipe permanently {item_ref}"}
+{"family": "entity_purge", "group": "A", "register": "terse", "text": "erase forever {item_ref}"}
+{"family": "entity_purge", "group": "A", "register": "plain", "text": "Permanently delete {item_ref} from trash."}
+{"family": "entity_purge", "group": "A", "register": "plain", "text": "Purge {item_ref} permanently."}
+{"family": "entity_purge", "group": "A", "register": "plain", "text": "Erase {item_ref} for good."}
+{"family": "entity_purge", "group": "A", "register": "plain", "text": "Wipe {item_ref} out of the trash bin."}
+{"family": "entity_purge", "group": "A", "register": "plain", "text": "Delete {item_ref} permanently with no recovery."}
+{"family": "entity_purge", "group": "A", "register": "plain", "text": "Remove {item_ref} forever from the vault."}
+{"family": "entity_purge", "group": "A", "register": "plain", "text": "Clear {item_ref} out of trash permanently."}
+{"family": "entity_purge", "group": "A", "register": "plain", "text": "Expunge the trashed item {item_ref}."}
+{"family": "entity_purge", "group": "A", "register": "conversational", "text": "I already checked it twice in trash, go ahead and purge {item_ref} permanently."}
+{"family": "entity_purge", "group": "A", "register": "conversational", "text": "Only {item_ref}, not the whole bin — delete it forever."}
+{"family": "entity_purge", "group": "A", "register": "conversational", "text": "No chance I'll restore {item_ref}, shred it out of my trash."}
+{"family": "entity_purge", "group": "A", "register": "conversational", "text": "Clearing out that single discarded entry right now, erase {item_ref} for good."}
+{"family": "entity_purge", "group": "A", "register": "conversational", "text": "Leave everything else in trash alone, just wipe {item_ref} permanently."}
+{"family": "entity_purge", "group": "A", "register": "conversational", "text": "Make sure {item_ref} is completely gone from my trash bin."}
+{"family": "entity_purge", "group": "A", "register": "conversational", "text": "Freeing space up by getting rid of {item_ref} forever."}
+{"family": "entity_purge", "group": "A", "register": "indirect", "text": "Could you purge {item_ref} from trash?"}
+{"family": "entity_purge", "group": "A", "register": "indirect", "text": "Mind deleting {item_ref} permanently?"}
+{"family": "entity_purge", "group": "A", "register": "indirect", "text": "Any chance we can wipe {item_ref} for good?"}
+{"family": "entity_purge", "group": "A", "register": "indirect", "text": "Think you could shred {item_ref} out of the bin?"}
+{"family": "entity_purge", "group": "A", "register": "indirect", "text": "How about erasing {item_ref} permanently?"}
+{"family": "entity_purge", "group": "A", "register": "implicit", "text": "{item_ref} in trash can vanish forever"}
+{"family": "entity_purge", "group": "A", "register": "implicit", "text": "never need {item_ref} back from trash"}
+{"family": "entity_purge", "group": "A", "register": "implicit", "text": "permanent removal for {item_ref}"}
+{"family": "entity_purge", "group": "A", "register": "regional", "text": "Wipe {item_ref} from the bin for good, cheers."}
+{"family": "entity_purge", "group": "A", "register": "regional", "text": "Kindly purge {item_ref} permanently."}
+{"family": "entity_purge", "group": "B1", "register": "terse", "text": "nuke trashed {item_ref}"}
+{"family": "entity_purge", "group": "B1", "register": "plain", "text": "Completely remove {item_ref} from my trash."}
+{"family": "entity_purge", "group": "B1", "register": "conversational", "text": "Don't empty the whole bin — only purge the trashed {item_ref} forever."}
+{"family": "entity_purge", "group": "B1", "register": "indirect", "text": "Would you erase {item_ref} irreversibly?"}
+{"family": "entity_purge", "group": "B1", "register": "implicit", "text": "get {item_ref} permanently out of rubbish"}
+{"family": "entity_purge", "group": "B1", "register": "regional", "text": "Bin {item_ref} for good, mate."}
+{"family": "entity_purge", "group": "B2", "register": "terse", "text": "hard delete {item_ref}"}
+{"family": "entity_purge", "group": "B2", "register": "plain", "text": "Obliterate the discarded record {item_ref} permanently."}
+{"family": "entity_purge", "group": "B2", "register": "conversational", "text": "I reviewed the trashed copy of {item_ref}, erase it completely now."}
+{"family": "entity_purge", "group": "B2", "register": "indirect", "text": "Care to permanently destroy {item_ref}?"}
+{"family": "entity_purge", "group": "B2", "register": "implicit", "text": "zero reason to keep {item_ref} in trash"}
+{"family": "entity_purge", "group": "B2", "register": "regional", "text": "Kindly clear {item_ref} forever."}
+{"family": "event_respond", "group": "A", "register": "terse", "text": "accept {ev}"}
+{"family": "event_respond", "group": "A", "register": "terse", "text": "decline {ev}"}
+{"family": "event_respond", "group": "A", "register": "terse", "text": "tentative {ev}"}
+{"family": "event_respond", "group": "A", "register": "terse", "text": "rsvp yes {ev}"}
+{"family": "event_respond", "group": "A", "register": "terse", "text": "rsvp no {ev}"}
+{"family": "event_respond", "group": "A", "register": "plain", "text": "Accept the invite for {ev}."}
+{"family": "event_respond", "group": "A", "register": "plain", "text": "Decline the invite to {ev}."}
+{"family": "event_respond", "group": "A", "register": "plain", "text": "Mark my RSVP for {ev} as tentative."}
+{"family": "event_respond", "group": "A", "register": "plain", "text": "Mark {p} as accepted for {ev}."}
+{"family": "event_respond", "group": "A", "register": "plain", "text": "Mark {p} as declined on {ev}."}
+{"family": "event_respond", "group": "A", "register": "plain", "text": "Set my response on {ev} to maybe."}
+{"family": "event_respond", "group": "A", "register": "plain", "text": "Record that I'm going to {ev}."}
+{"family": "event_respond", "group": "A", "register": "plain", "text": "Record that I can't attend {ev}."}
+{"family": "event_respond", "group": "A", "register": "conversational", "text": "Checked my schedule and I'm free after all, accept {ev}."}
+{"family": "event_respond", "group": "A", "register": "conversational", "text": "That clashes with my afternoon train, decline {ev} for me."}
+{"family": "event_respond", "group": "A", "register": "conversational", "text": "Still waiting on travel confirmation, put me down as tentative for {ev}."}
+{"family": "event_respond", "group": "A", "register": "conversational", "text": "Just heard back from {p} — they confirmed yes, mark accepted on {ev}."}
+{"family": "event_respond", "group": "A", "register": "conversational", "text": "Oh, {p} sent a note saying maybe, set tentative on {ev}."}
+{"family": "event_respond", "group": "A", "register": "conversational", "text": "No need to cancel the whole event, just decline my RSVP for {ev}."}
+{"family": "event_respond", "group": "A", "register": "conversational", "text": "Count me in on {ev}, mark my invite accepted."}
+{"family": "event_respond", "group": "A", "register": "indirect", "text": "Could you RSVP yes to {ev}?"}
+{"family": "event_respond", "group": "A", "register": "indirect", "text": "Mind marking {ev} declined?"}
+{"family": "event_respond", "group": "A", "register": "indirect", "text": "Any chance we can set {ev} to tentative?"}
+{"family": "event_respond", "group": "A", "register": "indirect", "text": "Think you could record {p} as declined for {ev}?"}
+{"family": "event_respond", "group": "A", "register": "indirect", "text": "How about marking my response to {ev} accepted?"}
+{"family": "event_respond", "group": "A", "register": "implicit", "text": "I'll make it to {ev}"}
+{"family": "event_respond", "group": "A", "register": "implicit", "text": "can't make {ev} this time"}
+{"family": "event_respond", "group": "A", "register": "implicit", "text": "not sure about {ev} yet"}
+{"family": "event_respond", "group": "A", "register": "regional", "text": "Put me down as maybe for {ev}, cheers."}
+{"family": "event_respond", "group": "A", "register": "regional", "text": "Kindly accept the invitation for {ev}."}
+{"family": "event_respond", "group": "B1", "register": "terse", "text": "rsvp maybe {ev}"}
+{"family": "event_respond", "group": "B1", "register": "plain", "text": "Log {p}'s RSVP as accepted for {ev}."}
+{"family": "event_respond", "group": "B1", "register": "conversational", "text": "Something urgent popped up on my side, mark my invite declined for {ev}."}
+{"family": "event_respond", "group": "B1", "register": "indirect", "text": "Would you mark {ev} as tentative for me?"}
+{"family": "event_respond", "group": "B1", "register": "implicit", "text": "confirm attendance on {ev}"}
+{"family": "event_respond", "group": "B1", "register": "regional", "text": "Turn down the {ev} invite, ta."}
+{"family": "event_respond", "group": "B2", "register": "terse", "text": "going: {ev}"}
+{"family": "event_respond", "group": "B2", "register": "plain", "text": "Register a declined response for {ev}."}
+{"family": "event_respond", "group": "B2", "register": "conversational", "text": "Keep {ev} on the calendar, just update {p}'s RSVP to tentative."}
+{"family": "event_respond", "group": "B2", "register": "indirect", "text": "Care to accept the {ev} invite?"}
+{"family": "event_respond", "group": "B2", "register": "implicit", "text": "RSVP no for {p} on {ev}"}
+{"family": "event_respond", "group": "B2", "register": "regional", "text": "Kindly mark {ev} as maybe, mate."}
+{"family": "place_merge", "group": "A", "register": "terse", "text": "merge place {from} -> {into}"}
+{"family": "place_merge", "group": "A", "register": "terse", "text": "fold place {from} into {into}"}
+{"family": "place_merge", "group": "A", "register": "terse", "text": "dedupe place {from} {into}"}
+{"family": "place_merge", "group": "A", "register": "terse", "text": "keep place {into}, drop {from}"}
+{"family": "place_merge", "group": "A", "register": "terse", "text": "{from} place into {into}"}
+{"family": "place_merge", "group": "A", "register": "plain", "text": "Merge the place {from} into {into}."}
+{"family": "place_merge", "group": "A", "register": "plain", "text": "Combine duplicate places {from} and {into}, keeping {into}."}
+{"family": "place_merge", "group": "A", "register": "plain", "text": "Fold {from} into the saved place {into}."}
+{"family": "place_merge", "group": "A", "register": "plain", "text": "Consolidate place {from} under {into}."}
+{"family": "place_merge", "group": "A", "register": "plain", "text": "Absorb duplicate location {from} into {into}."}
+{"family": "place_merge", "group": "A", "register": "plain", "text": "Collapse the {from} pin into {into}."}
+{"family": "place_merge", "group": "A", "register": "plain", "text": "Merge location {from} and {into}, keep {into}."}
+{"family": "place_merge", "group": "A", "register": "plain", "text": "Keep {into} as the main location and merge {from} into it."}
+{"family": "place_merge", "group": "A", "register": "conversational", "text": "My map list has two pins for the same spot, merge {from} into {into}."}
+{"family": "place_merge", "group": "A", "register": "conversational", "text": "Those photos got split across two neighborhoods, fold {from} into {into}."}
+{"family": "place_merge", "group": "A", "register": "conversational", "text": "Doing a quick places cleanup, combine {from} and {into} while keeping {into}."}
+{"family": "place_merge", "group": "A", "register": "conversational", "text": "I want every visit grouped under {into}, so absorb the duplicate {from} pin."}
+{"family": "place_merge", "group": "A", "register": "conversational", "text": "The old {from} label is redundant now, merge it away into {into}."}
+{"family": "place_merge", "group": "A", "register": "conversational", "text": "Keep {into} intact and roll {from}'s history inside that place."}
+{"family": "place_merge", "group": "A", "register": "conversational", "text": "Stop showing both locations separately, unify {from} into {into}."}
+{"family": "place_merge", "group": "A", "register": "indirect", "text": "Could you merge the {from} place into {into}?"}
+{"family": "place_merge", "group": "A", "register": "indirect", "text": "Mind folding {from} into {into} on my places list?"}
+{"family": "place_merge", "group": "A", "register": "indirect", "text": "Any chance we can combine duplicate spots {from} and {into} keeping {into}?"}
+{"family": "place_merge", "group": "A", "register": "indirect", "text": "Think we should collapse {from} into {into}?"}
+{"family": "place_merge", "group": "A", "register": "indirect", "text": "How about merging location {from} into {into}?"}
+{"family": "place_merge", "group": "A", "register": "implicit", "text": "place {from} is just a duplicate of {into}"}
+{"family": "place_merge", "group": "A", "register": "implicit", "text": "location {from} belongs under {into}"}
+{"family": "place_merge", "group": "A", "register": "implicit", "text": "only keep the {into} pin, not {from}"}
+{"family": "place_merge", "group": "A", "register": "regional", "text": "Wrap place {from} straight into {into}, cheers."}
+{"family": "place_merge", "group": "A", "register": "regional", "text": "Kindly merge location {from} into {into}."}
+{"family": "place_merge", "group": "B1", "register": "terse", "text": "loc merge {from} => {into}"}
+{"family": "place_merge", "group": "B1", "register": "plain", "text": "Join duplicate spot {from} into {into}."}
+{"family": "place_merge", "group": "B1", "register": "conversational", "text": "Seeing two map entries for the same corner, keep {into} and fold {from} in."}
+{"family": "place_merge", "group": "B1", "register": "indirect", "text": "Would you unify place {from} under {into}?"}
+{"family": "place_merge", "group": "B1", "register": "implicit", "text": "drop spare pin {from} into {into}"}
+{"family": "place_merge", "group": "B1", "register": "regional", "text": "Tuck the {from} spot into {into}, mate."}
+{"family": "place_merge", "group": "B2", "register": "terse", "text": "pin fold {from} -> {into}"}
+{"family": "place_merge", "group": "B2", "register": "plain", "text": "Deduplicate saved places by folding {from} into {into}."}
+{"family": "place_merge", "group": "B2", "register": "conversational", "text": "Everything should sit under {into}, so merge the stray {from} location there."}
+{"family": "place_merge", "group": "B2", "register": "indirect", "text": "Care to collapse the {from} place into {into}?"}
+{"family": "place_merge", "group": "B2", "register": "implicit", "text": "{from} location duplicates {into}"}
+{"family": "place_merge", "group": "B2", "register": "regional", "text": "Kindly combine {from} into {into} on places."}
+{"family": "measurement_clear", "group": "A", "register": "terse", "text": "clear {metric} {when}"}
+{"family": "measurement_clear", "group": "A", "register": "terse", "text": "delete {metric} {when}"}
+{"family": "measurement_clear", "group": "A", "register": "terse", "text": "remove {metric} {when}"}
+{"family": "measurement_clear", "group": "A", "register": "terse", "text": "wipe {metric} log"}
+{"family": "measurement_clear", "group": "A", "register": "terse", "text": "erase {metric} {when}"}
+{"family": "measurement_clear", "group": "A", "register": "plain", "text": "Clear my logged {metric} for {when}."}
+{"family": "measurement_clear", "group": "A", "register": "plain", "text": "Delete the {metric} reading from {when}."}
+{"family": "measurement_clear", "group": "A", "register": "plain", "text": "Remove my {metric} entry for {when}."}
+{"family": "measurement_clear", "group": "A", "register": "plain", "text": "Erase the wrong {metric} measurement logged {when}."}
+{"family": "measurement_clear", "group": "A", "register": "plain", "text": "Reset the {metric} figure for {when}."}
+{"family": "measurement_clear", "group": "A", "register": "plain", "text": "Clear out my {metric} measurement from {when}."}
+{"family": "measurement_clear", "group": "A", "register": "plain", "text": "Drop the {metric} value saved for {when}."}
+{"family": "measurement_clear", "group": "A", "register": "plain", "text": "Remove the recorded {metric} figure today."}
+{"family": "measurement_clear", "group": "A", "register": "conversational", "text": "My watch glitched and logged garbage data, clear {metric} for {when}."}
+{"family": "measurement_clear", "group": "A", "register": "conversational", "text": "Entered the wrong number by mistake, delete my {metric} reading from {when}."}
+{"family": "measurement_clear", "group": "A", "register": "conversational", "text": "Don't replace it with zero, just remove the {metric} entry for {when}."}
+{"family": "measurement_clear", "group": "A", "register": "conversational", "text": "Forgot to wear my band properly, erase the {metric} figure on {when}."}
+{"family": "measurement_clear", "group": "A", "register": "conversational", "text": "Cleaning up a bogus health sync, clear {metric} recorded {when}."}
+{"family": "measurement_clear", "group": "A", "register": "conversational", "text": "I want a blank slate for {metric} on {when}, wipe that measurement."}
+{"family": "measurement_clear", "group": "A", "register": "conversational", "text": "Take out that bad {metric} measurement logged on {when}."}
+{"family": "measurement_clear", "group": "A", "register": "indirect", "text": "Could you clear my {metric} for {when}?"}
+{"family": "measurement_clear", "group": "A", "register": "indirect", "text": "Mind deleting the {metric} reading from {when}?"}
+{"family": "measurement_clear", "group": "A", "register": "indirect", "text": "Any chance we can wipe {metric} for {when}?"}
+{"family": "measurement_clear", "group": "A", "register": "indirect", "text": "Think we should erase the {metric} value on {when}?"}
+{"family": "measurement_clear", "group": "A", "register": "indirect", "text": "How about clearing out {metric} from {when}?"}
+{"family": "measurement_clear", "group": "A", "register": "implicit", "text": "bogus {metric} logged {when}, wipe it"}
+{"family": "measurement_clear", "group": "A", "register": "implicit", "text": "remove bad {metric} reading ({when})"}
+{"family": "measurement_clear", "group": "A", "register": "implicit", "text": "no {metric} entry should exist for {when}"}
+{"family": "measurement_clear", "group": "A", "register": "regional", "text": "Clear out that dodgy {metric} on {when}, cheers."}
+{"family": "measurement_clear", "group": "A", "register": "regional", "text": "Kindly erase my {metric} reading for {when}."}
+{"family": "measurement_clear", "group": "B1", "register": "terse", "text": "rm {metric} {when}"}
+{"family": "measurement_clear", "group": "B1", "register": "plain", "text": "Delete the saved {metric} measurement for {when}."}
+{"family": "measurement_clear", "group": "B1", "register": "conversational", "text": "That sensor spiked all morning, remove my {metric} log for {when}."}
+{"family": "measurement_clear", "group": "B1", "register": "indirect", "text": "Would you clear the {metric} entry on {when}?"}
+{"family": "measurement_clear", "group": "B1", "register": "implicit", "text": "bad {metric} figure for {when} needs erasing"}
+{"family": "measurement_clear", "group": "B1", "register": "regional", "text": "Bin the {metric} log from {when}, ta."}
+{"family": "measurement_clear", "group": "B2", "register": "terse", "text": "unset {metric} {when}"}
+{"family": "measurement_clear", "group": "B2", "register": "plain", "text": "Wipe out my {metric} measurement recorded on {when}."}
+{"family": "measurement_clear", "group": "B2", "register": "conversational", "text": "Rather than editing it, clear my erroneous {metric} entry from {when}."}
+{"family": "measurement_clear", "group": "B2", "register": "indirect", "text": "Care to delete {metric} data from {when}?"}
+{"family": "measurement_clear", "group": "B2", "register": "implicit", "text": "drop {metric} value logged {when}"}
+{"family": "measurement_clear", "group": "B2", "register": "regional", "text": "Kindly wipe {metric} for {when}, mate."}
+{"family": "account_edit_on_budget", "group": "A", "register": "terse", "text": "off-budget {acct}"}
+{"family": "account_edit_on_budget", "group": "A", "register": "terse", "text": "on-budget {acct}"}
+{"family": "account_edit_on_budget", "group": "A", "register": "terse", "text": "exclude {acct} budget"}
+{"family": "account_edit_on_budget", "group": "A", "register": "terse", "text": "include {acct} budget"}
+{"family": "account_edit_on_budget", "group": "A", "register": "terse", "text": "skip budget {acct}"}
+{"family": "account_edit_on_budget", "group": "A", "register": "plain", "text": "Take {acct} off my budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "plain", "text": "Put {acct} back on my budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "plain", "text": "Exclude {acct} from budget tracking."}
+{"family": "account_edit_on_budget", "group": "A", "register": "plain", "text": "Include {acct} in budget tracking."}
+{"family": "account_edit_on_budget", "group": "A", "register": "plain", "text": "Stop counting {acct} in my monthly budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "plain", "text": "Start counting {acct} in my monthly budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "plain", "text": "Mark {acct} as off-budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "plain", "text": "Mark {acct} as on-budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "conversational", "text": "I treat {acct} purely as long-term savings, so leave it out of my budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "conversational", "text": "Actually I pay groceries from {acct} now, count it inside my budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "conversational", "text": "Don't delete or close {acct}, just switch it to off-budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "conversational", "text": "Seeing distorted headroom totals lately, exclude {acct} from the budget."}
+{"family": "account_edit_on_budget", "group": "A", "register": "conversational", "text": "Ready to track spending from {acct} again, turn on-budget back on."}
+{"family": "account_edit_on_budget", "group": "A", "register": "conversational", "text": "Leave {acct} outside my budget math from today onward."}
+{"family": "account_edit_on_budget", "group": "A", "register": "conversational", "text": "Let's fold {acct} back into budget calculations so totals match."}
+{"family": "account_edit_on_budget", "group": "A", "register": "indirect", "text": "Could you make {acct} off-budget?"}
+{"family": "account_edit_on_budget", "group": "A", "register": "indirect", "text": "Mind marking {acct} as on-budget?"}
+{"family": "account_edit_on_budget", "group": "A", "register": "indirect", "text": "Any chance we can exclude {acct} from my budget?"}
+{"family": "account_edit_on_budget", "group": "A", "register": "indirect", "text": "Think we should include {acct} inside my budget?"}
+{"family": "account_edit_on_budget", "group": "A", "register": "indirect", "text": "How about taking {acct} out of budget calculations?"}
+{"family": "account_edit_on_budget", "group": "A", "register": "implicit", "text": "{acct} shouldn't count in budget totals"}
+{"family": "account_edit_on_budget", "group": "A", "register": "implicit", "text": "{acct} belongs on-budget now"}
+{"family": "account_edit_on_budget", "group": "A", "register": "implicit", "text": "ignore {acct} inside my budget"}
+{"family": "account_edit_on_budget", "group": "A", "register": "regional", "text": "Pop {acct} off-budget for us, cheers."}
+{"family": "account_edit_on_budget", "group": "A", "register": "regional", "text": "Kindly count {acct} inside my budget."}
+{"family": "account_edit_on_budget", "group": "B1", "register": "terse", "text": "budget exclude {acct}"}
+{"family": "account_edit_on_budget", "group": "B1", "register": "plain", "text": "Set {acct} to count inside my budget."}
+{"family": "account_edit_on_budget", "group": "B1", "register": "conversational", "text": "Want {acct} kept separate from monthly limits, mark it off-budget."}
+{"family": "account_edit_on_budget", "group": "B1", "register": "indirect", "text": "Would you include {acct} on my budget?"}
+{"family": "account_edit_on_budget", "group": "B1", "register": "implicit", "text": "keep {acct} outside monthly budget figures"}
+{"family": "account_edit_on_budget", "group": "B1", "register": "regional", "text": "Stick {acct} back on-budget, ta."}
+{"family": "account_edit_on_budget", "group": "B2", "register": "terse", "text": "budget include {acct}"}
+{"family": "account_edit_on_budget", "group": "B2", "register": "plain", "text": "Remove {acct} from budget calculations."}
+{"family": "account_edit_on_budget", "group": "B2", "register": "conversational", "text": "Now that I spend daily from {acct}, put it on-budget."}
+{"family": "account_edit_on_budget", "group": "B2", "register": "indirect", "text": "Care to set {acct} off-budget?"}
+{"family": "account_edit_on_budget", "group": "B2", "register": "implicit", "text": "track {acct} within my budget"}
+{"family": "account_edit_on_budget", "group": "B2", "register": "regional", "text": "Kindly exclude {acct} from my budget, mate."}
+{"family": "contrast_events_running_count", "group": "A", "register": "terse", "text": "count {ev_phrase} calendar {when}"}
+{"family": "contrast_events_running_count", "group": "A", "register": "terse", "text": "{ev_phrase} count {when}"}
+{"family": "contrast_events_running_count", "group": "A", "register": "terse", "text": "calendar {ev_phrase} {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "terse", "text": "num {ev_phrase} {when}"}
+{"family": "contrast_events_running_count", "group": "A", "register": "terse", "text": "tally {ev_phrase} events {when}"}
+{"family": "contrast_events_running_count", "group": "A", "register": "plain", "text": "How many {ev_phrase} are on my calendar {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "plain", "text": "Count the {ev_phrase} scheduled {when}."}
+{"family": "contrast_events_running_count", "group": "A", "register": "plain", "text": "Tell me how many {ev_phrase} I have scheduled {when}."}
+{"family": "contrast_events_running_count", "group": "A", "register": "plain", "text": "What is the number of {ev_phrase} on my schedule {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "plain", "text": "Show the count of calendar {ev_phrase} during {when}."}
+{"family": "contrast_events_running_count", "group": "A", "register": "plain", "text": "Tally every {ev_phrase} booking from {when}."}
+{"family": "contrast_events_running_count", "group": "A", "register": "plain", "text": "How many calendar invites for {ev_phrase} fall in {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "plain", "text": "Give me a count of scheduled {ev_phrase} {when}."}
+{"family": "contrast_events_running_count", "group": "A", "register": "conversational", "text": "Not checking workout logs — how many {ev_phrase} sit on my calendar {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "conversational", "text": "Checking my social schedule, count the {ev_phrase} booked {when}."}
+{"family": "contrast_events_running_count", "group": "A", "register": "conversational", "text": "Before RSVPing to more plans, how many {ev_phrase} are scheduled {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "conversational", "text": "Skipping my fitness tracker completely, count my calendar {ev_phrase} {when}."}
+{"family": "contrast_events_running_count", "group": "A", "register": "conversational", "text": "Just want the calendar event total for {ev_phrase} during {when}."}
+{"family": "contrast_events_running_count", "group": "A", "register": "conversational", "text": "Curious how packed the group schedule is — how many {ev_phrase} {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "conversational", "text": "Look at my calendar events, not workouts: how many {ev_phrase} {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "indirect", "text": "Could you count my calendar {ev_phrase} for {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "indirect", "text": "Mind checking how many {ev_phrase} are on the calendar {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "indirect", "text": "Any chance you can tally my scheduled {ev_phrase} {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "indirect", "text": "Think you could tell me how many {ev_phrase} events exist {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "indirect", "text": "How about counting my booked {ev_phrase} in {when}?"}
+{"family": "contrast_events_running_count", "group": "A", "register": "implicit", "text": "total calendar {ev_phrase} during {when}"}
+{"family": "contrast_events_running_count", "group": "A", "register": "implicit", "text": "number of scheduled {ev_phrase} {when}"}
+{"family": "contrast_events_running_count", "group": "A", "register": "implicit", "text": "calendar tally for {ev_phrase} {when}"}
+{"family": "contrast_events_running_count", "group": "A", "register": "regional", "text": "Tot up how many {ev_phrase} are in my diary {when}, cheers."}
+{"family": "contrast_events_running_count", "group": "A", "register": "regional", "text": "Kindly count the scheduled {ev_phrase} for {when}."}
+{"family": "contrast_events_running_count", "group": "B1", "register": "terse", "text": "events {ev_phrase} {when}?"}
+{"family": "contrast_events_running_count", "group": "B1", "register": "plain", "text": "Count the calendar events for {ev_phrase} during {when}."}
+{"family": "contrast_events_running_count", "group": "B1", "register": "conversational", "text": "I mean calendar entries rather than logged workouts — how many {ev_phrase} {when}?"}
+{"family": "contrast_events_running_count", "group": "B1", "register": "indirect", "text": "Would you tally the {ev_phrase} on my schedule {when}?"}
+{"family": "contrast_events_running_count", "group": "B1", "register": "implicit", "text": "diary count of {ev_phrase} {when}"}
+{"family": "contrast_events_running_count", "group": "B1", "register": "regional", "text": "See how many {ev_phrase} sit on my calendar {when}, ta."}
+{"family": "contrast_events_running_count", "group": "B2", "register": "terse", "text": "diary tally {ev_phrase} {when}"}
+{"family": "contrast_events_running_count", "group": "B2", "register": "plain", "text": "Report how many {ev_phrase} events are booked {when}."}
+{"family": "contrast_events_running_count", "group": "B2", "register": "conversational", "text": "Looking at my schedule, not my watch history, how many {ev_phrase} fell in {when}?"}
+{"family": "contrast_events_running_count", "group": "B2", "register": "indirect", "text": "Care to count my scheduled {ev_phrase} for {when}?"}
+{"family": "contrast_events_running_count", "group": "B2", "register": "implicit", "text": "need the event count for {ev_phrase} {when}"}
+{"family": "contrast_events_running_count", "group": "B2", "register": "regional", "text": "Kindly tally calendar {ev_phrase} during {when}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "terse", "text": "split saved {shop}: {amt1} {cat1} / {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "terse", "text": "re-split {shop} {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "terse", "text": "break existing {shop}: {amt1} {cat1} {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "terse", "text": "two-way split {shop} {amt1} {cat1} + {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "terse", "text": "divide bill {shop} {amt1} {cat1} {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "plain", "text": "Split the existing {shop} transaction into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "plain", "text": "Divide my already logged {shop} charge as {amt1} for {cat1} and {amt2} for {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "plain", "text": "Break up the {shop} entry into {amt1} under {cat1} and {amt2} under {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "plain", "text": "Edit {shop} by splitting {amt1} into {cat1} and {amt2} into {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "plain", "text": "Split that saved {shop} payment: {amt1} to {cat1} and {amt2} to {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "plain", "text": "Slice the {shop} ledger row into {amt1} {cat1} plus {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "plain", "text": "Reallocate my {shop} bill: {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "plain", "text": "Assign the existing {shop} receipt to {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "conversational", "text": "Don't add a fresh expense — split the existing {shop} entry into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "conversational", "text": "That {shop} row is already saved, break it into {amt1} for {cat1} and {amt2} for {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "conversational", "text": "Checking my receipt for {shop}, split the recorded total as {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "conversational", "text": "Rather than adding a second charge, divide {shop} into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "conversational", "text": "Update my stored {shop} payment across two buckets: {amt1} {cat1}, {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "conversational", "text": "One recorded checkout at {shop} belongs in {cat1} ({amt1}) and {cat2} ({amt2}), split it."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "conversational", "text": "Adjust the saved {shop} charge so {amt1} hits {cat1} and {amt2} hits {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "indirect", "text": "Could you split my recorded {shop} row into {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "indirect", "text": "Mind dividing the stored {shop} charge as {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "indirect", "text": "Any chance we can break the saved {shop} line into {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "indirect", "text": "Think we should split {shop} between {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "indirect", "text": "How about partitioning the {shop} entry: {amt1} {cat1}, {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "implicit", "text": "saved {shop} charge spans {amt1} {cat1} plus {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "implicit", "text": "break existing {shop} line: {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "implicit", "text": "split that {shop} debit {amt1} {cat1} / {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "regional", "text": "Carve up my saved {shop} charge into {amt1} {cat1} and {amt2} {cat2}, cheers."}
+{"family": "contrast_txn_split_vs_add_split", "group": "A", "register": "regional", "text": "Kindly divide the logged {shop} entry into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "B1", "register": "terse", "text": "split old {shop}: {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "B1", "register": "plain", "text": "Split the logged {shop} charge as {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "B1", "register": "conversational", "text": "Leave out adding anything new — split the {shop} row into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "B1", "register": "indirect", "text": "Would you partition {shop} into {amt1} for {cat1} and {amt2} for {cat2}?"}
+{"family": "contrast_txn_split_vs_add_split", "group": "B1", "register": "implicit", "text": "existing {shop} row needs splitting: {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "B1", "register": "regional", "text": "Divvy up the saved {shop} receipt: {amt1} {cat1}, {amt2} {cat2}, ta."}
+{"family": "contrast_txn_split_vs_add_split", "group": "B2", "register": "terse", "text": "break row {shop}: {amt1} {cat1} / {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "B2", "register": "plain", "text": "Subdivide the stored {shop} payment into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "B2", "register": "conversational", "text": "That {shop} record already sits in my ledger, split it {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_split", "group": "B2", "register": "indirect", "text": "Care to divide my saved {shop} bill into {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_add_split", "group": "B2", "register": "implicit", "text": "two-bucket edit on {shop}: {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_add_split", "group": "B2", "register": "regional", "text": "Kindly split that existing {shop} line into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "terse", "text": "log half bill {amt} {shop}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "terse", "text": "my share {amt} {shop}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "terse", "text": "new spend {amt} {shop} shared"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "terse", "text": "shared meal {amt} {shop}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "terse", "text": "add my cut {amt} {shop}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "plain", "text": "Log {amt} at {shop} for my share of dinner."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "plain", "text": "Add a new expense of {amt} at {shop} for a shared bill."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "plain", "text": "Record {amt} paid to {shop} as my half of the tab."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "plain", "text": "Save a {amt} spending entry at {shop} for a split dinner."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "plain", "text": "Enter {amt} for {shop} — my portion of the lunch."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "plain", "text": "Track {amt} paid at {shop} for our group meal."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "plain", "text": "Record my {amt} portion from {shop} as a new charge."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "plain", "text": "Add {amt} spent at {shop} covering my half."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "conversational", "text": "We split the check at the table, log my {amt} spend at {shop}."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "conversational", "text": "Just got home from sharing dinner at {shop}, record my {amt} portion."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "conversational", "text": "No existing transaction yet — add {amt} spent at {shop} for our shared cab."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "conversational", "text": "Everyone threw in cash at {shop}, log my {amt} payment right now."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "conversational", "text": "Put down a brand new expense of {amt} at {shop} for my share of the tab."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "conversational", "text": "Even though we went Dutch at {shop}, just record {amt} as a fresh spend."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "conversational", "text": "I paid {amt} toward the group bill at {shop}, add that transaction."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "indirect", "text": "Could you log my {amt} half at {shop}?"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "indirect", "text": "Mind adding a new {amt} expense at {shop} for shared lunch?"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "indirect", "text": "Any chance we can enter my {amt} share from {shop}?"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "indirect", "text": "Think we should track {amt} at {shop} for my cut of the dinner?"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "indirect", "text": "How about logging a fresh {amt} spend at {shop} for the shared bill?"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "implicit", "text": "my half at {shop} came to {amt}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "implicit", "text": "new shared-bill spend: {shop} {amt}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "implicit", "text": "owed {amt} for our group table at {shop}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "regional", "text": "Stick my {amt} share from {shop} onto spending, cheers."}
+{"family": "contrast_txn_split_vs_add_new", "group": "A", "register": "regional", "text": "Kindly log a new {amt} payment at {shop} for my half."}
+{"family": "contrast_txn_split_vs_add_new", "group": "B1", "register": "terse", "text": "shared spend {amt} {shop}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "B1", "register": "plain", "text": "Add a fresh {amt} charge at {shop} for my share."}
+{"family": "contrast_txn_split_vs_add_new", "group": "B1", "register": "conversational", "text": "We went halves on dinner at {shop}, record {amt} as a new expense."}
+{"family": "contrast_txn_split_vs_add_new", "group": "B1", "register": "indirect", "text": "Would you add {amt} for {shop} as my portion of the bill?"}
+{"family": "contrast_txn_split_vs_add_new", "group": "B1", "register": "implicit", "text": "fresh expense for my cut at {shop}: {amt}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "B1", "register": "regional", "text": "Log {amt} at {shop} for my bit of the tab, ta."}
+{"family": "contrast_txn_split_vs_add_new", "group": "B2", "register": "terse", "text": "add half {shop} {amt}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "B2", "register": "plain", "text": "Create a new expense of {amt} at {shop} for a group dinner."}
+{"family": "contrast_txn_split_vs_add_new", "group": "B2", "register": "conversational", "text": "Not editing an old receipt — just log my new {amt} share paid at {shop}."}
+{"family": "contrast_txn_split_vs_add_new", "group": "B2", "register": "indirect", "text": "Care to track {amt} at {shop} for my part of the check?"}
+{"family": "contrast_txn_split_vs_add_new", "group": "B2", "register": "implicit", "text": "split check with friends at {shop}, paid {amt}"}
+{"family": "contrast_txn_split_vs_add_new", "group": "B2", "register": "regional", "text": "Kindly record {amt} spent at {shop} for my share."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "terse", "text": "move {ev} {when} {time}; add task {t}"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "terse", "text": "reschedule {ev} {when} {time}, task {t}"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "terse", "text": "{ev} -> {when} {time} + todo {t}"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "terse", "text": "shift {ev} {when} {time}; remind {t}"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "terse", "text": "bump {ev} {when} {time}, {t}"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "plain", "text": "Move {ev} to {when} at {time} and add a task to {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "plain", "text": "Reschedule {ev} for {when} at {time}, then remind me to {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "plain", "text": "Push {ev} to {when} {time} and create task {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "plain", "text": "Change {ev} to {when} at {time} and put {t} on my task list."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "plain", "text": "Shift {ev} over to {when} at {time} plus add task {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "plain", "text": "Update {ev}'s start to {when} {time} and add a to-do to {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "plain", "text": "Bump {ev} to {when} at {time} and also note a task to {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "plain", "text": "Slide {ev} to {when} at {time}, also add {t} as a task."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "conversational", "text": "Running behind this week, move {ev} to {when} at {time} and add a task to {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "conversational", "text": "Two quick calendar chores: shift {ev} to {when} {time} and remind me to {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "conversational", "text": "Before I forget to prep, push {ev} to {when} at {time} and add task {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "conversational", "text": "My afternoon shifted — reschedule {ev} to {when} at {time}, also add a task to {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "conversational", "text": "Let's knock both out: edit {ev} to {when} at {time} and drop {t} into tasks."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "conversational", "text": "Change {ev} over to {when} at {time}, and create a fresh reminder to {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "conversational", "text": "I need extra prep time, so move {ev} to {when} {time} and add task {t}."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "indirect", "text": "Could you move {ev} to {when} at {time} and add a task to {t}?"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "indirect", "text": "Mind shifting {ev} to {when} {time} and reminding me to {t}?"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "indirect", "text": "Any chance we can reschedule {ev} to {when} at {time} and queue task {t}?"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "indirect", "text": "Think you could push {ev} to {when} at {time} and add {t} to tasks?"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "indirect", "text": "How about moving {ev} to {when} at {time}, plus adding task {t}?"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "implicit", "text": "{ev} moves to {when} {time}, and I must {t}"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "implicit", "text": "new slot {ev}: {when} {time}; new todo: {t}"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "implicit", "text": "bump {ev} till {when} {time} and remember to {t}"}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "regional", "text": "Slide {ev} to {when} at {time} and pop task {t} on my list, cheers."}
+{"family": "multi_event_edit_task_add", "group": "A", "register": "regional", "text": "Kindly reschedule {ev} to {when} {time} and add a task to {t}."}
+{"family": "multi_event_edit_task_add", "group": "B1", "register": "terse", "text": "edit {ev} {when} {time} + task {t}"}
+{"family": "multi_event_edit_task_add", "group": "B1", "register": "plain", "text": "Adjust {ev} to {when} at {time} and add {t} as a task."}
+{"family": "multi_event_edit_task_add", "group": "B1", "register": "conversational", "text": "Handle both right now: move {ev} to {when} at {time} and remind me to {t}."}
+{"family": "multi_event_edit_task_add", "group": "B1", "register": "indirect", "text": "Would you shift {ev} to {when} {time} and create task {t}?"}
+{"family": "multi_event_edit_task_add", "group": "B1", "register": "implicit", "text": "push {ev} to {when} {time}, also need to {t}"}
+{"family": "multi_event_edit_task_add", "group": "B1", "register": "regional", "text": "Move {ev} to {when} at {time} and chuck {t} in tasks, mate."}
+{"family": "multi_event_edit_task_add", "group": "B2", "register": "terse", "text": "resched {ev} {when} {time}; add {t}"}
+{"family": "multi_event_edit_task_add", "group": "B2", "register": "plain", "text": "Relocate {ev} to {when} at {time} and record a task to {t}."}
+{"family": "multi_event_edit_task_add", "group": "B2", "register": "conversational", "text": "Do me a double favor: reschedule {ev} for {when} at {time} and put task {t} down."}
+{"family": "multi_event_edit_task_add", "group": "B2", "register": "indirect", "text": "Care to bump {ev} to {when} {time} and add task {t}?"}
+{"family": "multi_event_edit_task_add", "group": "B2", "register": "implicit", "text": "{ev} pushed to {when} {time}; task needed: {t}"}
+{"family": "multi_event_edit_task_add", "group": "B2", "register": "regional", "text": "Kindly shift {ev} to {when} at {time} plus add {t} to tasks."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "terse", "text": "done {t}; append {item} to {nt}"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "terse", "text": "complete {t}, add {item} -> {nt}"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "terse", "text": "finish {t} + {item} in {nt}"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "terse", "text": "check off {t}; {item} to {nt}"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "terse", "text": "tick {t}, append {item} {nt}"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "plain", "text": "Complete task {t} and add {item} to {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "plain", "text": "Mark {t} done, then append {item} to {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "plain", "text": "Finish {t} and put {item} onto {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "plain", "text": "Tick off {t} and append {item} inside {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "plain", "text": "Close out task {t} plus add {item} to {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "plain", "text": "Mark the task {t} completed and add {item} to my {nt} list."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "plain", "text": "Check off {t}, and append {item} on {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "plain", "text": "Wrap up {t} and include {item} in {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "conversational", "text": "Just finished {t}, mark it done and toss {item} onto {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "conversational", "text": "Crossing {t} off right now — also append {item} to my {nt} checklist."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "conversational", "text": "Two updates together: complete {t} and add {item} inside {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "conversational", "text": "I wrapped up {t} early, tick it complete and append {item} to {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "conversational", "text": "Before I forget what we ran out of, mark {t} finished and add {item} to {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "conversational", "text": "All sorted with {t}, complete that task and stick {item} onto {nt}."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "conversational", "text": "Mark {t} as done for me, and tack {item} onto the {nt} note."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "indirect", "text": "Could you complete {t} and add {item} to {nt}?"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "indirect", "text": "Mind marking {t} done and appending {item} to {nt}?"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "indirect", "text": "Any chance we can check off {t} and put {item} into {nt}?"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "indirect", "text": "Think you could finish {t} plus append {item} onto {nt}?"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "indirect", "text": "How about closing {t} and adding {item} to {nt}?"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "implicit", "text": "{t} is finished, and {nt} needs {item}"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "implicit", "text": "done with {t}; add {item} on {nt}"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "implicit", "text": "wrapped {t}, also jot {item} into {nt}"}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "regional", "text": "Tick {t} off and pop {item} in {nt}, cheers."}
+{"family": "multi_task_complete_note_append", "group": "A", "register": "regional", "text": "Kindly complete {t} and append {item} to {nt}."}
+{"family": "multi_task_complete_note_append", "group": "B1", "register": "terse", "text": "close {t} + add {item} {nt}"}
+{"family": "multi_task_complete_note_append", "group": "B1", "register": "plain", "text": "Set {t} complete and append {item} onto {nt}."}
+{"family": "multi_task_complete_note_append", "group": "B1", "register": "conversational", "text": "Got {t} knocked out finally, mark it complete and put {item} in {nt}."}
+{"family": "multi_task_complete_note_append", "group": "B1", "register": "indirect", "text": "Would you tick off {t} and tack {item} onto {nt}?"}
+{"family": "multi_task_complete_note_append", "group": "B1", "register": "implicit", "text": "finished {t}, append {item} to {nt}"}
+{"family": "multi_task_complete_note_append", "group": "B1", "register": "regional", "text": "Mark {t} done and stick {item} on {nt}, ta."}
+{"family": "multi_task_complete_note_append", "group": "B2", "register": "terse", "text": "finish {t}; {nt} += {item}"}
+{"family": "multi_task_complete_note_append", "group": "B2", "register": "plain", "text": "Check off task {t} and insert {item} into {nt}."}
+{"family": "multi_task_complete_note_append", "group": "B2", "register": "conversational", "text": "Knock both out: complete {t} and drop {item} onto the {nt} checklist."}
+{"family": "multi_task_complete_note_append", "group": "B2", "register": "indirect", "text": "Care to finish {t} and append {item} inside {nt}?"}
+{"family": "multi_task_complete_note_append", "group": "B2", "register": "implicit", "text": "{t} complete; add {item} to {nt} checklist"}
+{"family": "multi_task_complete_note_append", "group": "B2", "register": "regional", "text": "Kindly wrap {t} and pop {item} onto {nt}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "terse", "text": "add {p}; book {ev} {when} {time}"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "terse", "text": "new contact {p}, schedule {ev} {when} {time}"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "terse", "text": "save {p} + {ev} {when} {time}"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "terse", "text": "contact {p}; event {ev} {when} {time}"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "terse", "text": "person {p}, meet {ev} {when} {time}"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "plain", "text": "Add {p} to my contacts and schedule {ev} for {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "plain", "text": "Create a contact for {p}, then book {ev} on {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "plain", "text": "Save {p} in contacts and add {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "plain", "text": "Register new person {p} plus schedule {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "plain", "text": "Add {p} as a contact and put {ev} on my calendar {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "plain", "text": "Save new contact {p} and set up {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "plain", "text": "Create contact {p} and plan {ev} for {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "plain", "text": "Add person {p}, then schedule {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "conversational", "text": "Just met someone new — add {p} to contacts and schedule {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "conversational", "text": "Do both in one go: save {p} as a contact and book {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "conversational", "text": "Before I forget their name, create contact {p} and schedule {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "conversational", "text": "Save {p} in my address book, and slot {ev} onto my calendar {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "conversational", "text": "Adding a new collaborator: enter {p} as a contact and propose {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "conversational", "text": "Setting things up cleanly — add {p} and book {ev} for {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "conversational", "text": "We agreed to catch up, save contact {p} and schedule {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "indirect", "text": "Could you add contact {p} and book {ev} {when} at {time}?"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "indirect", "text": "Mind saving {p} and scheduling {ev} for {when} at {time}?"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "indirect", "text": "Any chance we can create {p} in contacts and add {ev} {when} at {time}?"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "indirect", "text": "Think you could save {p} and put {ev} on {when} at {time}?"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "indirect", "text": "How about adding {p} plus booking {ev} {when} at {time}?"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "implicit", "text": "new contact {p}, meeting {ev} {when} {time}"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "implicit", "text": "save {p} and slot {ev} on {when} at {time}"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "implicit", "text": "{p} joins contacts; {ev} runs {when} {time}"}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "regional", "text": "Pop {p} into contacts and book {ev} {when} at {time}, cheers."}
+{"family": "multi_person_add_event_propose", "group": "A", "register": "regional", "text": "Kindly save contact {p} and schedule {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "B1", "register": "terse", "text": "save person {p}; event {ev} {when} {time}"}
+{"family": "multi_person_add_event_propose", "group": "B1", "register": "plain", "text": "Register {p} in contacts and propose {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "B1", "register": "conversational", "text": "Two quick entries: save {p} to people and schedule {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "B1", "register": "indirect", "text": "Would you add {p} and book {ev} for {when} at {time}?"}
+{"family": "multi_person_add_event_propose", "group": "B1", "register": "implicit", "text": "new person {p} with {ev} on {when} at {time}"}
+{"family": "multi_person_add_event_propose", "group": "B1", "register": "regional", "text": "Stick {p} in contacts and slot {ev} {when} at {time}, mate."}
+{"family": "multi_person_add_event_propose", "group": "B2", "register": "terse", "text": "new {p} + book {ev} {when} {time}"}
+{"family": "multi_person_add_event_propose", "group": "B2", "register": "plain", "text": "Enter contact {p} and schedule {ev} for {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "B2", "register": "conversational", "text": "Line both up together: create a contact for {p} and add {ev} {when} at {time}."}
+{"family": "multi_person_add_event_propose", "group": "B2", "register": "indirect", "text": "Care to save {p} and set up {ev} {when} at {time}?"}
+{"family": "multi_person_add_event_propose", "group": "B2", "register": "implicit", "text": "{p} not saved yet; book {ev} {when} {time} too"}
+{"family": "multi_person_add_event_propose", "group": "B2", "register": "regional", "text": "Kindly add {p} to people and schedule {ev} {when} at {time}."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "terse", "text": "cat {shop} {cat}; star it"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "terse", "text": "tag {shop} as {cat}, star"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "terse", "text": "{shop} -> {cat} + star"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "terse", "text": "file {shop} {cat}; favourite"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "terse", "text": "categorize {shop} {cat}, bookmark"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "plain", "text": "Categorize {shop} as {cat} and star it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "plain", "text": "Put {shop} under {cat} and add a star to it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "plain", "text": "Set {shop}'s category to {cat}, then mark it starred."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "plain", "text": "File the {shop} charge under {cat} and favorite it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "plain", "text": "Assign {cat} to {shop} and put a favorite star on it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "plain", "text": "Move {shop} into {cat} and bookmark the entry."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "plain", "text": "Update {shop} to category {cat} plus star it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "plain", "text": "Label the {shop} transaction as {cat} and star it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "conversational", "text": "Want to find this receipt fast later, categorize {shop} as {cat} and star it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "conversational", "text": "Two tweaks on {shop}: file it under {cat} and put a star on it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "conversational", "text": "Put {shop} into {cat} for my budget, and favorite it so it stands out."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "conversational", "text": "Just reviewing uncategorized charges — assign {shop} to {cat} and star it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "conversational", "text": "Save me digging for {shop} next month, categorize it under {cat} and bookmark it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "conversational", "text": "Categorise that {shop} payment as {cat} and pin a star onto it."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "conversational", "text": "Fix {shop}'s bucket to {cat}, and drop it into my starred items."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "indirect", "text": "Could you categorize {shop} as {cat} and star it?"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "indirect", "text": "Mind filing {shop} under {cat} and starring it?"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "indirect", "text": "Any chance we can assign {cat} to {shop} and favorite it?"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "indirect", "text": "Think you could set {shop} to {cat} and bookmark it?"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "indirect", "text": "How about putting {shop} in {cat} plus adding a star?"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "implicit", "text": "{shop} belongs in {cat} and starred"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "implicit", "text": "file {shop} as {cat} with a star"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "implicit", "text": "want {shop} in {cat} and in favorites"}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "regional", "text": "Pop {shop} into {cat} and chuck a star on it, cheers."}
+{"family": "multi_txn_cat_flag_star", "group": "A", "register": "regional", "text": "Kindly file {shop} under {cat} and mark it starred."}
+{"family": "multi_txn_cat_flag_star", "group": "B1", "register": "terse", "text": "set {shop} {cat} + fav"}
+{"family": "multi_txn_cat_flag_star", "group": "B1", "register": "plain", "text": "Classify {shop} under {cat} and add a favorite star."}
+{"family": "multi_txn_cat_flag_star", "group": "B1", "register": "conversational", "text": "While auditing spending, set {shop} to {cat} and star the transaction."}
+{"family": "multi_txn_cat_flag_star", "group": "B1", "register": "indirect", "text": "Would you file {shop} under {cat} and bookmark it?"}
+{"family": "multi_txn_cat_flag_star", "group": "B1", "register": "implicit", "text": "{shop} into {cat}, plus favorite flag"}
+{"family": "multi_txn_cat_flag_star", "group": "B1", "register": "regional", "text": "Stick {shop} in {cat} and star it, mate."}
+{"family": "multi_txn_cat_flag_star", "group": "B2", "register": "terse", "text": "file {shop} -> {cat}; star"}
+{"family": "multi_txn_cat_flag_star", "group": "B2", "register": "plain", "text": "Categorize the {shop} entry as {cat} and bookmark it with a star."}
+{"family": "multi_txn_cat_flag_star", "group": "B2", "register": "conversational", "text": "Update {shop} to {cat} and save a star on it so I spot it immediately."}
+{"family": "multi_txn_cat_flag_star", "group": "B2", "register": "indirect", "text": "Care to assign {shop} to {cat} and star it?"}
+{"family": "multi_txn_cat_flag_star", "group": "B2", "register": "implicit", "text": "mark {shop} under {cat} and favourite"}
+{"family": "multi_txn_cat_flag_star", "group": "B2", "register": "regional", "text": "Kindly categorize {shop} as {cat} and put a star on it."}

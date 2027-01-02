@@ -64,7 +64,7 @@ struct CourtyardMark: View {
         .scaleEffect(size / CourtyardGrid.extent, anchor: .topLeading)
         .frame(width: size, height: size, alignment: .topLeading)
         .onChange(of: face.lit) { old, new in
-            if celebrates, new & ~old != 0 { ScreenStore.play(.success) }
+            if celebrates, new & ~old != 0 { Haptic.play(.success) }
         }
         .accessibilityElement()
         .accessibilityLabel(label)

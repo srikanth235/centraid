@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{
-    entity as entity_reads, health as health_reads, notes as note_reads, photos as photo_reads,
-    reminders as task_reads,
+    docs as doc_reads, entity as entity_reads, health as health_reads, notes as note_reads,
+    photos as photo_reads, reminders as task_reads,
 };
 use centraid_domain::read::Args;
 
@@ -45,7 +45,7 @@ const BACKUP_TABLES: [&str; 1] = ["backup"];
 
 #[must_use]
 pub fn registry() -> Registry {
-    Registry::new().exact(HOME, || Box::new(Home))
+    Registry::new().exact(HOME, || Box::<Home>::default())
 }
 
 pub(super) fn route_for_entity(kind: &str, id: &str) -> String {
@@ -54,8 +54,10 @@ pub(super) fn route_for_entity(kind: &str, id: &str) -> String {
         "touch" => format!("people/touch/{id}/person"),
         "event" => format!("calendar/event/{id}"),
         "task" => format!("reminders/task/{id}"),
+        "task_filter" => super::reminders_filter::route(id),
         "txn" => format!("money/txn/{id}"),
         "account" => format!("money/account/{id}"),
+        "goal" => format!("money/goal/{id}"),
         "note" => format!("notes/note/{id}"),
         "document" => format!("docs/doc/{id}"),
         "photo" => format!("photos/photo/{id}"),
@@ -104,7 +106,7 @@ pub(super) fn kind_label(kind: &str) -> String {
         "event" => home_words::search_kind_event(EN),
         "task" => home_words::search_kind_task(EN),
         "txn" => home_words::search_kind_transaction(EN),
-        "account" => words::home_money_tile(EN),
+        "account" | "goal" => words::home_money_tile(EN),
         "note" => home_words::search_kind_note(EN),
         "document" => home_words::search_kind_document(EN),
         "photo" => home_words::search_kind_photo(EN),
@@ -114,7 +116,7 @@ pub(super) fn kind_label(kind: &str) -> String {
         "thread" => home_words::band_chat(EN),
         "locker_item" => words::home_locker_tile(EN),
         "calendar" => home_words::app_calendar(EN),
-        "task_list" => home_words::app_reminders(EN),
+        "task_list" | "task_filter" => home_words::app_reminders(EN),
         "notebook" => shared::search_kind_notebook(EN),
         "folder" => shared::search_kind_folder(EN),
         "album" => shared::search_kind_album(EN),
@@ -122,7 +124,10 @@ pub(super) fn kind_label(kind: &str) -> String {
     }
 }
 
-struct Home;
+#[derive(Default)]
+struct Home {
+    library_videos: Option<(photo_reads::Stamp, usize)>,
+}
 
 /// What an empty card says: `quiet` once the app was used, `teach` before, `refused` when the phone
 /// keeps its store from Centraid. `kinds` are the app's items, looked for in Trash.
@@ -147,13 +152,13 @@ impl Home {
         let board = vec![
             self.calendar_widget(b, has("event")),
             self.reminders_widget(b, has("task")),
-            self.photos_widget(b, has("photo"), live_counts),
+            self.photos_widget(b, live_counts),
             self.money_widget(b, has("txn") || has("account")),
-            self.health_widget(b, has("workout") || has("reading")),
+            self.health_widget(b, live_counts),
             self.people_widget(b, has("person"), live_counts),
             self.locker_widget(b, has("locker_item")),
             self.notes_widget(b, has("note")),
-            self.docs_widget(b, has("document"), live_counts),
+            self.docs_widget(b, live_counts),
         ];
         out.push(blocks::widgets(widgets::fold(board)));
         out
@@ -451,14 +456,34 @@ impl Home {
         )
     }
 
+    /// A larger library's video shelf already excludes archived, trashed and attached items.
+    /// Keep its indexed count across redraws of the same vault revision.
+    fn video_count(&mut self, b: &mut Build<'_>) -> Option<usize> {
+        b.read(&photo_reads::SHELF_COUNTS.decl);
+        let stamp = b.run(&photo_reads::STAMP, &Args::new()).ok()?.rows.pop();
+        if let Some((prior, count)) = &self.library_videos
+            && stamp.as_ref() == Some(prior)
+        {
+            return Some(*count);
+        }
+        let shelf = b
+            .run(&photo_reads::SHELF_COUNTS, &Args::new())
+            .ok()?
+            .rows
+            .into_iter()
+            .find(|row| row.kind == "video")?;
+        let count = usize::try_from(shelf.count).ok()?;
+        self.library_videos = stamp.map(|stamp| (stamp, count));
+        Some(count)
+    }
+
     fn photos_widget(
-        &self,
+        &mut self,
         b: &mut Build<'_>,
-        has: bool,
-        live_counts: Option<&BTreeMap<String, usize>>,
+        counts: Option<&BTreeMap<String, usize>>,
     ) -> wire::RoomWidget {
         let handler = Handler::Open(PHOTOS.to_owned());
-        let widget = self.widget(
+        let mut widget = self.widget(
             b,
             "photos",
             "photos",
@@ -466,7 +491,10 @@ impl Home {
             "Image",
             handler,
         );
-        if !has {
+        let Some(total) = library_count(b, counts, "photo") else {
+            return self.unknown(widget);
+        };
+        if !first::holds_count(counts, "photo") {
             return Self::empty(
                 b,
                 widget,
@@ -479,16 +507,37 @@ impl Home {
                 },
             );
         }
-        // THE NEWEST FIVE: a thumb's ref is the photo's id; the shell draws grey for a photograph whose
-        // bytes are not on this phone yet.
-        let Ok(newest) = b.run(&photo_reads::LIBRARY, &Args::new()) else {
+        if total == 0 {
+            return Self::quiet(widget, home_words::tile_none_photos(EN));
+        }
+        let Ok(newest) = b.run(&photo_reads::LIBRARY_GRID, &Args::new()) else {
+            return self.unknown(widget);
+        };
+        let videos = if newest.next.is_none() {
+            newest
+                .rows
+                .iter()
+                .filter(|tile| tile.form == "video")
+                .count()
+        } else if let Some(count) = self.video_count(b) {
+            count
+        } else {
             return self.unknown(widget);
         };
         let (ids, caption) = match self.on_this_day(b) {
-            Some((year, ids)) => (
-                ids,
-                fill(&home_words::tile_photos_this_day(EN), &[("year", &year)]),
-            ),
+            Some((day, ids)) => {
+                widget.selector_id = b.sel.rebind(
+                    "tile/photos",
+                    Handler::Open(format!("{}{day}", super::photos::on_this_day::ROUTE)),
+                );
+                (
+                    ids,
+                    fill(
+                        &home_words::tile_photos_this_day(EN),
+                        &[("year", &day[..4])],
+                    ),
+                )
+            }
             None => (
                 newest
                     .rows
@@ -509,19 +558,16 @@ impl Home {
                 ..Default::default()
             })
             .collect();
-        let total = live_counts
-            .and_then(|counts| counts.get("photo"))
-            .copied()
-            .unwrap_or_default();
-        let noun = counted_noun(
-            total,
-            home_words::tile_photos_count_one(EN),
-            home_words::tile_photos_count_many(EN),
-        );
+        let counted = super::photos::gallery::counted(total, videos);
+        let said = if caption.is_empty() {
+            counted
+        } else {
+            format!("{caption}, {counted}")
+        };
         Self::content(
             widget,
             total.to_string(),
-            &format!("{total} {noun}"),
+            &said,
             wire::room_widget::Face::Mosaic(wire::RoomWidgetMosaic {
                 thumbs,
                 caption,
@@ -539,8 +585,8 @@ impl Home {
         let this_year: i32 = today.get(..4)?.parse().ok()?;
         let month_day = today.get(5..10)?.to_owned();
         for year in (this_year - ON_THIS_DAY_YEARS..this_year).rev() {
-            let Some(epoch_day) = crate::kit::civil::epoch_day_of(&format!("{year}-{month_day}"))
-            else {
+            let day = format!("{year}-{month_day}");
+            let Some(epoch_day) = crate::kit::civil::epoch_day_of(&day) else {
                 continue;
             };
             let args = Args::new()
@@ -553,15 +599,14 @@ impl Home {
                 .filter(|photo| {
                     photo.taken_at.as_deref().is_some_and(|taken| {
                         let local = super::photos::taken_wall(b.door, taken, photo.offset_min);
-                        local.get(..4) == Some(&year.to_string())
-                            && local.get(5..10) == Some(&month_day)
+                        local.get(..10) == Some(&day)
                     })
                 })
                 .take(PHOTO_CELLS)
                 .map(|photo| (photo.id, photo.title))
                 .collect();
             if !found.is_empty() {
-                return Some((year.to_string(), found));
+                return Some((day, found));
             }
         }
         None
@@ -577,7 +622,7 @@ impl Home {
             Handler::Open(money::MONEY.to_owned()),
         );
         if !has {
-            let teach = home_words::tile_empty_money(EN);
+            let teach = crate::strings::money::more_import_csv(EN);
             return Self::empty(
                 b,
                 widget,
@@ -618,7 +663,11 @@ impl Home {
         }
     }
 
-    fn health_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
+    fn health_widget(
+        &self,
+        b: &mut Build<'_>,
+        live_counts: Option<&BTreeMap<String, usize>>,
+    ) -> wire::RoomWidget {
         let handler = Handler::Open(HEALTH.to_owned());
         let widget = self.widget(
             b,
@@ -638,21 +687,33 @@ impl Home {
             .ok()
             .and_then(|answer| answer.rows.into_iter().find(|row| row.metric == "steps"))
         });
-        let (figure, caption) = steps
+        let mut glance = steps
             .map(|row| {
                 (
                     crate::kit::quantity::grouped(crate::kit::quantity::round(row.value)),
                     crate::strings::quantity::unit_steps(EN),
                 )
             })
-            .or_else(|| health::newest_reading(b, owner.as_deref()?))
-            .unwrap_or_default();
-        if figure.is_empty() && !has {
-            let teach = if b.door.reminders_source() {
-                home_words::tile_empty_health(EN)
-            } else {
-                home_words::tile_empty_health_connect(EN)
+            .or_else(|| health::newest_reading(b, owner.as_deref()?));
+        let has_workout = first::holds_count(live_counts, "workout");
+        if glance.is_none() && has_workout {
+            let Some((from, to)) = super::around::day_bounds(b, &day) else {
+                return self.unknown(widget);
             };
+            let args = Args::new().int("from_iso", from).int("to_iso", to);
+            let Ok(workouts) = b.run(&health_reads::WORKOUTS_IN_RANGE, &args) else {
+                return self.unknown(widget);
+            };
+            if let Some(workout) = workouts.rows.into_iter().next() {
+                let Some(start) = b.door.wall_time(&workout.starts) else {
+                    return self.unknown(widget);
+                };
+                glance = Some((b.door.clock_at(&start), workout.kind));
+            }
+        }
+        let (figure, caption) = glance.unwrap_or_default();
+        if figure.is_empty() && !has_workout && !first::holds_count(live_counts, "reading") {
+            let teach = health::connect_label(b.door);
             return Self::empty(
                 b,
                 widget,
@@ -834,8 +895,7 @@ impl Home {
     fn docs_widget(
         &self,
         b: &mut Build<'_>,
-        has: bool,
-        live_counts: Option<&BTreeMap<String, usize>>,
+        counts: Option<&BTreeMap<String, usize>>,
     ) -> wire::RoomWidget {
         let widget = self.widget(
             b,
@@ -845,7 +905,10 @@ impl Home {
             "FileText",
             Handler::Open(DOCS.to_owned()),
         );
-        if !has {
+        let Some(total) = library_count(b, counts, "document") else {
+            return self.unknown(widget);
+        };
+        if !first::holds_count(counts, "document") {
             let teach = home_words::tile_empty_docs(EN);
             return Self::empty(
                 b,
@@ -859,19 +922,18 @@ impl Home {
                 },
             );
         }
+        if total == 0 {
+            return Self::quiet(widget, home_words::tile_none_docs(EN));
+        }
         let Ok(newest) = b.run(
-            &entity_reads::BY_KIND_RECENT,
-            &Args::new().text("kind", "document"),
+            &doc_reads::LIBRARY,
+            &Args::new().int("since", 0).text("mt", "").text("label", ""),
         ) else {
             return self.unknown(widget);
         };
-        let Some(first) = newest.rows.into_iter().next() else {
+        let Some(first) = newest.rows.first() else {
             return self.unknown(widget);
         };
-        let total = live_counts
-            .and_then(|counts| counts.get("document"))
-            .copied()
-            .unwrap_or_default();
         let noun = counted_noun(
             total,
             home_words::tile_docs_count_one(EN),
@@ -890,6 +952,27 @@ impl Home {
             }),
         )
     }
+}
+
+fn library_count(
+    b: &mut Build<'_>,
+    counts: Option<&BTreeMap<String, usize>>,
+    kind: &str,
+) -> Option<usize> {
+    let total = counts?.get(kind).copied().unwrap_or_default();
+    if total == 0 {
+        return Some(0);
+    }
+    let hidden = b
+        .run(
+            &entity_reads::OUTSIDE_LIBRARY,
+            &Args::new().text("kind", kind),
+        )
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?;
+    total.checked_sub(usize::try_from(hidden).ok()?)
 }
 
 /// Where the vault stands, said under its name: the words, their tone and the one verb.
@@ -1180,7 +1263,8 @@ impl RoomScreen for Home {
             "tab:tab/backup" | "tab/backup" | OPEN_BACKUP => shell::open_backup(),
             "tab:tab/chat" | "tab/chat" => Outcome::push(CHAT),
             first::START | first::RESTORE => first::welcome_on(e.door, tag).unwrap_or_default(),
-            setup::CONNECTED_TAG => setup::connected(e.door),
+            setup::CONNECTED_TAG => setup::connected(e.door, false),
+            setup::SKIP_TAG => setup::connected(e.door, true),
             setup::WELCOME_TAG => setup::back_to_welcome(e.door),
             setup::LANDED_TAG => {
                 setup::land(e.door);

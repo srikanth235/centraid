@@ -1218,7 +1218,10 @@ fn an_open_page_is_drawn_again_each_minute_and_reads_nothing_for_it() {
     page.send(tick());
     assert_eq!((asked(&page), page.reads()), (2, reads));
     assert_ne!(page.card(), before);
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: false,
+        ..Default::default()
+    }));
     page.send(tick());
     assert_eq!(asked(&page), 2, "a page behind another app stands still");
 }
@@ -1545,6 +1548,36 @@ fn photos_still_coming_in_are_one_count_on_home_and_backup() {
     assert_eq!(photos(&status), None, "all of them are in");
 }
 
+#[test]
+fn photos_explain_a_stalled_import_without_blaming_unrelated_backup_waits() {
+    let mut status = wire::BackupStatusResponse {
+        photos_total: 3,
+        discovery_pending: 1,
+        waiting: waiting(&[(wire::WaitReason::LibraryUnreadable, 1)]),
+        ..Default::default()
+    };
+    let subtitle = |status: &wire::BackupStatusResponse| line::photos_coming(EN, &reading(status));
+    assert_eq!(subtitle(&status).as_deref(), Some("2 of 3 photos"));
+    status.discovery_unreadable = 1;
+    assert_eq!(subtitle(&status).as_deref(), Some("Couldn’t read 1 photo"));
+    status.discovery_pending = 2;
+    assert_eq!(subtitle(&status).as_deref(), Some("1 of 3 photos"));
+    status.discovery_unreadable = 2;
+    assert_eq!(subtitle(&status).as_deref(), Some("Couldn’t read 2 photos"));
+    status.discovery_pending = 1_001;
+    status.discovery_unreadable = 1_001;
+    status.photos_total = 1_002;
+    assert_eq!(
+        subtitle(&status).as_deref(),
+        Some("Couldn’t read 1,001 photos")
+    );
+    status.destinations = steady().destinations;
+    status.photos_held = 1;
+    assert_eq!(subtitle(&status).as_deref(), Some("1 of 1,002 photos"));
+    status.discovery_pending = 0;
+    assert_eq!(subtitle(&status), None);
+}
+
 // ---- the recovery key ----------------------------------------------------
 
 #[test]
@@ -1762,12 +1795,18 @@ fn a_foreground_return_reads_the_stores_again() {
     page.shell
         .device
         .insert(secrets::LOCAL_SEED.to_owned(), SEED.to_owned());
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: true }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: true,
+        ..Default::default()
+    }));
     page.serve();
     assert!(!page.data().key_synced);
     // Going to the background reads nothing.
     let reads = page.reads();
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: false,
+        ..Default::default()
+    }));
     assert_eq!(page.reads(), reads);
     assert!(page.effects.is_empty());
 }
@@ -1876,7 +1915,10 @@ fn rediscovery_matches_by_identity_asks_the_core_and_stops_on_a_kept_address() {
     }));
     assert!(browses(&page.effects).is_empty());
     // A page opened anew looks again.
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: true }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: true,
+        ..Default::default()
+    }));
     assert_eq!(browses(&page.effects), [true]);
 }
 
@@ -1894,7 +1936,10 @@ fn a_browse_ends_when_the_gateway_answers_the_app_leaves_the_front_or_the_page_i
     // THE APP LEAVES THE FRONT: a browse is foreground work, and comes back with the front.
     let mut page = Page::open(lost());
     page.effects.clear();
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: false,
+        ..Default::default()
+    }));
     assert_eq!(browses(&page.effects), [false]);
     page.effects.clear();
     page.send(E::DataChanged(wire::DataChanged { tables: vec![] }));
@@ -1902,7 +1947,10 @@ fn a_browse_ends_when_the_gateway_answers_the_app_leaves_the_front_or_the_page_i
         browses(&page.effects).is_empty(),
         "nothing browses in the background"
     );
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: true }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: true,
+        ..Default::default()
+    }));
     assert_eq!(browses(&page.effects), [true]);
 
     // THE PAGE IS LEFT.
@@ -2339,6 +2387,7 @@ fn a_restore_says_how_far_previews_then_originals_are_back_in_counts_only() {
     let restoring = |previews: (u64, u64), originals: (u64, u64)| {
         let status = wire::BackupStatusResponse {
             restoring: Some(wire::RestoreProgress {
+                needs_space: false,
                 previews_back: previews.0,
                 previews_total: previews.1,
                 originals_back: originals.0,
@@ -2355,7 +2404,7 @@ fn a_restore_says_how_far_previews_then_originals_are_back_in_counts_only() {
     assert_eq!(previews.tone, Tone::Quiet as i32);
     // THEN THE ORIGINALS, once every preview is here.
     let originals = restoring((1_240, 1_240), (410, 1_282));
-    assert_eq!(originals.status, "Restoring photos. 410 of 1,282 back");
+    assert_eq!(originals.status, "Restoring files. 410 of 1,282 back");
     // BOTH BACK: the line is the backup's own again, and no restore is said.
     let done = restoring((1_240, 1_240), (1_282, 1_282));
     assert_eq!(done.sentence, "Backed up 2 minutes ago.");
@@ -4064,9 +4113,37 @@ mod what_a_member_reads {
     }
 
     #[test]
+    fn a_full_phone_during_restore_warns_and_offers_a_retry() {
+        let mut page = Page::open(one(|r| {
+            r.restoring = Some(wire::RestoreProgress {
+                previews_back: 96,
+                previews_total: 96,
+                originals_back: 3,
+                originals_total: 86,
+                needs_space: true,
+            });
+        }));
+        let card = page.card();
+        assert_eq!(card.title, "Restore paused");
+        assert_eq!(
+            card.sentence,
+            "Free up space on this phone to continue restoring files."
+        );
+        assert_eq!(card.action_label, "Try again");
+        assert_eq!(card.tone(), wire::BackupMarkTone::Attention);
+        assert_eq!(page.line().tone(), Tone::Attention);
+        assert_eq!(page.line().sentence, card.sentence);
+        page.say(wire::backup_home_event::Kind::BackUpNow(
+            wire::backup_home_event::BackUpNow {},
+        ));
+        assert!(page.card().action_label.is_empty());
+    }
+
+    #[test]
     fn restoring_sets_backup_condition_to_catching_up() {
         let restoring = one(|r| {
             r.restoring = Some(wire::RestoreProgress {
+                needs_space: false,
                 previews_back: 10,
                 previews_total: 10,
                 originals_back: 3,
@@ -4075,7 +4152,7 @@ mod what_a_member_reads {
         });
         let card = Page::open(restoring).card();
         assert_eq!(card.title, "Restoring");
-        assert_eq!(card.sentence, "Restoring photos. 3 of 10 back.");
+        assert_eq!(card.sentence, "Restoring files. 3 of 10 back.");
     }
 }
 
@@ -4355,5 +4432,35 @@ fn discovery_keeps_partial_media_counts_visible() {
     assert!(
         !originals.attention,
         "finding photos asks nothing of the member"
+    );
+}
+
+#[test]
+fn a_backup_holds_exactly_until_it_would_need_the_member() {
+    use centraid_core::locker_fill::backup::Backup;
+    let day = 24 * 60 * MINUTE;
+    let mut waiting = steady();
+    waiting.content_confirmed -= 3;
+    waiting.oldest_waiting_ms = Some(NOW - day);
+    let mut unseen = steady();
+    unseen.destinations[0].last_seen_ms = NOW - 2 * day;
+    for status in [steady(), waiting, unseen] {
+        let Backup::Works { from_ms, until_ms } = line::holds(&status, NOW) else {
+            panic!("it needs nobody now");
+        };
+        let needs = |at| line::needs_the_member(&reading(&status), at, false);
+        assert!(!needs(from_ms) && !needs(until_ms));
+        assert!(needs(from_ms - 1) && needs(until_ms + 1));
+    }
+    let mut full = steady();
+    full.destinations[0].reach = wire::WaitReason::Refused as i32;
+    assert_eq!(line::holds(&full, NOW), Backup::Stopped);
+    let mut fresh = steady();
+    fresh.acked_at_ms = None;
+    assert_eq!(line::holds(&fresh, NOW), Backup::Stopped);
+    assert_eq!(line::holds(&steady(), NOW + 30 * day), Backup::Stopped);
+    assert_eq!(
+        line::holds(&wire::BackupStatusResponse::default(), NOW),
+        Backup::Off
     );
 }

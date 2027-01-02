@@ -1,65 +1,56 @@
-//! Centraid Assist v0 deterministic offline dataset compiler.
+//! Centraid Assist deterministic offline dataset compiler.
 
+pub mod corpus;
+pub mod coverage;
 pub mod gbnf;
-mod pools;
+mod package;
+mod planner;
 pub mod rng;
 pub mod synth;
-pub mod templates;
 pub mod tokenizer;
-pub mod vault_check;
+pub mod typos;
 pub mod vision;
 pub mod weights;
+pub mod world_data;
+mod world_pools;
+pub mod worlds;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::Command;
 
 use base64::Engine as _;
-use centraid_assist::ir::{AstGuard, parse_ir};
-use centraid_assist::manifest::{CATALOG_HASH, CatalogManifest, PROTOCOL_HASH};
-use centraid_assist_eval::Slice;
+use centraid_assist::ast::{DoValue, SelectStmt, Statement};
+use centraid_assist::manifest::CatalogManifest;
+use centraid_assist::parse::{parse_statement, validate_statement};
+use centraid_assist::schema::AssistSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::coverage::TrainingCoverage;
 use crate::gbnf::gbnf_accepts;
-use crate::vault_check::VaultSavepointValidator;
 
-pub use synth::{DatasetRecord, Split, generate_split};
+pub use package::package_dataset;
+pub use synth::{
+    DatasetRecord, EvalCaseInput, EvalReadyRow, Split, build_dataset, build_dataset_scaled,
+    build_single_split, eval_prep, generate_split, generate_split_scaled,
+};
 pub use weights::{
-    DECISION_WEIGHT, PROMPT_WEIGHT, RenderedTokens, STRING_SPAN_WEIGHT, render_weighted_tokens,
+    BOILERPLATE_WEIGHT, DECISION_WEIGHT, PROMPT_WEIGHT, RenderedTokens, SLOT_WEIGHT,
+    STRING_SPAN_WEIGHT, render_weighted_tokens, render_weighted_tokens_for, static_prefix_ids,
+    tokenizer,
 };
 
-pub const DATAGEN_PROTOCOL_VERSION: u32 = 0;
+pub const DATAGEN_PROTOCOL_VERSION: u32 = 1;
 pub const TRAIN_REPO_DIR: &str = "train-repo";
 pub const HELDOUT_REPO_DIR: &str = "heldout-repo";
-const ZSTD_LEVEL: i32 = 3;
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
     pub version: String,
     pub master_seed: u64,
-    pub git_commit: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BuildManifest {
-    pub repo: String,
-    pub version: String,
     pub git_commit: String,
-    pub protocol_hash: String,
-    pub catalog_hash: String,
-    pub master_seed: u64,
-    pub split_counts: BTreeMap<String, usize>,
-    pub slice_counts: BTreeMap<String, usize>,
-    pub file_blake3: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BuildOutput {
-    pub train: BuildManifest,
-    pub heldout: BuildManifest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,15 +64,19 @@ pub struct CatalogSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifyReport {
-    pub version: String,
     pub total_records: usize,
     pub split_counts: BTreeMap<String, usize>,
+    pub split_blake3: BTreeMap<String, String>,
+    pub training: TrainingCoverage,
     pub overlap_count: usize,
+    pub exclusion_keys: usize,
+    pub forbidden_overlap_count: usize,
     pub locker_leak_count: usize,
-    pub invalid_ir_count: usize,
+    pub invalid_stmt_count: usize,
     pub gbnf_invalid_count: usize,
-    pub savepoint_invalid_count: usize,
-    pub blake3_ok: bool,
+    pub conflict_count: usize,
+    pub max_prompt_repeats: usize,
+    pub field_gaps: Vec<String>,
     pub passed: bool,
     pub errors: Vec<String>,
 }
@@ -98,176 +93,7 @@ pub fn catalog_summary() -> CatalogSummary {
     }
 }
 
-fn detect_git_commit() -> String {
-    Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map_or_else(|| "unknown".to_owned(), |s| s.trim().to_owned())
-}
-
-fn normalize_utterance(text: &str) -> String {
-    text.split_whitespace()
-        .map(str::to_ascii_lowercase)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn write_zst_bytes(path: &Path, raw: &[u8]) -> Result<String, String> {
-    let file = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
-    let mut encoder = zstd::stream::write::Encoder::new(file, ZSTD_LEVEL)
-        .map_err(|e| format!("init zstd encoder for {}: {e}", path.display()))?;
-    encoder
-        .write_all(raw)
-        .map_err(|e| format!("compress {}: {e}", path.display()))?;
-    encoder
-        .finish()
-        .map_err(|e| format!("finish zstd {}: {e}", path.display()))?;
-    let compressed = fs::read(path).map_err(|e| format!("read back {}: {e}", path.display()))?;
-    Ok(blake3::hash(&compressed).to_hex().to_string())
-}
-
-fn serialize_records(records: &[DatasetRecord]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    for rec in records {
-        serde_json::to_writer(&mut out, rec)
-            .map_err(|e| format!("serialize record {}: {e}", rec.id))?;
-        out.push(b'\n');
-    }
-    Ok(out)
-}
-
-fn serialize_inputs(records: &[DatasetRecord]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    for rec in records {
-        let input = centraid_assist_eval::PredictionInput {
-            id: rec.id.clone(),
-            prompt: rec.prompt.clone(),
-            grammar: rec.grammar.clone(),
-            image_png: rec.image_png.clone(),
-        };
-        serde_json::to_writer(&mut out, &input)
-            .map_err(|e| format!("serialize input {}: {e}", rec.id))?;
-        out.push(b'\n');
-    }
-    Ok(out)
-}
-
-fn write_repo(
-    repo_dir: &Path,
-    repo_name: &str,
-    splits: &[Split],
-    records_by_split: &BTreeMap<Split, Vec<DatasetRecord>>,
-    config: &BuildConfig,
-    git_commit: &str,
-) -> Result<BuildManifest, String> {
-    fs::create_dir_all(repo_dir)
-        .map_err(|e| format!("create repo dir {}: {e}", repo_dir.display()))?;
-
-    let mut split_counts = BTreeMap::new();
-    let mut slice_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut file_blake3 = BTreeMap::new();
-
-    for &split in splits {
-        let records = records_by_split
-            .get(&split)
-            .ok_or_else(|| format!("missing generated split {}", split.as_str()))?;
-        split_counts.insert(split.as_str().to_owned(), records.len());
-        for rec in records {
-            *slice_counts
-                .entry(rec.slice.as_str().to_owned())
-                .or_insert(0) += 1;
-        }
-
-        let data_name = format!("{}.jsonl.zst", split.as_str());
-        let data_raw = serialize_records(records)?;
-        let data_hash = write_zst_bytes(&repo_dir.join(&data_name), &data_raw)?;
-        file_blake3.insert(data_name, data_hash);
-
-        if matches!(split, Split::Val | Split::Test) {
-            let inputs_name = format!("{}.inputs.jsonl.zst", split.as_str());
-            let inputs_raw = serialize_inputs(records)?;
-            let inputs_hash = write_zst_bytes(&repo_dir.join(&inputs_name), &inputs_raw)?;
-            file_blake3.insert(inputs_name, inputs_hash);
-        }
-    }
-
-    let manifest = BuildManifest {
-        repo: repo_name.to_owned(),
-        version: config.version.clone(),
-        git_commit: git_commit.to_owned(),
-        protocol_hash: PROTOCOL_HASH.to_owned(),
-        catalog_hash: CATALOG_HASH.to_owned(),
-        master_seed: config.master_seed,
-        split_counts,
-        slice_counts,
-        file_blake3,
-    };
-
-    let manifest_path = repo_dir.join("manifest.json");
-    let manifest_json =
-        serde_json::to_string_pretty(&manifest).map_err(|e| format!("serialize manifest: {e}"))?;
-    fs::write(&manifest_path, manifest_json)
-        .map_err(|e| format!("write {}: {e}", manifest_path.display()))?;
-
-    Ok(manifest)
-}
-
-/// Deterministically builds two isolated, ready-to-upload repo directories under `out_dir`:
-/// - `train-repo/` (`manifest.json`, `train.jsonl.zst`, `val.jsonl.zst`, `val.inputs.jsonl.zst`)
-/// - `heldout-repo/` (`manifest.json`, `test.jsonl.zst`, `test.inputs.jsonl.zst`)
-///
-/// # Errors
-/// Returns an error on I/O failure or if any generated record fails IR validation.
-pub fn build_dataset(out_dir: &Path, config: &BuildConfig) -> Result<BuildOutput, String> {
-    build_dataset_scaled(out_dir, config, false)
-}
-
-/// Deterministically builds both repo directories; `smoke = true` keeps full action/read/slice
-/// coverage at 1 example per op for fast debug unit tests.
-///
-/// # Errors
-/// Returns an error on I/O failure or if any generated record fails IR validation.
-pub fn build_dataset_scaled(
-    out_dir: &Path,
-    config: &BuildConfig,
-    smoke: bool,
-) -> Result<BuildOutput, String> {
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("create output dir {}: {e}", out_dir.display()))?;
-
-    let catalog = CatalogManifest::compiled();
-    let git_commit = config.git_commit.clone().unwrap_or_else(detect_git_commit);
-
-    let mut records_by_split = BTreeMap::new();
-    for split in Split::ALL {
-        let records = synth::generate_split_scaled(split, &catalog, config.master_seed, smoke)?;
-        records_by_split.insert(split, records);
-    }
-
-    let train = write_repo(
-        &out_dir.join(TRAIN_REPO_DIR),
-        "train",
-        &[Split::Train, Split::Val],
-        &records_by_split,
-        config,
-        &git_commit,
-    )?;
-    let heldout = write_repo(
-        &out_dir.join(HELDOUT_REPO_DIR),
-        "heldout",
-        &[Split::Test],
-        &records_by_split,
-        config,
-        &git_commit,
-    )?;
-
-    Ok(BuildOutput { train, heldout })
-}
-
-fn read_manifest(repo_dir: &Path, payloads: &[&str]) -> Result<BuildManifest, String> {
+fn check_split_files(repo_dir: &Path, payloads: &[&str]) -> Result<(), String> {
     let inspect = |error: std::io::Error| format!("inspect {}: {error}", repo_dir.display());
     if !repo_dir.symlink_metadata().map_err(inspect)?.is_dir() {
         return Err(format!("{} must be a split directory", repo_dir.display()));
@@ -276,7 +102,7 @@ fn read_manifest(repo_dir: &Path, payloads: &[&str]) -> Result<BuildManifest, St
         let entry = entry.map_err(inspect)?;
         let name = entry.file_name();
         if !entry.file_type().map_err(inspect)?.is_file()
-            || !(name == "manifest.json" || payloads.iter().any(|&allowed| name == allowed))
+            || !payloads.iter().any(|&allowed| name == allowed)
         {
             return Err(format!(
                 "isolation violation: unexpected entry {}",
@@ -284,173 +110,140 @@ fn read_manifest(repo_dir: &Path, payloads: &[&str]) -> Result<BuildManifest, St
             ));
         }
     }
-    let path = repo_dir.join("manifest.json");
-    let bytes = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
-    let manifest: BuildManifest = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("parse {}: {error}", path.display()))?;
-    if manifest.file_blake3.len() != payloads.len()
-        || !payloads
-            .iter()
-            .all(|&file| manifest.file_blake3.contains_key(file))
-    {
-        return Err(format!(
-            "{}: expected checksums for exactly {payloads:?}",
-            path.display()
-        ));
-    }
-    Ok(manifest)
+    Ok(())
 }
 
-/// Verifies a built dataset directory (`train-repo/` and `heldout-repo/`): both `manifest.json`
-/// files, BLAKE3 checksums, repo isolation, split disjointness, zero Locker secrets, inline PNGs,
-/// and 100% `parse_ir` + `AstGuard::check` + GBNF + SQLite `SAVEPOINT` validity.
-///
-/// # Errors
-/// Returns an error if either `manifest.json` or split files cannot be read.
-pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
-    let train_dir = dir.join(TRAIN_REPO_DIR);
-    let heldout_dir = dir.join(HELDOUT_REPO_DIR);
-    let train_manifest = read_manifest(
-        &train_dir,
-        &["train.jsonl.zst", "val.jsonl.zst", "val.inputs.jsonl.zst"],
+fn check_dataset_layout(input_dir: &Path) -> Result<(), String> {
+    check_split_files(
+        &input_dir.join(TRAIN_REPO_DIR),
+        &["train.jsonl.zst", "val.jsonl.zst"],
     )?;
-    let heldout_manifest =
-        read_manifest(&heldout_dir, &["test.jsonl.zst", "test.inputs.jsonl.zst"])?;
+    check_split_files(&input_dir.join(HELDOUT_REPO_DIR), &["test.jsonl.zst"])
+}
 
-    let catalog = CatalogManifest::compiled();
-    let validator = VaultSavepointValidator::open(&catalog)?;
+pub fn verify_dataset(
+    input_dir: &Path,
+    forbidden: &BTreeSet<String>,
+) -> Result<VerifyReport, String> {
+    verify_rows(input_dir, forbidden, |_, _| Ok(()))
+}
 
-    let mut errors = Vec::new();
-    let mut blake3_ok = true;
+fn verify_rows(
+    input_dir: &Path,
+    forbidden: &BTreeSet<String>,
+    mut observe: impl FnMut(Split, &DatasetRecord) -> Result<(), String>,
+) -> Result<VerifyReport, String> {
+    check_dataset_layout(input_dir)?;
+    let schema = AssistSchema::compiled();
+    let exclusions = planner::Exclusions::new(forbidden);
+    let mut training = TrainingCoverage::new(schema);
+    let mut split_blake3 = BTreeMap::new();
+    let mut forbidden_overlap_count = 0usize;
+    let mut errors = BTreeSet::new();
     let mut split_counts = BTreeMap::new();
     let mut total_records = 0usize;
-    let mut invalid_ir_count = 0usize;
-    let mut gbnf_invalid_count = 0usize;
-    let mut savepoint_invalid_count = 0usize;
-    let mut locker_leak_count = 0usize;
-
-    if train_manifest.repo != "train" {
-        errors.push(format!(
-            "train-repo manifest.repo expected 'train', got {:?}",
-            train_manifest.repo
-        ));
-    }
-    if heldout_manifest.repo != "heldout" {
-        errors.push(format!(
-            "heldout-repo manifest.repo expected 'heldout', got {:?}",
-            heldout_manifest.repo
-        ));
-    }
-    if train_manifest.version != heldout_manifest.version
-        || train_manifest.git_commit != heldout_manifest.git_commit
-        || train_manifest.protocol_hash != heldout_manifest.protocol_hash
-        || train_manifest.catalog_hash != heldout_manifest.catalog_hash
-        || train_manifest.master_seed != heldout_manifest.master_seed
-    {
-        errors
-            .push("train-repo and heldout-repo manifests disagree on lineage metadata".to_owned());
-    }
-
-    let mut seen_ids: BTreeMap<String, Split> = BTreeMap::new();
-    let mut split_norm_keys: BTreeMap<Split, BTreeSet<String>> = BTreeMap::new();
     let mut overlap_count = 0usize;
+    let mut locker_leak_count = 0usize;
+    let mut invalid_stmt_count = 0usize;
+    let mut gbnf_invalid_count = 0usize;
+    let mut seen_ids: BTreeMap<String, Split> = BTreeMap::new();
+    let mut train_pairs: BTreeMap<String, usize> = BTreeMap::new();
+    let mut split_texts: BTreeMap<Split, BTreeSet<String>> = BTreeMap::new();
+    let mut no_ctx_targets: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    let mut standalone_repeats: BTreeMap<String, usize> = BTreeMap::new();
 
-    let split_specs: [(Split, &Path, &BuildManifest, bool); 3] = [
-        (Split::Train, &train_dir, &train_manifest, false),
-        (Split::Val, &train_dir, &train_manifest, true),
-        (Split::Test, &heldout_dir, &heldout_manifest, true),
-    ];
-
-    for (split, repo_dir, manifest, has_inputs) in split_specs {
-        if has_inputs {
-            let inputs_name = format!("{}.inputs.jsonl.zst", split.as_str());
-            let inputs_bytes = fs::read(repo_dir.join(&inputs_name))
-                .map_err(|e| format!("read {inputs_name}: {e}"))?;
-            let actual_inputs = blake3::hash(&inputs_bytes).to_hex().to_string();
-            if manifest.file_blake3.get(&inputs_name) != Some(&actual_inputs) {
-                blake3_ok = false;
-                errors.push(format!("{inputs_name} checksum mismatch"));
-            }
-        }
-
-        let file_name = format!("{}.jsonl.zst", split.as_str());
-        let file_path = repo_dir.join(&file_name);
-        let bytes =
-            fs::read(&file_path).map_err(|e| format!("read {}: {e}", file_path.display()))?;
-        let actual_hash = blake3::hash(&bytes).to_hex().to_string();
-        match manifest.file_blake3.get(&file_name) {
-            Some(expected) if expected == &actual_hash => {}
-            Some(expected) => {
-                blake3_ok = false;
-                errors.push(format!(
-                    "{file_name}: blake3 mismatch (expected {expected}, got {actual_hash})"
-                ));
-            }
-            None => {
-                blake3_ok = false;
-                errors.push(format!("{file_name}: missing from manifest.file_blake3"));
-            }
-        }
-
-        let file =
-            File::open(&file_path).map_err(|e| format!("open {}: {e}", file_path.display()))?;
+    for split in [Split::Train, Split::Val, Split::Test] {
+        let path = input_dir
+            .join(split.repo_dir())
+            .join(format!("{}.jsonl.zst", split.as_str()));
+        let file = File::open(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
         let decoder = zstd::stream::read::Decoder::new(file)
-            .map_err(|e| format!("init zstd decoder for {}: {e}", file_path.display()))?;
-        let reader = BufReader::new(decoder);
+            .map_err(|e| format!("zstd {}: {e}", path.display()))?;
         let mut count = 0usize;
-        let norm_keys = split_norm_keys.entry(split).or_default();
+        let texts = split_texts.entry(split).or_default();
 
-        for (line_no, line) in reader.lines().enumerate() {
-            let line = line.map_err(|e| format!("read {file_name} line {}: {e}", line_no + 1))?;
-            if line.trim().is_empty() {
+        let mut digest = blake3::Hasher::new();
+        let mut reader = BufReader::new(decoder);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let bytes = reader
+                .read_until(b'\n', &mut line)
+                .map_err(|e| format!("read {}: {e}", path.display()))?;
+            if bytes == 0 {
+                break;
+            }
+            digest.update(&line);
+            if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            let rec: DatasetRecord = serde_json::from_str(&line)
-                .map_err(|e| format!("parse {file_name} line {}: {e}", line_no + 1))?;
+            let rec: DatasetRecord = serde_json::from_slice(&line)
+                .map_err(|_| format!("malformed dataset row in {split:?}"))?;
             count += 1;
             total_records += 1;
 
-            if let Some(prev_split) = seen_ids.insert(rec.id.clone(), split) {
-                overlap_count += 1;
-                errors.push(format!(
-                    "duplicate id {} across {:?} and {:?}",
-                    rec.id, prev_split, split
-                ));
+            if rec.split != split {
+                errors.insert(format!("record in incorrect split {split:?}"));
             }
+            observe(split, &rec)?;
+            if seen_ids.insert(rec.id, split).is_some() {
+                overlap_count += 1;
+                errors.insert(format!("duplicate id in or across splits at {split:?}"));
+            }
+            let norm = synth::normalize(&rec.user_text);
+            if exclusions.contains(&norm) {
+                forbidden_overlap_count += 1;
+                errors.insert(format!("forbidden prompt overlap in {split:?}"));
+            }
+            if split == Split::Train
+                && let Some(pair_id) = rec.pair.as_deref().filter(|p| !p.is_empty())
+            {
+                *train_pairs.entry(pair_id.to_owned()).or_default() += 1;
+            }
+            if split == Split::Train && is_context_free_prompt(&rec.prompt, rec.image_png.is_some())
+            {
+                let skel = structural_target_key(&rec.target_ir);
+                *no_ctx_targets
+                    .entry(norm.clone())
+                    .or_default()
+                    .entry(skel)
+                    .or_default() += 1;
+                if !matches!(rec.target_ir.as_str(), "MORE()" | "UNDO()" | "CANCEL()")
+                    && rec.user_text.split_whitespace().count() >= 3
+                {
+                    *standalone_repeats.entry(norm.clone()).or_default() += 1;
+                }
+            }
+            texts.insert(norm);
 
-            let norm_u = normalize_utterance(&rec.user_text);
-            let intent_hash = blake3::hash(rec.target_ir.as_bytes()).to_hex().to_string();
-            norm_keys.insert(norm_u.clone());
-            norm_keys.insert(format!("{norm_u}::{intent_hash}"));
-
-            match parse_ir(&rec.target_ir) {
-                Ok(parsed) => {
-                    if let Err(err) = AstGuard::check(&parsed.ir) {
-                        invalid_ir_count += 1;
-                        errors.push(format!("{}: AstGuard error: {err}", rec.id));
+            match parse_statement(&rec.target_ir) {
+                Ok(stmt) => {
+                    if rec.slice != centraid_assist_eval::Slice::S11 {
+                        if validate_statement(&stmt, schema).is_err() {
+                            invalid_stmt_count += 1;
+                            errors.insert(format!("schema validation error in {split:?}"));
+                        } else if split == Split::Train {
+                            training.record(&stmt);
+                        }
                     }
                     if !gbnf_accepts(&rec.grammar, &rec.target_ir) {
                         gbnf_invalid_count += 1;
-                        errors.push(format!("{}: GBNF rejected target_ir", rec.id));
+                        errors.insert(format!("GBNF rejected target in {split:?}"));
                     }
-                    if !rec.schema_randomized
-                        && rec.slice != Slice::S9
-                        && rec.slice != Slice::S11
-                        && let Err(err) = validator.validate_savepoint(&parsed.ir, &catalog)
+                    if targets_locker(&stmt) {
+                        locker_leak_count += 1;
+                        errors.insert(format!("Locker target leaked in {split:?}"));
+                    }
+                    if rec.image_png.is_none() && find_ungrounded_ref(&stmt, &rec.prompt).is_some()
                     {
-                        savepoint_invalid_count += 1;
-                        errors.push(format!("{}: SQLite savepoint error: {err}", rec.id));
+                        invalid_stmt_count += 1;
+                        errors.insert(format!("ungrounded reference in {split:?}"));
                     }
                 }
-                Err(err) => {
-                    invalid_ir_count += 1;
-                    errors.push(format!("{}: parse_ir error: {err}", rec.id));
+                Err(_) => {
+                    invalid_stmt_count += 1;
+                    errors.insert(format!("parse error in {split:?}"));
                 }
-            }
-
-            if contains_locker_secret(&rec) {
-                locker_leak_count += 1;
-                errors.push(format!("{}: potential Locker secret leak detected", rec.id));
             }
 
             if let Some(png_b64) = &rec.image_png {
@@ -458,78 +251,282 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
                     .decode(png_b64)
                     .ok();
                 if decoded.as_deref().is_none_or(|b| !b.starts_with(PNG_MAGIC)) {
-                    errors.push(format!("{}: invalid inline PNG", rec.id));
+                    errors.insert(format!("invalid inline PNG in {split:?}"));
                 }
             }
         }
+        if count == 0 {
+            errors.insert(format!("empty split {split:?}"));
+        }
         split_counts.insert(split.as_str().to_owned(), count);
+        split_blake3.insert(
+            split.as_str().to_owned(),
+            digest.finalize().to_hex().to_string(),
+        );
     }
 
-    let pairs = [
-        (Split::Train, Split::Val),
-        (Split::Train, Split::Test),
-        (Split::Val, Split::Test),
-    ];
-    for (a, b) in pairs {
-        if let (Some(ta), Some(tb)) = (split_norm_keys.get(&a), split_norm_keys.get(&b)) {
-            for shared in ta.intersection(tb) {
-                overlap_count += 1;
-                errors.push(format!(
-                    "utterance/intent overlap between {} and {}: {:?}",
-                    a.as_str(),
-                    b.as_str(),
-                    shared
-                ));
+    if let (Some(tr), Some(va)) = (split_texts.get(&Split::Train), split_texts.get(&Split::Val)) {
+        let n = tr.intersection(va).count();
+        overlap_count += n;
+        if n > 0 {
+            errors.insert(format!("train-val prompt overlap: {n}"));
+        }
+    }
+    if let (Some(tr), Some(te)) = (
+        split_texts.get(&Split::Train),
+        split_texts.get(&Split::Test),
+    ) {
+        let n = tr.intersection(te).count();
+        overlap_count += n;
+        if n > 0 {
+            errors.insert(format!("train-test prompt overlap: {n}"));
+        }
+    }
+    if let (Some(va), Some(te)) = (split_texts.get(&Split::Val), split_texts.get(&Split::Test)) {
+        let n = va.intersection(te).count();
+        overlap_count += n;
+        if n > 0 {
+            errors.insert(format!("val-test prompt overlap: {n}"));
+        }
+    }
+
+    let mut conflict_count = 0usize;
+    for targets in no_ctx_targets.values() {
+        let total: usize = targets.values().sum();
+        if total >= 3 && targets.len() > 1 {
+            let top = targets.values().copied().max().unwrap_or(0);
+            if top * 100 < total * 95 {
+                conflict_count += 1;
             }
         }
     }
+    if conflict_count > 0 {
+        errors.insert(format!(
+            "canonical target conflicts in train: {conflict_count}"
+        ));
+    }
+    let max_prompt_repeats = standalone_repeats.values().copied().max().unwrap_or(0);
+    if max_prompt_repeats > 12 {
+        errors.insert(format!(
+            "standalone train prompt repeated {max_prompt_repeats} times (> 12)"
+        ));
+    }
+    let field_gaps = training.field_gaps();
 
-    let passed = blake3_ok
+    for (pair_id, count) in &train_pairs {
+        if *count != 2 {
+            errors.insert(format!("incomplete pair {pair_id} in train: count={count}"));
+        }
+    }
+    for name in training.gaps() {
+        errors.insert(format!("missing training targets for {name}"));
+    }
+    let passed = errors.is_empty()
+        && forbidden_overlap_count == 0
         && overlap_count == 0
         && locker_leak_count == 0
-        && invalid_ir_count == 0
+        && invalid_stmt_count == 0
         && gbnf_invalid_count == 0
-        && savepoint_invalid_count == 0
-        && errors.is_empty();
+        && conflict_count == 0
+        && max_prompt_repeats <= 12;
 
     Ok(VerifyReport {
-        version: train_manifest.version,
         total_records,
         split_counts,
+        split_blake3,
+        training,
         overlap_count,
+        exclusion_keys: forbidden.len(),
+        forbidden_overlap_count,
         locker_leak_count,
-        invalid_ir_count,
+        invalid_stmt_count,
         gbnf_invalid_count,
-        savepoint_invalid_count,
-        blake3_ok,
+        conflict_count,
+        max_prompt_repeats,
+        field_gaps,
         passed,
-        errors,
+        errors: errors.into_iter().collect(),
     })
 }
 
-fn contains_locker_secret(rec: &DatasetRecord) -> bool {
-    let combined = format!("{}\n{}", rec.prompt, rec.target_ir).to_ascii_lowercase();
-    for marker in [
-        "lk1:",
-        "otpauth://",
-        "totp://",
-        "locker_item",
-        "do(locker",
-        "find(locker",
-        "act [locker",
-        "query [locker",
-    ] {
-        if combined.contains(marker) {
-            return true;
+fn is_context_free_prompt(prompt: &str, has_image: bool) -> bool {
+    if has_image {
+        return false;
+    }
+    let user_block = prompt.split("<|im_start|>user\n").nth(1).unwrap_or("");
+    !user_block.contains("\nFOCUS: ")
+        && !user_block.contains("\nPREV_ASK: ")
+        && !user_block.contains("\nPREV: ")
+        && !user_block.contains("\nRESULTS:\n")
+        && !user_block.contains("\nRESULT_VAL: ")
+        && !user_block.contains("\nPENDING: ")
+        && !user_block.contains("\nUNDO: ")
+        && !user_block.contains("\nMATCHES:\n")
+        && !user_block.contains("\nOCR:\n")
+        && !user_block.contains("\nEXTRA_ACTIONS:\n")
+        && !user_block.starts_with("EXTRA_ACTIONS:\n")
+}
+
+fn structural_target_key(target: &str) -> String {
+    let mut out = String::with_capacity(target.len());
+    let mut chars = target.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\'' || ch == '"' {
+            let quote = ch;
+            out.push(quote);
+            out.push('X');
+            out.push(quote);
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    let _ = chars.next();
+                } else if c == quote {
+                    if quote == '\'' && chars.peek() == Some(&'\'') {
+                        let _ = chars.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+        } else if ch == '@' && matches!(chars.peek(), Some('m' | 'r')) {
+            let kind = chars.next().unwrap();
+            out.push('@');
+            out.push(kind);
+            out.push('N');
+            while matches!(chars.peek(), Some(c) if c.is_ascii_digit()) {
+                let _ = chars.next();
+            }
+        } else if ch.is_ascii_digit() {
+            out.push('N');
+            while matches!(chars.peek(), Some(c) if c.is_ascii_digit() || *c == '.') {
+                let _ = chars.next();
+            }
+        } else {
+            out.push(ch);
         }
     }
-    false
+    out
+}
+
+fn count_prompt_matches(prompt: &str) -> usize {
+    let mut in_matches = false;
+    let mut count = 0usize;
+    for line in prompt.lines() {
+        if line == "MATCHES:" {
+            in_matches = true;
+            continue;
+        }
+        if in_matches {
+            if line.starts_with("@m") {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    count
+}
+
+pub(crate) fn find_ungrounded_ref(stmt: &Statement, prompt: &str) -> Option<String> {
+    use centraid_assist::ast::{BoolExpr, PredValue, RefTarget, TableSelect};
+
+    let match_count = count_prompt_matches(prompt);
+    let user_block = prompt
+        .split("<|im_start|>user\n")
+        .skip(1)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let folded_prompt = centraid_domain::fold_like_index(&user_block);
+    let check_name = |name: &str| -> Option<String> {
+        let folded_name = centraid_domain::fold_like_index(name);
+        for tok in folded_name.split(|c: char| !c.is_alphanumeric()) {
+            if tok.chars().count() >= 2 && !folded_prompt.contains(tok) {
+                return Some(name.to_owned());
+            }
+        }
+        None
+    };
+    let check_match = |n: u8| -> Option<String> {
+        (n == 0 || usize::from(n) > match_count).then(|| format!("@m{n}"))
+    };
+    fn check_bool(
+        expr: &BoolExpr,
+        check: &dyn Fn(&str) -> Option<String>,
+        check_m: &dyn Fn(u8) -> Option<String>,
+    ) -> Option<String> {
+        match expr {
+            BoolExpr::Ref(RefTarget::Name(n)) | BoolExpr::About(n) => check(n),
+            BoolExpr::AboutMatch(n) | BoolExpr::Ref(RefTarget::Match(n)) => check_m(*n),
+            BoolExpr::AboutResult(n) | BoolExpr::Ref(RefTarget::Result(n)) => {
+                (!((1..=5).contains(n))).then(|| format!("@r{n}"))
+            }
+            BoolExpr::Cmp {
+                value: PredValue::Ref(RefTarget::Name(n)),
+                ..
+            } => check(n),
+            BoolExpr::Cmp {
+                value: PredValue::Ref(RefTarget::Match(n)),
+                ..
+            } => check_m(*n),
+            BoolExpr::Cmp {
+                value: PredValue::Ref(RefTarget::Result(n)),
+                ..
+            } => (!((1..=5).contains(n))).then(|| format!("@r{n}")),
+            BoolExpr::Not(inner) => check_bool(inner, check, check_m),
+            BoolExpr::And(l, r) | BoolExpr::Or(l, r) => {
+                check_bool(l, check, check_m).or_else(|| check_bool(r, check, check_m))
+            }
+            _ => None,
+        }
+    }
+    fn check_table(
+        t: &TableSelect,
+        check: &dyn Fn(&str) -> Option<String>,
+        check_m: &dyn Fn(u8) -> Option<String>,
+    ) -> Option<String> {
+        t.filter
+            .as_ref()
+            .and_then(|f| check_bool(f, check, check_m))
+    }
+    match stmt {
+        Statement::Select(SelectStmt::Table(t)) => check_table(t, &check_name, &check_match),
+        Statement::Eval(prog) => prog
+            .bindings
+            .iter()
+            .find_map(|t| check_table(t, &check_name, &check_match)),
+        Statement::Do(steps) => steps.iter().find_map(|step| {
+            step.args.iter().find_map(|(_, v)| match v {
+                DoValue::Ref(RefTarget::Name(n)) => check_name(n),
+                DoValue::Ref(RefTarget::Match(n)) => check_match(*n),
+                DoValue::Ref(RefTarget::Result(n)) => {
+                    (!((1..=5).contains(n))).then(|| format!("@r{n}"))
+                }
+                DoValue::SelectIds(subq) => check_table(subq, &check_name, &check_match),
+                _ => None,
+            })
+        }),
+        _ => None,
+    }
+}
+
+fn targets_locker(stmt: &Statement) -> bool {
+    match stmt {
+        Statement::Select(SelectStmt::Table(t)) => t.table.contains("locker"),
+        Statement::Eval(program) => program.bindings.iter().any(|t| t.table.contains("locker")),
+        Statement::Do(steps) => steps.iter().any(|s| {
+            s.op.contains("locker")
+                || s.args.iter().any(
+                    |(_, v)| matches!(v, DoValue::SelectIds(subq) if subq.table.contains("locker")),
+                )
+        }),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use tempfile::tempdir;
+
+    use super::*;
 
     #[test]
     fn dataset_grammar_must_advance_and_match_whole_characters() {
@@ -546,191 +543,195 @@ mod tests {
 
     #[test]
     fn deterministic_byte_identical_rebuilds() {
-        let catalog = CatalogManifest::compiled();
+        let schema = AssistSchema::compiled();
+        let forbidden = BTreeSet::new();
+        let a = generate_split_scaled(Split::Val, schema, 46, &forbidden, true).expect("val a");
+        let b = generate_split_scaled(Split::Val, schema, 46, &forbidden, true).expect("val b");
+        assert_eq!(a.len(), b.len());
+        assert!(serde_json::to_vec(&a).expect("ser a") == serde_json::to_vec(&b).expect("ser b"));
+    }
 
-        let recs_a = synth::generate_split_scaled(Split::Val, &catalog, 42, true).expect("val a");
-        let recs_b = synth::generate_split_scaled(Split::Val, &catalog, 42, true).expect("val b");
-        assert_eq!(recs_a.len(), recs_b.len());
+    #[test]
+    fn exclusion_matches_exact_stems_and_jaccard_neighbors() {
+        let prompts = BTreeSet::from(["find the pink postcards in my desk".to_owned()]);
+        let exclusions = planner::Exclusions::new(&prompts);
+        for text in [
+            "find the pink postcards in my desk",
+            "could you find the pink postcards in my desk?",
+            "find pink postcards in my desk",
+        ] {
+            assert!(exclusions.contains(text));
+        }
+        assert!(!exclusions.contains("find green folders in the attic"));
+    }
+
+    #[test]
+    fn clean_slate_dataset_builds_and_verifies_zero_overlap_and_valid_grammar() {
+        let dir = tempdir().unwrap();
+        let counts =
+            build_dataset_scaled(dir.path(), 46, &BTreeSet::new(), true).expect("build dataset");
+        assert!(counts["train"] > 50);
+        assert!(counts["val"] > 50);
+        assert!(counts["test"] > 50);
+
+        let report = verify_dataset(dir.path(), &BTreeSet::new()).expect("verify dataset");
+        assert!(report.passed, "verify errors: {:?}", report.errors);
+        assert_eq!(report.overlap_count, 0);
+        assert_eq!(report.locker_leak_count, 0);
+        assert_eq!(report.invalid_stmt_count, 0);
+        assert_eq!(report.gbnf_invalid_count, 0);
+        assert_eq!(report.split_blake3.len(), 3);
+        assert_eq!(report.training.actions.len(), catalog_summary().actions);
         assert_eq!(
-            serde_json::to_vec(&recs_a).expect("ser a"),
-            serde_json::to_vec(&recs_b).expect("ser b"),
-            "Split::Val records must be byte-identical across rebuilds"
+            report.training.reads.len(),
+            AssistSchema::compiled().tables.len()
+        );
+        assert!(report.training.reads["vault"].count > 0);
+        assert_eq!(report.training.gaps().count(), 0);
+        package::check_smoke_package(dir.path(), &report).expect("stage verified smoke data");
+        for split in Split::ALL {
+            let rows =
+                generate_split_scaled(split, AssistSchema::compiled(), 68, &BTreeSet::new(), true)
+                    .expect("generate split with a fresh training seed");
+            let mut digest = blake3::Hasher::new();
+            for row in rows {
+                serde_json::to_writer(&mut digest, &row).expect("serialize split");
+                digest.update(b"\n");
+            }
+            assert_eq!(
+                report.split_blake3[split.as_str()] == digest.finalize().to_hex().as_str(),
+                split != Split::Train,
+                "only training may vary, checked {split:?}"
+            );
+        }
+        let extra = dir.path().join(TRAIN_REPO_DIR).join("notes.txt");
+        std::fs::write(&extra, "unlisted").expect("write unexpected file");
+        assert!(
+            verify_dataset(dir.path(), &BTreeSet::new())
+                .expect_err("reject extra files")
+                .contains("isolation violation")
         );
     }
 
     #[test]
-    fn verify_enforces_zero_overlap_zero_locker_leaks_and_all_slices_parse_cleanly() {
-        let dir = tempdir().expect("tempdir");
-        let cfg = BuildConfig {
-            version: "v0.1-verify".to_owned(),
-            master_seed: 7,
-            git_commit: Some("deadbeef".to_owned()),
-        };
-        let output = build_dataset_scaled(dir.path(), &cfg, true).expect("build");
-
-        for slice in Slice::ALL {
-            let count = output
-                .train
-                .slice_counts
-                .get(slice.as_str())
-                .copied()
-                .unwrap_or(0)
-                + output
-                    .heldout
-                    .slice_counts
-                    .get(slice.as_str())
-                    .copied()
-                    .unwrap_or(0);
-            assert!(count > 0, "missing slice {}", slice.as_str());
-        }
-
-        assert!(!dir.path().join(TRAIN_REPO_DIR).join("images").exists());
-        assert!(
-            !dir.path()
-                .join(TRAIN_REPO_DIR)
-                .join("test.jsonl.zst")
-                .exists()
-        );
-        assert!(
-            !dir.path()
-                .join(HELDOUT_REPO_DIR)
-                .join("train.jsonl.zst")
-                .exists()
-        );
-
-        let report = verify_dataset(dir.path()).expect("verify");
-        assert!(report.passed, "verify errors: {:?}", report.errors);
-        assert_eq!(report.overlap_count, 0);
-        assert_eq!(report.locker_leak_count, 0);
-        assert_eq!(report.invalid_ir_count, 0);
-        assert_eq!(report.gbnf_invalid_count, 0);
-        assert_eq!(report.savepoint_invalid_count, 0);
-        assert!(report.blake3_ok);
-        let extra = dir.path().join(TRAIN_REPO_DIR).join("notes.txt");
-        std::fs::write(&extra, "unlisted").expect("write unexpected file");
-        assert!(
-            verify_dataset(dir.path())
-                .expect_err("reject extra files")
-                .contains("isolation violation")
-        );
-        std::fs::remove_file(extra).expect("restore dataset");
-
-        let train_file =
-            File::open(dir.path().join(TRAIN_REPO_DIR).join("train.jsonl.zst")).expect("train");
-        let decoder = zstd::stream::read::Decoder::new(train_file).expect("zstd");
-        let train_recs: Vec<DatasetRecord> = BufReader::new(decoder)
-            .lines()
-            .map(|l| serde_json::from_str(&l.expect("line")).expect("parse rec"))
-            .collect();
-        assert!(train_recs.iter().any(|r| r.entity_permuted));
-        assert!(train_recs.iter().any(|r| r.schema_randomized));
-        assert!(train_recs.iter().any(|r| r.image_png.is_some()));
-        assert!(
-            train_recs.iter().any(|r| r.slice == Slice::S2
-                && r.target_ir == "chat()"
-                && r.prompt.contains("ENTITIES:")
-                && r.prompt.contains("@e1")),
-            "expected S2 chat() records with distractor entities"
-        );
-        assert!(
-            train_recs
-                .iter()
-                .any(|r| (r.target_ir.starts_with("do(task.add(")
-                    || r.target_ir.starts_with("do(transaction.add("))
-                    && !r.target_ir.contains("@e")
-                    && r.prompt.contains("@e1")),
-            "expected creation records with distractor entities ignored"
-        );
-        assert!(
-            train_recs
-                .iter()
-                .any(|r| r.target_ir == "do(task.add(due=@d1))"),
-            "expected subjectless reminder training example"
-        );
-        assert!(
-            train_recs.iter().any(|r| r.target_ir == "calc(@s1, count)"),
-            "expected active working-set count example"
-        );
-        assert!(
-            train_recs.iter().any(|r| r
-                .target_ir
-                .starts_with("do(flag.set/archived(id=find(note,")),
-            "expected bulk archive example"
-        );
-
-        for rec in &train_recs {
-            assert_eq!(rec.render.input_ids.len(), rec.render.weights.len());
-            assert!(rec.render.weights.contains(&0.0));
-            assert!(rec.render.weights.contains(&3.0));
-            let lower = rec.user_text.to_ascii_lowercase();
-            for forbidden in [
-                "[",
-                "):",
-                "#0",
-                "#1",
-                "opening minor",
-                "amount minor",
-                "external ref",
-                "posted on",
-                "arrived label",
-            ] {
-                assert!(
-                    !lower.contains(forbidden),
-                    "synthetic shortcut {forbidden:?} found in {}: {:?}",
-                    rec.id,
-                    rec.user_text
-                );
-            }
-        }
-
-        let val_file =
-            File::open(dir.path().join(TRAIN_REPO_DIR).join("val.jsonl.zst")).expect("val");
-        let val_decoder = zstd::stream::read::Decoder::new(val_file).expect("val zstd");
-        let val_recs: Vec<DatasetRecord> = BufReader::new(val_decoder)
-            .lines()
-            .map(|l| serde_json::from_str(&l.expect("val line")).expect("parse val rec"))
-            .collect();
-        let catalog = CatalogManifest::compiled();
-        let mut seen_actions = BTreeSet::new();
-        let mut seen_reads = BTreeSet::new();
-        let mut seen_guides = BTreeSet::new();
-        for rec in &val_recs {
-            let parsed = parse_ir(&rec.target_ir).expect("valid ir");
-            match parsed.ir {
-                centraid_assist::ir::IntentIr::Do(calls) => {
-                    for call in calls {
-                        seen_actions.insert(call.op);
+    fn covers_all_curated_actions_and_views() {
+        let schema = AssistSchema::compiled();
+        let recs = generate_split_scaled(Split::Train, schema, 46, &BTreeSet::new(), true)
+            .expect("smoke train");
+        let mut actions = BTreeSet::new();
+        let mut folded = BTreeSet::new();
+        let mut flows = BTreeSet::new();
+        let mut views = BTreeSet::new();
+        for rec in &recs {
+            let stmt = parse_statement(&rec.target_ir).expect("parse stmt");
+            match stmt {
+                Statement::Do(steps) => {
+                    for s in steps {
+                        for (name, value) in &s.args {
+                            assert!(!name.ends_with("_minor"), "{}.{name}", s.op);
+                            if let Some(field) = centraid_domain::chat::write_field(&s.op, name)
+                                && field.unit == Some("major")
+                            {
+                                assert!(matches!(value, DoValue::Number(_)), "{}.{name}", s.op);
+                            }
+                        }
+                        let has = |key| s.args.iter().any(|(name, _)| name == key);
+                        match s.op.as_str() {
+                            "txn.add" => {
+                                let field = |key: &str| {
+                                    s.args.iter().find(|(name, _)| name == key).map(|(_, v)| v)
+                                };
+                                assert!(
+                                    matches!(field("amount"), Some(DoValue::Number(value)) if !value.starts_with('-'))
+                                );
+                                let Some(DoValue::Ident(flow)) = field("flow") else {
+                                    panic!("txn.add must name a flow");
+                                };
+                                flows.insert(flow.clone());
+                            }
+                            "note.append" | "note.remove_item" | "note.toggle_item" => {
+                                let items = s.args.iter().find(|(name, _)| name == "items");
+                                assert!(
+                                    matches!(items, Some((_, DoValue::StrList(entries))) if !entries.is_empty() && entries.iter().all(|i| !i.trim().is_empty())),
+                                    "{}",
+                                    s.op
+                                );
+                            }
+                            "account.edit" if has("opening") => {
+                                folded.insert("opening");
+                            }
+                            "account.edit" => {
+                                folded.insert("account details");
+                            }
+                            "photo.edit" if has("place_id") => {
+                                folded.insert("photo place");
+                            }
+                            "photo.edit" if has("taken_at") => {
+                                folded.insert("photo date");
+                            }
+                            "budget.set" if has("amount") => {
+                                folded.insert("budget amount");
+                            }
+                            "budget.set" if has("carry") => {
+                                folded.insert("carry alone");
+                            }
+                            "measurement.add" if s.args.iter().any(|(name, value)| {
+                                name == "metric" && matches!(value, DoValue::Ident(metric) if metric == "weight_kg")
+                            }) => {
+                                assert!(!has("day"));
+                                folded.insert(if has("at") { "weight timed" } else { "weight undated" });
+                            }
+                            "measurement.add" => assert!(!has("at")),
+                            _ => {}
+                        }
+                        actions.insert(s.op);
                     }
                 }
-                centraid_assist::ir::IntentIr::Find(q) => {
-                    seen_reads.insert(q.kind);
+                Statement::Select(SelectStmt::Table(t)) => {
+                    views.insert(t.table);
                 }
-                centraid_assist::ir::IntentIr::Open(o) => {
-                    seen_guides.insert(o.id);
+                Statement::Eval(prog) => {
+                    for b in prog.bindings {
+                        views.insert(b.table);
+                    }
                 }
                 _ => {}
             }
         }
-        for action in &catalog.actions {
-            assert!(
-                seen_actions.contains(&action.op),
-                "missing catalog action {} in val smoke split",
-                action.op
-            );
-        }
-        for read in &catalog.reads {
-            assert!(
-                seen_reads.contains(&read.kind),
-                "missing catalog read {} in val smoke split",
-                read.kind
-            );
-        }
-        for guide in &catalog.guides {
-            assert!(
-                seen_guides.contains(&guide.id),
-                "missing catalog guide {} in val smoke split",
-                guide.id
-            );
-        }
+        let missing_actions: Vec<&str> = schema
+            .actions
+            .iter()
+            .map(|a| a.op.as_str())
+            .filter(|op| !actions.contains(*op))
+            .collect();
+        let missing_views: Vec<&str> = schema
+            .tables
+            .iter()
+            .map(|t| t.name.as_str())
+            .filter(|name| !views.contains(*name))
+            .collect();
+        assert!(
+            missing_actions.is_empty(),
+            "missing curated actions in smoke train: {missing_actions:?}"
+        );
+        assert_eq!(flows, BTreeSet::from(["in".to_owned(), "out".to_owned()]));
+        assert_eq!(
+            folded,
+            BTreeSet::from([
+                "opening",
+                "account details",
+                "photo place",
+                "photo date",
+                "budget amount",
+                "carry alone",
+                "weight timed",
+                "weight undated"
+            ]),
+            "smoke train must retain each operation folded into an edit"
+        );
+        assert!(
+            missing_views.is_empty(),
+            "missing schema views in smoke train: {missing_views:?}"
+        );
     }
 }

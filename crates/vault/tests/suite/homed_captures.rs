@@ -30,7 +30,7 @@ fn bytes(w: &World, seed: &str) -> String {
 fn receipt(w: &World, seed: &str, home: &str) -> String {
     w.ok(
         "photo.add",
-        json!({ "blob": bytes(w, seed), "media_type": "image/jpeg", "home": home }),
+        json!({ "blob": bytes(w, seed), "media_type": "image/jpeg", "parent_id": home }),
     )["id"]
         .as_str()
         .expect("an id")
@@ -67,7 +67,7 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
     let scan = w.ok(
         "document.add",
         json!({ "title": "Receipt scan", "blob": bytes(&w, "scan"),
-                "media_type": "application/pdf", "home": &payment }),
+                "media_type": "application/pdf", "parent_id": &payment }),
     )["id"]
         .as_str()
         .expect("an id")
@@ -129,6 +129,55 @@ fn the_same_bytes_in_the_library_and_in_an_item_are_two_photographs() {
 }
 
 #[test]
+fn emptying_photos_preserves_a_notes_capture_even_when_both_use_the_same_bytes() {
+    let w = world("homed_empty_library");
+    let note = w.note("Lunch");
+    let filed = receipt(&w, "same", &note);
+    let hash = bytes(&w, "same");
+    let library = w.ok(
+        "photo.add",
+        json!({ "blob": hash, "media_type": "image/jpeg" }),
+    );
+    let store = w.vault().blobs().expect("a content store");
+    w.ok("entity.trash", json!({ "ids": [note, library["id"]] }));
+    let emptied = w.ok("entity.empty_trash", json!({ "kind": "photo" }));
+    assert_eq!(emptied["purged"], 1);
+    assert!(store.has(&hash).expect("the note still names the bytes"));
+    w.ok("entity.restore", json!({ "id": note }));
+    assert_eq!(parent_of(&w, &filed).as_deref(), Some(note.as_str()));
+    assert_eq!(
+        w.one::<Option<String>>("SELECT deleted_at FROM entity WHERE id = ?1", &[&filed]),
+        None
+    );
+
+    w.ok("entity.trash", json!({ "id": note }));
+    let emptied = w.ok("entity.empty_trash", json!({ "kind": "note" }));
+    assert_eq!(emptied["purged"], 2);
+    assert!(!store.has(&hash).expect("the last reference is gone"));
+}
+
+#[test]
+fn a_limited_expiry_pass_reaches_a_capture_only_in_its_owners_scope() {
+    let w = world("homed_empty_bounded");
+    let note = w.note("Lunch");
+    receipt(&w, "bill", &note);
+    w.ok("entity.trash", json!({ "id": note }));
+    w.scratch.clock.advance_days(29);
+    w.note("Later");
+    w.scratch.clock.advance_days(2);
+    let mut request = json!({ "kind": "photo", "limit": 1, "due_only": true });
+    assert_eq!(w.ok("entity.empty_trash", request.clone())["purged"], 0);
+    request["kind"] = json!("note");
+    let first = w.ok("entity.empty_trash", request.clone());
+    assert_eq!(first["purged"], 1);
+    assert_eq!(first["more"], true);
+    request["after"] = first["next"].clone();
+    let last = w.ok("entity.empty_trash", request);
+    assert_eq!(last["purged"], 1);
+    assert_eq!(last["more"], false);
+}
+
+#[test]
 fn a_capture_is_never_filed_in_a_locker_item_a_reading_or_a_folder_and_an_item_at_once() {
     let w = world("homed_refused");
     let locker = w.bare(Kind::LockerItem, "Passport", None);
@@ -137,7 +186,7 @@ fn a_capture_is_never_filed_in_a_locker_item_a_reading_or_a_folder_and_an_item_a
     let photo = |home: &str| {
         w.refused(
             "photo.add",
-            json!({ "blob": bytes(&w, "x"), "media_type": "image/jpeg", "home": home }),
+            json!({ "blob": bytes(&w, "x"), "media_type": "image/jpeg", "parent_id": home }),
         )
     };
     assert!(photo(&locker).contains("can’t go inside"));
@@ -145,13 +194,18 @@ fn a_capture_is_never_filed_in_a_locker_item_a_reading_or_a_folder_and_an_item_a
     let sentence = w.refused(
         "document.add",
         json!({ "title": "D", "blob": bytes(&w, "y"), "media_type": "application/pdf",
-                "home": &note, "folder_id": &folder }),
+                "parent_id": &note, "folder_id": &folder }),
     );
-    assert!(sentence.contains("not both"), "{sentence}");
+    assert!(sentence.contains("folder_id"), "{sentence}");
+    let sentence = w.refused(
+        "document.add",
+        json!({"title":"Authored", "body_text":"Text", "parent_id":note}),
+    );
+    assert!(sentence.contains("as a folder"), "{sentence}");
     let in_locker = w.refused(
         "document.add",
         json!({ "title": "D", "blob": bytes(&w, "y"), "media_type": "application/pdf",
-                "home": &locker }),
+                "parent_id": &locker }),
     );
     assert!(
         in_locker.contains("That document can’t go inside a locker item."),
@@ -213,7 +267,7 @@ fn filing_a_receipt_keeps_it_out_of_the_former_hosts_trash_and_preserves_explici
             &[&payment,&photo],
         )
         };
-        w.ok("entity.move", json!({"id":photo, "parent":null}));
+        w.ok("entity.move", json!({"id":photo, "parent_id":null}));
         assert!(attached());
         assert_eq!(is_library_hidden(&w, "photo", &photo), 0);
         w.ok("entity.trash", json!({"id":payment}));
@@ -222,7 +276,7 @@ fn filing_a_receipt_keeps_it_out_of_the_former_hosts_trash_and_preserves_explici
             &[&photo]
         ));
         w.ok("entity.restore", json!({"id":payment}));
-        w.ok("entity.move", json!({"id":photo, "parent":payment}));
+        w.ok("entity.move", json!({"id":photo, "parent_id":payment}));
         assert_eq!(attached(), explicit);
     }
 }

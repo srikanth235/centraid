@@ -59,7 +59,7 @@ fn a_new_item_with_a_name_that_exists_offers_the_one_there_is() {
     let container = |kind: &str| {
         made(
             &handle,
-            "container.create",
+            "container.add",
             json!({ "kind": kind, "title": "Travel" }),
         )
     };
@@ -121,15 +121,15 @@ fn renaming_to_a_name_that_exists_offers_to_merge_the_two() {
     let notebook = |title: &str| {
         made(
             &handle,
-            "container.create",
+            "container.add",
             json!({ "kind": "notebook", "title": title }),
         )
     };
     let (trips, travel) = (notebook("Trips"), notebook("Travel"));
     let note = made(
         &handle,
-        "note.create",
-        json!({ "title": "Lisbon", "body": "Pack", "notebook_id": trips }),
+        "note.add",
+        json!({ "title": "Lisbon", "body": "Pack", "parent_id": trips }),
     );
     let form = open(&handle, &format!("rename/{trips}"));
     assert!(!rendered(&form).contains("already exists"));
@@ -158,22 +158,22 @@ fn every_kind_picked_by_name_is_merged_from_its_rename_sheet() {
         "workout_kind" => {
             made(
                 &handle,
-                "workout.log",
-                json!({ "type": title, "starts": "2026-11-24T10:00:00.000Z" }),
+                "workout.add",
+                json!({ "kind": title, "starts": "2026-11-24T10:00:00.000Z" }),
             );
             named(&handle, kind, title).remove(0)
         }
         "touch_kind" => {
             made(
                 &handle,
-                "touch.log",
+                "touch.add",
                 json!({ "people": [ana], "kind": title }),
             );
             named(&handle, kind, title).remove(0)
         }
         _ => made(
             &handle,
-            "container.create",
+            "container.add",
             json!({ "kind": kind, "title": title }),
         ),
     };

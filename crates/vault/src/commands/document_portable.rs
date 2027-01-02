@@ -20,7 +20,7 @@
 //! itself carries `Left out.txt` naming every one, so nothing is skipped without a word. It
 //! writes nothing to the vault.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, Write};
 use std::path::Path;
@@ -28,10 +28,13 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use crate::bytes::BlobStore;
-use crate::commands::document::{folder_refusal, no_store};
+use crate::commands::document::no_store;
+use crate::commands::entity::lookup_live;
 use crate::commands::note_portable::{file_name, file_stem};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
+use crate::model::Kind;
+use crate::portable::ArchivePaths;
 use crate::portable::zip::ZipWriter;
 
 /// How many left-out items the command's answer names (the archive's `Left out.txt` names all).
@@ -75,6 +78,10 @@ pub fn add_left_out<W: Write + Seek>(zip: &mut ZipWriter<W>, left: &[LeftOut]) -
 /// How far up a folder chain is followed before it is taken for a cycle.
 const DEPTH: usize = 64;
 
+fn export_folder(ctx: &CommandCtx<'_, '_>) -> Option<String> {
+    ctx.optional_str("folder_id").map(str::to_ascii_lowercase)
+}
+
 /// Where the archive goes, or why it cannot.
 fn pre_export(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = no_store(ctx) {
@@ -85,7 +92,14 @@ fn pre_export(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "this vault has nowhere to stage a file for export".to_owned(),
         ));
     }
-    folder_refusal(ctx)
+    let Some(id) = export_folder(ctx) else {
+        return Ok(None);
+    };
+    Ok(match lookup_live(ctx.connection(), &id)? {
+        Err(sentence) => Some(sentence),
+        Ok(found) if found.kind != Kind::Folder => Some("Choose a folder to export.".to_owned()),
+        Ok(_) => None,
+    })
 }
 
 /// A live folder: its name and the folder it is in.
@@ -100,7 +114,7 @@ fn path_of(
     folders: &BTreeMap<String, Folder>,
     folder: Option<&str>,
     scope: Option<&str>,
-) -> Option<Vec<String>> {
+) -> Option<Vec<(String, String)>> {
     let mut names = Vec::new();
     let mut at = folder;
     for _ in 0..DEPTH {
@@ -115,60 +129,10 @@ fn path_of(
             return Some(names);
         }
         let found = folders.get(id)?;
-        names.push(file_stem(&found.name));
+        names.push((id.to_owned(), file_stem(&found.name)));
         at = found.parent.as_deref();
     }
     None
-}
-
-/// `path` made unique among `used` (compared without regard to case) by ` 2`, ` 3` before the
-/// extension.
-pub(crate) fn unique(used: &mut BTreeSet<String>, path: String) -> String {
-    unique_among(used, &BTreeSet::new(), path)
-}
-
-/// [`unique`], also avoiding a folder (`dirs`, lower-cased paths) of the same name.
-fn unique_among(used: &mut BTreeSet<String>, dirs: &BTreeSet<String>, path: String) -> String {
-    if !dirs.contains(&path.to_lowercase()) && used.insert(path.to_lowercase()) {
-        return path;
-    }
-    let (folder, name) = path
-        .rsplit_once('/')
-        .map_or(("", path.as_str()), |(f, n)| (f, n));
-    let (stem, extension) = match name.rsplit_once('.') {
-        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
-        _ => (name, String::new()),
-    };
-    let mut again = 1;
-    loop {
-        again += 1;
-        let candidate = if folder.is_empty() {
-            format!("{stem} {again}{extension}")
-        } else {
-            format!("{folder}/{stem} {again}{extension}")
-        };
-        if !dirs.contains(&candidate.to_lowercase()) && used.insert(candidate.to_lowercase()) {
-            return candidate;
-        }
-    }
-}
-
-/// Rename a folder in `names` (the folders above a document) that has the path of a file already
-/// in the archive, so a file and a folder never share a path: it takes ` folder`, then
-/// ` folder 2`, and so on.
-fn apart_from_files(used: &BTreeSet<String>, prefix: &str, names: &mut [String]) {
-    for depth in 0..names.len() {
-        let own = names[depth].clone();
-        let mut again = 0;
-        while used.contains(&format!("{prefix}{}", names[..=depth].join("/")).to_lowercase()) {
-            again += 1;
-            names[depth] = if again == 1 {
-                format!("{own} folder")
-            } else {
-                format!("{own} folder {again}")
-            };
-        }
-    }
 }
 
 /// Empty the staging folder: a file an earlier export left is plaintext that must not linger.
@@ -207,6 +171,46 @@ pub fn live_folders(connection: &Connection) -> Result<BTreeMap<String, Folder>>
             folders.insert(id, folder);
         }
     }
+    Ok(folders)
+}
+
+pub(crate) fn vault_folders(connection: &Connection) -> Result<BTreeMap<String, Folder>> {
+    const ATTACHMENTS: &str = "Attachments";
+    let mut folders = live_folders(connection)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT p.id, p.kind, p.title FROM entity p
+          WHERE p.deleted_at IS NULL AND p.kind <> 'locker_item'
+            AND p.id IN (SELECT d.parent_id FROM entity d
+                          WHERE d.kind = 'document' AND d.deleted_at IS NULL
+                            AND d.parent_kind <> 'folder')",
+    )?;
+    let mut owners = statement.query([])?;
+    while let Some(row) = owners.next()? {
+        let kind = match row.get::<_, String>(1)?.as_str() {
+            "person" => "Person",
+            "note" => "Note",
+            "task" => "Reminder",
+            "event" => "Event",
+            "txn" => "Transaction",
+            "workout" => "Workout",
+            _ => continue,
+        };
+        let title = row.get::<_, String>(2)?;
+        folders.insert(
+            crate::id::get_id(row, 0)?,
+            Folder {
+                name: format!("{kind} - {title}"),
+                parent: Some(ATTACHMENTS.to_owned()),
+            },
+        );
+    }
+    folders.insert(
+        ATTACHMENTS.to_owned(),
+        Folder {
+            name: ATTACHMENTS.to_owned(),
+            parent: None,
+        },
+    );
     Ok(folders)
 }
 
@@ -268,18 +272,24 @@ fn export_zip(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             context: "document.export_zip ran without a staging folder".to_owned(),
         });
     };
-    let scope = ctx.optional_str("folder_id");
+    let scope = export_folder(ctx);
 
     let folders = live_folders(connection)?;
-    let archive_name = scope
-        .and_then(|id| folders.get(id))
-        .map_or_else(|| "Documents".to_owned(), |folder| file_stem(&folder.name));
+    let archive_name = match scope.as_deref() {
+        Some(id) => {
+            let folder = folders.get(id).ok_or_else(|| VaultError::Invariant {
+                context: "the selected export folder is no longer available".to_owned(),
+            })?;
+            file_stem(&folder.name)
+        }
+        None => "Documents".to_owned(),
+    };
 
     let documents = live_documents(connection)?;
 
     clear(&staging)?;
     let target = staging.join("export.zip");
-    let written = write_archive(blobs, &target, &folders, scope, documents);
+    let written = write_archive(blobs, &target, &folders, scope.as_deref(), documents);
     match written {
         Ok((count, left)) => Ok(serde_json::json!({
             "path": target.to_string_lossy(),
@@ -309,7 +319,7 @@ fn write_archive(
     let mut zip = ZipWriter::new(BufWriter::new(File::create(target)?));
     let (added, left) = add_documents(&mut zip, blobs, folders, scope, documents, "")?;
     add_left_out(&mut zip, &left)?;
-    zip.finish()?;
+    zip.finish_file()?;
     Ok((added, left))
 }
 
@@ -359,8 +369,10 @@ fn add_documents_inner<W: Write + Seek>(
     prefix: &str,
     cancelled: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<(u64, Vec<LeftOut>)> {
-    let mut used: BTreeSet<String> = BTreeSet::new();
-    let mut dirs: BTreeSet<String> = BTreeSet::new();
+    let mut paths = ArchivePaths::default();
+    if prefix.is_empty() {
+        paths.reserve("Left out.txt");
+    }
     let mut added = 0_u64;
     let mut left: Vec<LeftOut> = Vec::new();
     for (title, blob, folder, media_type) in documents {
@@ -370,7 +382,7 @@ fn add_documents_inner<W: Write + Seek>(
             });
         }
         let doc_name = export_file_name(&title, &media_type);
-        let Some(mut names) = path_of(folders, folder.as_deref(), scope) else {
+        let Some(names) = path_of(folders, folder.as_deref(), scope) else {
             if scope.is_none() {
                 left.push(LeftOut {
                     name: doc_name,
@@ -379,12 +391,11 @@ fn add_documents_inner<W: Write + Seek>(
             }
             continue;
         };
-        let shown = format!(
-            "{prefix}{}",
-            [names.as_slice(), std::slice::from_ref(&doc_name)]
-                .concat()
-                .join("/")
-        );
+        let mut directory = prefix.to_owned();
+        for (id, folder) in names {
+            directory = paths.folder(id.as_bytes(), &directory, &folder);
+        }
+        let name = paths.file(&format!("{directory}{doc_name}"));
         let (path, why) = match blobs.path_of(&blob) {
             Ok(Some(path)) => (Some(path), UNREADABLE),
             Ok(None) => (None, NOT_HERE),
@@ -395,28 +406,30 @@ fn add_documents_inner<W: Write + Seek>(
             let size = file.metadata().ok()?.len();
             Some((file, size))
         }) else {
-            left.push(LeftOut { name: shown, why });
+            left.push(LeftOut { name, why });
             continue;
         };
-        apart_from_files(&used, prefix, &mut names);
-        for depth in 1..=names.len() {
-            dirs.insert(format!("{prefix}{}", names[..depth].join("/")).to_lowercase());
-        }
-        names.push(doc_name);
-        let name = unique_among(&mut used, &dirs, format!("{prefix}{}", names.join("/")));
-        if let Some(cancelled) = cancelled {
-            zip.add(
+        let included = if let Some(cancelled) = cancelled {
+            zip.add_verified_file(
                 &name,
                 size,
+                &blob,
                 CancelReader {
                     inner: file,
                     cancelled,
                 },
-            )?;
+            )?
         } else {
-            zip.add(&name, size, file)?;
+            zip.add_verified_file(&name, size, &blob, file)?
+        };
+        if included {
+            added += 1;
+        } else {
+            left.push(LeftOut {
+                name,
+                why: UNREADABLE,
+            });
         }
-        added += 1;
     }
     Ok((added, left))
 }
@@ -532,7 +545,10 @@ mod tests {
             .map(|(title, blob, folder)| {
                 (
                     (*title).to_owned(),
-                    (*blob).to_owned(),
+                    match *blob {
+                        "a" | "ok" => crate::blob::content_digest(b"original"),
+                        _ => (*blob).to_owned(),
+                    },
                     folder.map(str::to_owned),
                     String::new(),
                 )

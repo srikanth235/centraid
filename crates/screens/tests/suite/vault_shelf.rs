@@ -1003,6 +1003,52 @@ fn freezing_a_vault_this_phone_does_not_hold_is_not_an_error_and_a_freeze_is_kep
     assert!(phone.held(&a).frozen.is_none());
 }
 
+// ---- what the iPhone fills in other apps ----------------------------------------
+
+#[test]
+fn only_the_vault_in_front_is_copied_for_filling_and_an_erased_one_takes_its_key() {
+    use wire::LockerFillCopied as Said;
+    let dir = scratch();
+    let a = lay_down(&dir, "a", "A");
+    let b = lay_down(&dir, "b", "B");
+    let mut phone = Phone::on(&dir, None);
+    phone.keep_seed();
+    phone.record_index(&a, 0);
+    phone.record_index(&b, 1);
+    phone.launch();
+    for (id, title) in [(&a, "Login of A"), (&b, "Login of B")] {
+        keep_login(&phone.shelf.core_of(id).expect("it is open"), title);
+    }
+    let has = |phone: &Phone, key, title: &str| {
+        phone
+            .fill_copy(key)
+            .is_some_and(|copy| copy.contains(title))
+    };
+
+    assert_eq!(phone.say_fill_key([1; 32]), Said::Kept);
+    assert!(has(&phone, [1; 32], "Login of A") && !has(&phone, [1; 32], "Login of B"));
+    assert!(phone.shelf.bring_to_front(&b));
+    assert!(has(&phone, [1; 32], "Login of B") && !has(&phone, [1; 32], "Login of A"));
+
+    phone.shelf.forget(&b);
+    assert!(phone.fill_copy([1; 32]).is_none());
+    assert_eq!(
+        phone.say_fill_key([1; 32]),
+        Said::NewKey,
+        "never used again"
+    );
+    assert_eq!(phone.say_fill_key([2; 32]), Said::Kept);
+    assert!(has(&phone, [2; 32], "Login of A") && !has(&phone, [2; 32], "Login of B"));
+
+    phone.shelf.forget(&a);
+    assert!(phone.fill_copy([2; 32]).is_none());
+    assert_eq!(
+        phone.say_fill_key([2; 32]),
+        Said::Off,
+        "the last vault is gone"
+    );
+}
+
 // ---- forget --------------------------------------------------------------------
 
 #[test]
@@ -1078,4 +1124,67 @@ fn a_vault_file_outside_the_shelfs_own_directories_loses_its_holding_and_not_its
     // A path at the shelf's root: the root itself is never deleted either.
     assert!(!files::delete_vault(&dir, &dir.join(files::VAULT_FILE)));
     assert!(dir.exists());
+}
+
+#[test]
+fn a_forwarded_permission_prompt_expires_when_the_vault_changes_even_if_both_ask() {
+    use std::time::Duration;
+    use wire::FollowVerb::{Enrol, Status};
+    use wire::shell_effect::Kind::StoreRead;
+
+    // Found through the running shelf so both vaults use the platform's
+    // normal file protection and the second one is in front.
+    let mut phone = Phone::new();
+    phone.keep_seed();
+    phone.launch();
+    let first = phone.shelf.found(None, "B");
+    phone.apply(&first.writes);
+    let b = phone.holdings().foreground;
+    let second = phone.shelf.found(None, "A");
+    phone.apply(&second.writes);
+    let a = phone.holdings().foreground;
+    assert!(!a.is_empty() && !b.is_empty() && a != b);
+    let front = &phone.driver.handle;
+    let request = |verb: wire::FollowVerb, ask_id| {
+        let response = front
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Follow(wire::FollowRequest {
+                    verb: verb as i32,
+                    system: "contacts".to_owned(),
+                    ask_id,
+                    ..Default::default()
+                })),
+            })
+            .unwrap();
+        let Some(wire::response::Kind::Follow(answer)) = response.kind else {
+            panic!("expected a response for Contacts");
+        };
+        answer
+    };
+    let prompt = || loop {
+        let event = front
+            .next_event(Duration::from_secs(2))
+            .unwrap()
+            .expect("forwarded permission prompt");
+        if let Some(wire::event::Kind::Effect(effect)) = event.kind
+            && matches!(&effect.kind, Some(StoreRead(read)) if read.system == "contacts" && read.ask_permission)
+        {
+            break effect;
+        }
+    };
+
+    assert_eq!(request(Enrol, 0).asked, 1);
+    let first = prompt();
+    let old_id = first.effect_id;
+    // Put A's real forwarded effect back in the shell queue to reproduce the
+    // switch after forwarding and before delivery without a timing race.
+    assert!(front.events().push(wire::Event {
+        kind: Some(wire::event::Kind::Effect(first))
+    }));
+    assert!(phone.shelf.bring_to_front(&b));
+    assert_eq!(request(Enrol, 0).asked, 1);
+    let second = prompt();
+    assert_ne!(second.effect_id, old_id, "A's prompt reached B");
+    assert!(request(Status, old_id).stale);
+    assert!(request(Status, second.effect_id).status.unwrap().asking);
 }

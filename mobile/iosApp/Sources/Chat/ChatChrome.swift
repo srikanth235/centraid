@@ -64,6 +64,7 @@ struct ChatTitle: View {
 /// window, with the chat dimmed behind it. A tap on the dimmed chat, a swipe back or the screen reader's
 /// escape closes it; focus moves in on open and the screen is announced anew on close.
 struct ChatDrawerHost: View {
+    @Environment(\.layoutDirection) private var direction
     @ObservedObject var store: RoomStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -86,7 +87,9 @@ struct ChatDrawerHost: View {
                         .background(Surface.page.shadow(color: .black.opacity(0.18), radius: 14, x: 4).ignoresSafeArea())
                         .simultaneousGesture(
                             DragGesture(minimumDistance: 24).onEnded { drag in
-                                if drag.translation.width < -60, abs(drag.translation.height) < 80 { store.dismissDrawer() }
+                                if EdgeSwipeHome.accepts(drag.translation, rightToLeft: direction == .leftToRight) {
+                                    store.dismissDrawer()
+                                }
                             }
                         )
                         .accessibilityElement(children: .contain)
@@ -138,7 +141,7 @@ struct ChatDrawerPanel<Fallback: View>: View {
                 if room.statusLine.refused, room.statusLine.actionLabel.isEmpty {
                     ChatDrawerRefusal(sentence: room.statusLine.sentence)
                 } else {
-                    RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
+                    StatusLineView(roomStatus: room.statusLine, onTap: callbacks.tap)
                         .padding(.top, 8)
                 }
             }

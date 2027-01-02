@@ -8,8 +8,8 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::room_support::{
-    change_moment, change_option, change_text, command, first, key_of, open, phone, reader,
-    room_call, shown_at, status_of, tap, text,
+    change_moment, change_option, change_text, change_text_seq, command, first, key_of, open,
+    phone, reader, room_call, shown_at, status_of, tap, text,
 };
 
 const TODAY: &str = "2026-11-26";
@@ -22,7 +22,7 @@ fn figure(handle: &Handle, metric: &str, back: i64, value: f64) {
     let day = day_before(back);
     command(
         handle,
-        "measurement.log",
+        "measurement.add",
         json!({ "day": day, "metric": metric, "value": value }),
         &format!("{metric}-{day}"),
     );
@@ -51,8 +51,8 @@ fn day_total(handle: &Handle, metric: &str, day: &str) -> Option<f64> {
 fn workout(handle: &Handle, title: &str, kind: &str, starts: &str) -> String {
     command(
         handle,
-        "workout.log",
-        json!({ "type": kind, "title": title, "starts": starts, "moving_s": 1_800 }),
+        "workout.add",
+        json!({ "kind": kind, "title": title, "starts": starts, "moving_s": 1_800 }),
         title,
     )["id"]
         .as_str()
@@ -63,7 +63,7 @@ fn workout(handle: &Handle, title: &str, kind: &str, starts: &str) -> String {
 fn reading(handle: &Handle, metric: &str, at: &str, value: f64) {
     command(
         handle,
-        "reading.add",
+        "measurement.add",
         json!({ "metric": metric, "at": at, "value": value }),
         &format!("{metric}-{at}"),
     );
@@ -222,6 +222,155 @@ fn the_day_whose_figures_are_edited_is_named_and_can_be_changed() {
     assert_eq!(day_total(&handle, "steps", "2026-11-25"), Some(5_000.0));
 }
 
+fn sync_day(handle: &Handle, steps: i64, exercise: i64, key: &str) {
+    command(
+        handle,
+        "measurement.record",
+        json!({
+            "origin":{"system":"health","ref":"health:primary","device_id":"phone","cursor":key},
+            "days":[
+                {"day":TODAY,"metric":"steps","value":steps},
+                {"day":TODAY,"metric":"exercise_min","value":exercise}
+            ]
+        }),
+        key,
+    );
+}
+
+fn edit_day(handle: &Handle, platform: &str) -> wire::RoomShown {
+    let summary = first(room_call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "health".into(),
+            tab: "health".into(),
+            root: true,
+            platform: platform.into(),
+            ..Default::default()
+        }),
+    ));
+    let page = first(tap(handle, summary.instance, "metric/steps"));
+    first(tap(handle, page.instance, "menu/edit"))
+}
+
+fn save_day(handle: &Handle, form: &wire::RoomShown) -> wire::RoomShown {
+    let page = shown_at(
+        &tap(handle, form.instance, "form/save"),
+        "health/metric/steps",
+    );
+    assert_eq!(status_of(&page).unwrap().action_selector_id, "status/undo");
+    page
+}
+
+#[test]
+fn one_undo_takes_back_only_the_figures_the_day_form_changed() {
+    for platform in ["ios", "android"] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path(), "health-day-undo");
+        let steps = || day_total(&handle, "steps", TODAY);
+        let exercise = || day_total(&handle, "exercise_min", TODAY);
+        sync_day(&handle, 1000, 20, "initial");
+        let form = edit_day(&handle, platform);
+        change_text(&handle, form.instance, "field/steps", "1200");
+        sync_day(&handle, 1000, 30, "exercise-only");
+        let page = save_day(&handle, &form);
+        assert_eq!((steps(), exercise()), (Some(1200.), Some(30.)));
+        tap(&handle, page.instance, "status/undo");
+        assert_eq!((steps(), exercise()), (Some(1000.), Some(30.)));
+
+        figure(&handle, "steps", 0, 900.);
+        let form = edit_day(&handle, platform);
+        change_text(&handle, form.instance, "field/steps", "");
+        change_text_seq(&handle, form.instance, "field/exercise_min", 2, "40");
+        change_text_seq(&handle, form.instance, "field/sleep_hours", 3, "7");
+        change_text_seq(&handle, form.instance, "field/sleep_minutes", 4, "30");
+        let page = save_day(&handle, &form);
+        assert_eq!((steps(), exercise()), (Some(1000.), Some(40.)));
+        assert_eq!(day_total(&handle, "sleep_min", TODAY), Some(450.));
+        tap(&handle, page.instance, "status/undo");
+        assert_eq!((steps(), exercise()), (Some(900.), Some(30.)));
+        assert_eq!(day_total(&handle, "sleep_min", TODAY), None);
+        let summary = open(&handle, "health", true);
+        let take = first(tap(&handle, summary.instance, "says/clear/steps"));
+        assert_eq!(steps(), Some(1000.));
+        assert_eq!(status_of(&take).unwrap().action_selector_id, "status/undo");
+        tap(&handle, take.instance, "status/undo");
+        assert_eq!(steps(), Some(900.));
+    }
+}
+
+#[test]
+fn a_stale_daily_save_refuses_all_touched_figures_and_keeps_the_form() {
+    for platform in ["ios", "android"] {
+        for conflict in ["edit", "clear", "source", "second"] {
+            let dir = tempfile::tempdir().unwrap();
+            let handle = phone(dir.path(), "health-day-stale");
+            sync_day(&handle, 1000, 20, "initial");
+            if conflict == "clear" || conflict == "source" {
+                figure(&handle, "steps", 0, 900.);
+            }
+            let form = edit_day(&handle, platform);
+            let draft = if conflict == "clear" { "" } else { "1200" };
+            change_text(&handle, form.instance, "field/steps", draft);
+            change_text_seq(&handle, form.instance, "field/exercise_min", 2, "40");
+            let (steps, minutes) = match conflict {
+                "source" => {
+                    sync_day(&handle, 1100, 20, "new-source");
+                    (900., 20.)
+                }
+                "second" => {
+                    figure(&handle, "exercise_min", 0, 32.);
+                    (1000., 32.)
+                }
+                _ => {
+                    command(
+                        &handle,
+                        "measurement.add",
+                        json!({"day":TODAY,"metric":"steps","value":1350}),
+                        "newer",
+                    );
+                    (1350., 20.)
+                }
+            };
+            let shown = shown_at(&tap(&handle, form.instance, "form/save"), key_of(&form));
+            assert_eq!(shown.instance, form.instance);
+            assert!(
+                status_of(&shown).is_some_and(|s| s.refused && s.action_selector_id.is_empty())
+            );
+            assert!(line(&text(&shown), "field/exercise_min").contains("40"));
+            assert_eq!(day_total(&handle, "steps", TODAY), Some(steps));
+            assert_eq!(day_total(&handle, "exercise_min", TODAY), Some(minutes));
+        }
+    }
+}
+
+#[test]
+fn a_matching_sync_needs_no_undo_and_a_newer_update_blocks_an_entire_day_undo() {
+    for platform in ["ios", "android"] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path(), "health-day-agree");
+        sync_day(&handle, 1000, 20, "initial");
+        let form = edit_day(&handle, platform);
+        change_text(&handle, form.instance, "field/steps", "1200");
+        sync_day(&handle, 1200, 20, "agrees");
+        let shown = shown_at(
+            &tap(&handle, form.instance, "form/save"),
+            "health/metric/steps",
+        );
+        assert!(status_of(&shown).is_none_or(|s| s.action_selector_id != "status/undo"));
+        sync_day(&handle, 1400, 20, "later");
+        assert_eq!(day_total(&handle, "steps", TODAY), Some(1400.));
+        let form = edit_day(&handle, platform);
+        change_text(&handle, form.instance, "field/steps", "1450");
+        change_text_seq(&handle, form.instance, "field/exercise_min", 2, "30");
+        let page = save_day(&handle, &form);
+        sync_day(&handle, 1400, 25, "after-save");
+        let refused = first(tap(&handle, page.instance, "status/undo"));
+        assert!(status_of(&refused).is_some_and(|s| s.refused));
+        assert_eq!(day_total(&handle, "steps", TODAY), Some(1450.));
+        assert_eq!(day_total(&handle, "exercise_min", TODAY), Some(30.));
+    }
+}
+
 #[test]
 fn figures_for_a_day_still_ahead_are_asked_about() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -310,7 +459,13 @@ fn workouts_are_grouped_by_month_and_filtered_by_kind_and_star() {
         line(&page, &format!("row #row/{dawn} ")).contains("star"),
         "{page}"
     );
-    assert!(page.contains("#menu/select"), "{page}");
+    let select = page.find("#filter/select").expect("Select in the funnel");
+    assert!(select < page.find("#filter/open").expect("Filter after Select"));
+    assert!(
+        !page.contains("#key/menu") && !page.contains("#menu/select"),
+        "{page}"
+    );
+    assert!(page.contains("#key/add"), "{page}");
 
     let run = page
         .lines()
@@ -341,6 +496,38 @@ fn workouts_are_grouped_by_month_and_filtered_by_kind_and_star() {
 }
 
 #[test]
+fn selecting_from_the_workout_funnel_keeps_the_filtered_rows() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "health-workout-select");
+    let run = workout(&handle, "Dawn loop", "run", "2026-11-24T07:00:00Z");
+    workout(&handle, "Lane swim", "swim", "2026-11-20T07:00:00Z");
+    command(
+        &handle,
+        "flag.set",
+        json!({ "flag": "starred", "ids": [run] }),
+        "star",
+    );
+    let shown = open(&handle, "health/workouts", true);
+    let filtered = first(tap(&handle, shown.instance, "filter/starred"));
+    let selecting = first(tap(&handle, filtered.instance, "filter/select"));
+    let page = text(&selecting);
+    assert!(
+        page.contains("Dawn loop") && !page.contains("Lane swim"),
+        "{page}"
+    );
+    assert!(!page.contains("#filter/select"), "{page}");
+    let picked = text(&first(tap(
+        &handle,
+        selecting.instance,
+        &format!("row/{run}"),
+    )));
+    assert!(
+        picked.contains("#selection/star") && picked.contains("#selection/trash"),
+        "{picked}"
+    );
+}
+
+#[test]
 fn a_filter_that_leaves_nothing_says_so_and_keeps_its_key() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "health-workout-none");
@@ -349,6 +536,10 @@ fn a_filter_that_leaves_nothing_says_so_and_keeps_its_key() {
     let none = text(&first(tap(&handle, shown.instance, "filter/starred")));
     assert!(none.contains("No workouts match"), "{none}");
     assert!(none.contains("filter/clear"), "{none}");
+    assert!(
+        !none.contains("#filter/select") && !none.contains("#key/menu"),
+        "{none}"
+    );
     assert!(!none.contains("Log a workout"), "{none}");
 }
 
@@ -409,6 +600,44 @@ fn a_workout_kind_is_added_renamed_and_deleted_from_its_page() {
 }
 
 #[test]
+fn health_names_the_same_store_in_more_and_keeps_manual_entry_after_the_first_save() {
+    for (platform, connect) in [
+        ("ios", "Connect to Apple Health"),
+        ("android", "Connect to Health Connect"),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = phone(dir.path(), "health-summary-add");
+        let mut summary = first(room_call(
+            &handle,
+            wire::room_request::Kind::Open(wire::RoomOpen {
+                key: "health".to_owned(),
+                tab: "health".to_owned(),
+                root: true,
+                platform: platform.to_owned(),
+                ..Default::default()
+            }),
+        ));
+        let drawn = text(&summary);
+        for id in ["first/health/action", "more/follow-health"] {
+            assert!(line(&drawn, id).contains(connect), "{platform}: {drawn}");
+        }
+        for (selector, value) in [("first/health/also", "70"), ("summary/add-reading", "71")] {
+            let drawn = text(&summary);
+            assert!(line(&drawn, selector).contains("Add a reading"), "{drawn}");
+            let form = first(tap(&handle, summary.instance, selector));
+            assert_eq!(key_of(&form), "health/reading/new");
+            change_text(&handle, form.instance, "field/value", value);
+            summary = shown_at(&tap(&handle, form.instance, "form/save"), "health");
+            assert!(text(&summary).contains("summary/add-reading"));
+        }
+        let vitals = text(&open(&handle, "health/vitals", false));
+        for value in ["70.0 kg", "71.0 kg"] {
+            assert!(vitals.contains(value), "{vitals}");
+        }
+    }
+}
+
+#[test]
 fn vitals_is_a_page_with_back_and_shows_the_latest_value() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "health-vitals-page");
@@ -455,4 +684,86 @@ fn a_new_reading_is_for_the_measurement_in_view_and_is_shown_after_it() {
         status_of(&after).is_some_and(|status| status.sentence.contains("glucose")),
         "{page}"
     );
+}
+
+#[test]
+fn only_visible_store_totals_carry_the_freshness_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "stored-figures");
+    let page = |period: &str| {
+        let shown = open(&handle, "health/metric/steps", true);
+        text(&first(change_option(
+            &handle,
+            shown.instance,
+            "range",
+            period,
+        )))
+    };
+    let notice = "Some saved totals may be out of date.";
+    assert!(!page("week").contains(notice));
+    command(
+        &handle,
+        "measurement.record",
+        json!({
+            "origin":{"system":"health","ref":"health:primary","device_id":"phone","cursor":"first"},
+            "days":[{"day":day_before(90),"metric":"steps","value":300}]
+        }),
+        "old",
+    );
+    figure(&handle, "steps", 0, 200.0);
+    for period in ["week", "month"] {
+        assert!(!page(period).contains(notice));
+    }
+    for period in ["six_months", "year"] {
+        let shown = page(period);
+        assert!(
+            shown.contains("500 steps") && shown.contains(notice),
+            "{shown}"
+        );
+        assert!(!shown.contains("#health/access"));
+    }
+    for (value, displayed, follows) in [
+        (100, 200, false),
+        (300, 200, false),
+        (200, 200, true),
+        (600, 600, true),
+    ] {
+        command(
+            &handle,
+            "measurement.record",
+            json!({
+                "origin":{"system":"health","ref":"health:primary","device_id":"phone"},
+                "days":[{"day":TODAY,"metric":"steps","value":value}]
+            }),
+            &format!("source-{value}"),
+        );
+        let shown = page("week");
+        assert!(
+            shown.contains(&format!("{displayed} steps")) && shown.contains(notice) == follows,
+            "{shown}"
+        );
+    }
+    command(
+        &handle,
+        "measurement.add",
+        json!({"day":TODAY,"metric":"steps","value":450}),
+        "correct-again",
+    );
+    let shown = page("week");
+    assert!(
+        shown.contains("450 steps") && !shown.contains(notice),
+        "{shown}"
+    );
+    command(
+        &handle,
+        "measurement.clear",
+        json!({"day":TODAY,"metric":"steps"}),
+        "manual-clear",
+    );
+    let shown = page("week");
+    assert!(
+        shown.contains("600 steps") && shown.contains(notice),
+        "{shown}"
+    );
+    assert!(!shown.contains("#health/access"));
 }

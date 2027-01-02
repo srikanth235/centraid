@@ -1,7 +1,6 @@
 package org.centraid.android.kit
 
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -19,9 +18,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,13 +37,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -92,8 +93,10 @@ internal fun menuOrdered(actions: List<KitRowAction>, labels: List<String>): Lis
     return first + listed.sortedBy { labels.indexOf(it.label) } + last
 }
 
-/** A row a long press lifts, to drag it to a new place. */
-public class RowLift(val onDrag: (Float) -> Unit, val onDrop: () -> Unit)
+/** A row that can be dragged to a new place. Held and let go where it is, it opens its [menu]. */
+public class RowLift {
+    var menu: Boolean by mutableStateOf(false)
+}
 
 private val ACTION_WIDTH = 76.dp
 private const val FULL_SWIPE = 0.6f
@@ -135,7 +138,6 @@ public fun KitSwipeRow(
     onTap: (() -> Unit)? = null,
     /** False where a long press does something else (it lifts a row to reorder it). */
     menuOnLongPress: Boolean = true,
-    /** Long press and drag moves the row; long press alone still opens the menu. */
     lift: RowLift? = null,
     menuActions: List<KitRowAction> = actions,
     content: @Composable () -> Unit,
@@ -154,39 +156,40 @@ public fun KitSwipeRow(
     // THE SETTLE under a finger lifted or a row tapped shut: a spring, or a snap with animations off.
     val settle = motion(spring<Float>())
     var menu by remember { mutableStateOf(false) }
-    val graphite = appAccent("locker").fill
+    val revealed by remember { derivedStateOf { offset.value <= -0.5f } }
+    val ground = LocalRowGround.current
     Box(modifier.onSizeChanged { width = it.width }) {
-        // THE ACTIONS sit behind the row, at the end edge; Delete is the one nearest it.
-        Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
-            swipeActions.forEach { action ->
-                val fill = when (action.tone) {
-                    KitRowAction.Tone.Neutral -> graphite
-                    KitRowAction.Tone.Amber -> StateColor.Amber.fill
-                    KitRowAction.Tone.Red -> StateColor.Red.fill
-                }
-                Box(
-                    Modifier
-                        .width(ACTION_WIDTH)
-                        .fillMaxHeight()
-                        .clipToBounds()
-                        .background(fill)
-                        .clickable {
-                            offset.settleTo(0f, settle)
-                            action.onPress()
+        if (revealed) {
+            val graphite = appAccent("locker").fill
+            Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
+                swipeActions.forEach { action ->
+                    val fill = when (action.tone) {
+                        KitRowAction.Tone.Neutral -> graphite
+                        KitRowAction.Tone.Amber -> StateColor.Amber.fill
+                        KitRowAction.Tone.Red -> StateColor.Red.fill
+                    }
+                    Box(
+                        Modifier
+                            .layout { measurable, constraints ->
+                                val share = ceil(maxOf(reveal, -offset.value) / swipeActions.size).toInt()
+                                val key = measurable.measure(constraints.constrain(Constraints.fixedWidth(share)))
+                                layout(key.width, key.height) { key.place(0, 0) }
+                            }
+                            .fillMaxHeight()
+                            .clipToBounds()
+                            .background(fill)
+                            .clickable {
+                                offset.settleTo(0f, settle)
+                                action.onPress()
+                            }
+                            .testTag("row-action-${action.id}")
+                            .semantics { role = Role.Button },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (action.icon.isNotEmpty()) CentraidIcon(iconKey = action.icon, tint = Color.White, size = 20.dp)
+                            Text(action.label, style = kitTextStyle(KitType.Meta), color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
                         }
-                        .testTag("row-action-${action.id}")
-                        // BEHIND THE ROW, NOT ON IT: while the row is shut these keys are covered, so a screen reader
-                        // would land on a button nobody can see (and read the same word once per row). Its actions are
-                        // the row's own custom actions below, and the row's long press is the same menu.
-                        .semantics {
-                            role = Role.Button
-                            if (offset.value > -1f) hideFromAccessibility()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (action.icon.isNotEmpty()) CentraidIcon(iconKey = action.icon, tint = Color.White, size = 20.dp)
-                        Text(action.label, style = kitTextStyle(KitType.Meta), color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -194,7 +197,7 @@ public fun KitSwipeRow(
         Box(
             Modifier
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
-                .background(LocalRowGround.current ?: Surface.card)
+                .then(if (revealed || ground == null) Modifier.background(ground ?: Surface.card) else Modifier)
                 // EVERY ACTION BY NAME FOR A SCREEN READER: the swipe is a gesture it does not make.
                 .semantics { customActions = menuActions.filter { it.enabled }.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
                 .draggable(
@@ -214,40 +217,19 @@ public fun KitSwipeRow(
                         }
                     },
                 )
-                .then(
-                    if (lift == null) {
-                        Modifier.combinedClickable(
-                            onClick = {
-                                if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
-                            },
-                            onLongClick = if (menuOnLongPress) ({ menu = true }) else null,
-                        )
-                    } else {
-                        Modifier
-                            .clickable {
-                                if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
-                            }
-                            .pointerInput(lift) {
-                                var moved = 0f
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { moved = 0f },
-                                    onDrag = { change, amount ->
-                                        change.consume()
-                                        moved += kotlin.math.abs(amount.y)
-                                        lift.onDrag(amount.y)
-                                    },
-                                    onDragEnd = {
-                                        lift.onDrop()
-                                        if (moved < viewConfiguration.touchSlop) menu = true
-                                    },
-                                    onDragCancel = { lift.onDrop() },
-                                )
-                            }
+                .combinedClickable(
+                    onClick = {
+                        if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
                     },
+                    onLongClick = if (menuOnLongPress && lift == null) ({ menu = true }) else null,
                 ),
         ) {
             content()
-            KitMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.menuTestIds(), containerColor = Surface.card) {
+            val close = {
+                menu = false
+                lift?.menu = false
+            }
+            KitMenu(expanded = menu || lift?.menu == true, onDismissRequest = close, modifier = Modifier.menuTestIds(), containerColor = Surface.card) {
                 val apart = menuActions.indexOfFirst { it.tone == KitRowAction.Tone.Red }
                 menuActions.forEachIndexed { index, action ->
                     if (index > 0 && index == apart) KitMenuDivider()
@@ -258,7 +240,7 @@ public fun KitSwipeRow(
                         enabled = action.enabled,
                         opens = action.opensSubmenu,
                         onClick = {
-                            menu = false
+                            close()
                             action.onPress()
                         },
                         modifier = Modifier.testTag("row-menu-${action.id}"),

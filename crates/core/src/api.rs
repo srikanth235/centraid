@@ -8,6 +8,44 @@ use centraid_vault::{Principal, Vault};
 use crate::convert::value_from_wire;
 use crate::error::{CoreError, Result};
 
+pub(crate) fn document_text(
+    vault: &Vault,
+    ask: &wire::DocumentTextRequest,
+    changes: &crate::events::ChangeFeed,
+) -> Result<wire::DocumentTextResponse> {
+    let Some(owner) = vault.vault_id()? else {
+        return Ok(wire::DocumentTextResponse::default());
+    };
+    if ask.owner_vault_id != owner
+        && (!ask.owner_vault_id.is_empty() || ask.result.is_some() || ask.before_row != 0)
+    {
+        return Ok(wire::DocumentTextResponse::default());
+    }
+    let mut answer = wire::DocumentTextResponse {
+        owner_vault_id: owner,
+        ..Default::default()
+    };
+    if let Some(result) = &ask.result {
+        let tables = vault.accept_document_text(&result.content_id, &result.text)?;
+        changes.committed(&tables);
+    } else {
+        let page = vault.documents_without_text(ask.before_row)?;
+        answer.next_before_row = page.next_before_row;
+        answer.files = page
+            .files
+            .into_iter()
+            .filter_map(|file| {
+                Some(wire::DocumentTextFile {
+                    content_id: file.hash,
+                    path: file.path.into_os_string().into_string().ok()?,
+                    pdf: file.pdf,
+                })
+            })
+            .collect();
+    }
+    Ok(answer)
+}
+
 /// THE BYTE DOOR'S READ HALF, as the wire spells it (D-1020-DC1).
 ///
 /// One answer per ref, in the order they were asked, **including the ones that
@@ -438,6 +476,26 @@ pub(crate) fn invoke_raw(
     changes: &crate::events::ChangeFeed,
     keyed: Option<&centraid_vault::action_key::KeyMark<'_>>,
 ) -> Result<centraid_vault::commands::CommandOutcome> {
+    invoke_if(
+        vault,
+        registry,
+        principal,
+        call,
+        changes,
+        keyed,
+        |_, asked| Some(asked.to_owned()),
+    )
+}
+
+pub(crate) fn invoke_if(
+    vault: &Vault,
+    registry: &Registry,
+    principal: &centraid_vault::Principal,
+    call: &Invocation,
+    changes: &crate::events::ChangeFeed,
+    keyed: Option<&centraid_vault::action_key::KeyMark<'_>>,
+    receipt: fn(&serde_json::Value, &str) -> Option<String>,
+) -> Result<centraid_vault::commands::CommandOutcome> {
     if call.invoke_key.is_empty() {
         // REQUIRED, unlike v0, where the fallback was the call's ORDINAL and
         // only stable for a handler making the same call sequence every time.
@@ -466,7 +524,7 @@ pub(crate) fn invoke_raw(
         Some(actor) => command.by(actor),
         None => command,
     };
-    let outcome = vault.execute_keyed(registry, principal, &command, keyed)?;
+    let outcome = vault.execute_keyed_if(registry, principal, &command, keyed, receipt)?;
     // AFTER THE COMMIT, because that is when the guard reads its census, and a
     // screen redrawn from a transaction that could still roll back is the
     // failure this ordering exists to prevent.

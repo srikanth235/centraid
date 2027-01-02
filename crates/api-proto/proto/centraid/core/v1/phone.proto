@@ -256,7 +256,7 @@ message ClassStatus {
   repeated Waiting waiting = 6;
 }
 
-// HOW FAR A RESTORE HAS BROUGHT THE PHOTOS BACK (#1209, R3), counted from the vault's own content
+// HOW FAR A RESTORE HAS BROUGHT THE FILES BACK (#1209, R3), counted from the vault's own content
 // rows against what the content store holds on this phone. Previews and originals are files, not
 // chunks; an original the member freed from this phone on purpose, or one the OS library holds, is
 // counted as back, because a restore does not owe it.
@@ -265,6 +265,7 @@ message RestoreProgress {
   uint64 previews_back = 2;
   uint64 originals_total = 3;
   uint64 originals_back = 4;
+  bool needs_space = 5;
 }
 
 // WHAT A RESTORE STILL OWES, FOR THESE PHOTOS: the Photos room asks it to say how far the restore
@@ -808,6 +809,9 @@ message BackupStatusResponse {
   // THE RECORD OF THE BACKUP ON THIS PHONE IS DAMAGED, the vault is not: nothing else is said but
   // `first_item_ms`, and pairing starts a new record.
   bool record_damaged = 31;
+  // Pending camera-roll imports whose latest read failed. Unlike waiting, this
+  // excludes previously imported originals and their previews.
+  uint64 discovery_unreadable = 32;
 }
 
 message ForgottenGateway {
@@ -1075,6 +1079,9 @@ message FetchOriginalRequest {
   // 32 raw bytes: the BLAKE3 of the whole plaintext, which is
   // `StageHandle.content_hash` decoded from hex.
   bytes content_hash = 1;
+  // The phone's own PDF renderer leaves out marks and form values (Android's): `path` names a copy
+  // with them painted into the pages when the file has any. For drawing only, never for a share.
+  bool paint_marks = 2;
 }
 
 enum FetchOutcome {

@@ -151,16 +151,13 @@ impl World {
 
     pub fn notebook(&self, title: &str) -> String {
         self.made(
-            "container.create",
+            "container.add",
             json!({ "kind": "notebook", "title": title }),
         )
     }
 
     pub fn note(&self, title: &str, notebook: &str) -> String {
-        self.made(
-            "note.create",
-            json!({ "title": title, "notebook_id": notebook }),
-        )
+        self.made("note.add", json!({ "title": title, "parent_id": notebook }))
     }
 
     /// Add the deterministic three-year data volume used by every app's hot-read exercise.
@@ -422,7 +419,7 @@ impl World {
         }
         for offset in 0..shape.measurements {
             tx.execute(
-                "INSERT INTO measurement(person_id, day, metric, manual_value) VALUES (?1, date('2025-01-01', '+' || ?2 || ' days'), ?3, ?4)",
+                "INSERT INTO measurement(person_id, day, metric, value) VALUES (?1, date('2025-01-01', '+' || ?2 || ' days'), ?3, ?4)",
                 params![first_person_b.as_slice(), offset as i64, measurement_metric, offset as f64],
             )
             .expect("daily measurement row");

@@ -19,7 +19,7 @@ fn undo_without_seq_cannot_revert_a_statement_line() {
         json!({
             "external_id": "csv:stable-1",
             "posted_on": "2026-03-02",
-            "amount_minor": amount_minor,
+            "amount": centraid_vault::commands::money::magnitude(amount_minor, "USD"), "flow": centraid_vault::commands::money::flow(amount_minor),
             "description": description,
             "source": "csv",
             "status": "posted"

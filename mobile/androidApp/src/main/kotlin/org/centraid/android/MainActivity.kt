@@ -1,5 +1,6 @@
 package org.centraid.android
 
+import org.centraid.android.session.closedSchemes
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.ime
@@ -41,11 +42,12 @@ import org.centraid.android.session.ShellEffects.VaultIssue
 import org.centraid.android.kit.LocalLaunchHandoff
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.OwnerPrompt
-import org.centraid.android.notify.Notify
 import org.centraid.android.notify.NotifyTaps
 import org.centraid.android.room.PhotoLibraryChrome
 import org.centraid.android.room.PhotoViewerChrome
+import org.centraid.android.room.LocalWindowGround
 import org.centraid.android.room.RoomClient
+import org.centraid.android.share.ShareInReceiverActivity
 import org.centraid.android.screens.RustRoot
 import org.centraid.android.screens.words.VaultDamagedScreen
 import org.centraid.android.kit.navigationFootPadding
@@ -80,7 +82,9 @@ public class MainActivity : FragmentActivity() {
         val open = AppSession.current.value ?: return
         open.scope.launch {
             open.screens.memoryWarning()
-            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            // Leaving the screen already unloads through the room lifecycle; unloading on
+            // UI_HIDDEN too could land after the member is back and undo the preparation.
+            if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN &&
                 level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
             ) {
                 open.unloadAssistModel()
@@ -101,6 +105,8 @@ public class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        RoomClient.biometry = OwnerPrompt.biometryWord(this)
+        RoomClient.cannotOpen = closedSchemes(packageManager)
         OwnerPrompt.resumed.value = true
         AppSession.current.value?.foreground()
     }
@@ -118,10 +124,12 @@ public class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         NotifyTaps.note(intent)
+        org.centraid.android.glance.MemberWidgets.arrived(this, intent)
         val open = AppSession.current.value ?: return
         open.scope.launch {
+            if (intent.action == ShareInReceiverActivity.SHARE_READY) open.drainShareInbox()
             deliverShareFailure(open)
-            NotifyTaps.flush(open.rooms, open.screens, open.awaitCurrentVaultOwnerId())
+            NotifyTaps.flush(open.rooms, open.screens, open.notificationOwner)
         }
     }
 
@@ -149,21 +157,17 @@ public class MainActivity : FragmentActivity() {
         }
         RoomClient.biometry = OwnerPrompt.biometryWord(this)
         RoomClient.noCamera = !packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        RoomClient.cannotOpen = closedSchemes(packageManager)
         // Demo databases are developer fixtures, never content in a member's vault. Release may
         // have been built from a checkout that contains ignored local fixture assets.
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             placeDemoVaults()
         }
-        // Demo vaults placed above for debug builds.
         // THE DEMO VAULT'S SEED, HANDED TO A DEBUG BUILD AT LAUNCH (#1047 W2):
         // `mobile/scripts/demo-vault.sh android` starts the activity with the public 24 demo
-        // words' seed as an extra, and the shelf stores it where a real seed lives. A build that is
-        // not debuggable never reads the extra.
-        val devSeed = if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-            intent?.getStringExtra(DEV_SEED_EXTRA)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
+        // words' seed as an extra, and the shelf stores it where a real seed lives. The release
+        // source set's `DevOwner` never reads the extra.
+        val devSeed = org.centraid.android.kit.DevOwner.readSeed(intent)
         // A restored task brings its first launch's extras back; only a fresh launch may turn this on.
         if (savedInstanceState == null) org.centraid.android.kit.DevOwner.read(intent, devSeed)
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
@@ -188,15 +192,16 @@ public class MainActivity : FragmentActivity() {
                 val damaged by AppSession.damaged.collectAsStateWithLifecycle()
                 val unopened by AppSession.unopened.collectAsStateWithLifecycle()
                 val session by produceState<AppSession.Open?>(null, reopens) {
-                    val opened = withContext(NonCancellable) { AppSession.acquire(applicationContext, devSeed) }
+                    val opened = withContext(NonCancellable) { AppSession.acquire(applicationContext) }
                     if (opened == null) return@produceState
                     AppSession.unpin()
                     try {
                         rust.attach(opened, scope)
+                        org.centraid.android.glance.MemberWidgets.arrived(this@MainActivity, intent)
                         deliverShareFailure(opened)
                         value = opened
-                        NotifyTaps.flush(opened.rooms, opened.screens, opened.awaitCurrentVaultOwnerId())
-                        opened.scope.launch { Notify.drain(applicationContext) }
+                        opened.scope.launch { NotifyTaps.flush(opened.rooms, opened.screens, opened.notificationOwner) }
+                        opened.scope.launch { opened.replayPresses() }
                         awaitCancellation()
                     } finally {
                         rust.detach()
@@ -210,7 +215,7 @@ public class MainActivity : FragmentActivity() {
                 val barsHidden = PhotoViewerChrome.hidden
                 val ground = if (barsHidden) Color.Black else rust.pageGround()
                 val underStatusBar = rust.underStatusBar()
-                val overPhotos = PhotoLibraryChrome.underHeader
+                val overPhotos = PhotoLibraryChrome.overPhotos
                 val view = LocalView.current
                 val darkScheme = centraidDark()
                 SideEffect {
@@ -221,7 +226,7 @@ public class MainActivity : FragmentActivity() {
                     }
                 }
                 val handoff = remember { LaunchHandoff(playing = stillOpening) }
-                CompositionLocalProvider(LocalLaunchHandoff provides handoff) {
+                CompositionLocalProvider(LocalLaunchHandoff provides handoff, LocalWindowGround provides ground) {
                 Box(Modifier.fillMaxSize()) {
                 Box(
                     Modifier
@@ -280,8 +285,6 @@ public class MainActivity : FragmentActivity() {
     }
 
     private companion object {
-        /** The launch extra a debug build reads its demo seed from. */
-        const val DEV_SEED_EXTRA: String = "org.centraid.DEV_SEED"
         const val UI_TEST_RUN_EXTRA: String = "centraidUiTestRun"
         const val DEV_ROOM_EXTRA: String = "org.centraid.DEV_ROOM"
         const val DEV_EVENTS_EXTRA: String = "org.centraid.DEV_EVENTS"
@@ -302,10 +305,10 @@ public class MainActivity : FragmentActivity() {
 
     private fun deliverShareFailure(open: AppSession.Open) {
         val incoming = intent ?: return
-        val failed = incoming.getIntExtra(org.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS, 0)
+        val failed = incoming.getIntExtra(ShareInReceiverActivity.EXTRA_FAILED_ITEMS, 0)
         if (failed > 0) {
             open.rooms.tell(KitWords.shareInFailed(failed))
-            incoming.removeExtra(org.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS)
+            incoming.removeExtra(ShareInReceiverActivity.EXTRA_FAILED_ITEMS)
             setIntent(incoming)
         }
     }

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Android Office text preview</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box}body{margin:0;font-family:'Roboto Flex',Roboto,system-ui,sans-serif;background:var(--surface-page);color:var(--text-ink)}</style>
+</helmet>
+<main style="width:412px;height:915px;margin:auto;padding:58px 20px 28px;display:flex;flex-direction:column;position:relative; font-family:'Roboto Flex',Roboto,system-ui,sans-serif;">
+  <header style="display:flex;justify-content:space-between;align-items:center;gap:16px;"><span>‹</span><strong>Lisbon.docx</strong><span>Details</span><span>Share</span></header>
+  <p style="color:var(--text-meta);font-size:14px;margin-top:40px;">Text preview</p>
+  <article style="line-height:1.6;flex:1;"><p>Lisbon, day by day</p><p>Saturday<br>Take the train to the flat. Pick up walking maps from North Pier Books.</p><p>Sunday<br>Meet Ana for breakfast and walk to the market.</p></article>
+  <div style="text-align:center;margin-top:24px;">
+    <p style="font-size:14px;color:var(--text-meta);">Open a read-only copy in another app for the full layout.</p>
+    <div style="border-radius:28px;border:1px solid var(--surface-line);padding:15px;font-weight:600;">Open with…</div>
+  </div>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

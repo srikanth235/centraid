@@ -37,6 +37,35 @@
 
 use rusqlite::Connection;
 
+pub fn seed_people(
+    vault: &crate::Vault,
+    people: &[(String, Option<&str>)],
+) -> crate::Result<Vec<String>> {
+    let mut ids = Vec::with_capacity(people.len());
+    vault.commit(|tx| {
+        let db = tx.connection();
+        let mut entity = db.prepare(
+            "INSERT INTO entity(id, kind, title, created_at, updated_at)
+             VALUES (?1, 'person', ?2, 1, 1)",
+        )?;
+        let mut person = db.prepare("INSERT INTO person(id) VALUES (?1)")?;
+        let mut birthday = db.prepare(
+            "INSERT INTO person_date(id, person_id, kind, date) VALUES (?1, ?1, 'birthday', ?2)",
+        )?;
+        for (index, (title, date)) in people.iter().enumerate() {
+            let id = (index as u128 + 1).to_be_bytes();
+            entity.execute(rusqlite::params![id, title])?;
+            person.execute([id])?;
+            if let Some(date) = date {
+                birthday.execute(rusqlite::params![id, date])?;
+            }
+            ids.push(crate::id::format_id_bytes(&id)?);
+        }
+        Ok(())
+    })?;
+    Ok(ids)
+}
+
 /// Open a pre-founded template schema copy in test mode (`synchronous = OFF`, zero `fsync`),
 /// skipping DDL execution and initial index rebuild.
 pub fn open_template_copy(
@@ -121,7 +150,7 @@ pub fn add_numbered_notes(
         rusqlite::params![prefix, count as i64],
     )?;
     connection.execute(
-        "INSERT INTO note(id) SELECT id FROM entity WHERE kind = 'note' AND title LIKE ?1 || ' %'",
+        "INSERT INTO note(id, sort_title) SELECT id, title FROM entity WHERE kind = 'note' AND title LIKE ?1 || ' %'",
         [prefix],
     )?;
     Ok(())
@@ -893,4 +922,104 @@ pub fn remove_backup_blob_tracking(
         [hash.as_bytes().as_slice()],
     )?;
     Ok(())
+}
+
+pub struct WidgetTotals {
+    pub water_entries: i64,
+    pub open_reminders: i64,
+    pub recorded_doses: i64,
+}
+
+pub fn widget_totals(vault: &crate::Vault) -> crate::Result<WidgetTotals> {
+    vault.read(|db| {
+        Ok(db.query_row(
+            "SELECT (SELECT count(*) FROM reading WHERE metric='water_ml'),
+                (SELECT count(*) FROM task WHERE status='open'),
+                (SELECT count(*) FROM medicine_dose)",
+            [],
+            |r| {
+                Ok(WidgetTotals {
+                    water_entries: r.get(0)?,
+                    open_reminders: r.get(1)?,
+                    recorded_doses: r.get(2)?,
+                })
+            },
+        )?)
+    })
+}
+
+pub fn interrupt_water_log(vault: &crate::Vault, fail: bool) -> crate::Result<()> {
+    vault.commit(|tx| {
+        tx.connection().execute_batch(if fail {
+            "CREATE TEMP TRIGGER refuse_drink BEFORE INSERT ON reading
+             WHEN NEW.metric='water_ml' BEGIN SELECT RAISE(ABORT,'Full'); END;"
+        } else {
+            "DROP TRIGGER refuse_drink;"
+        })?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// How many items Locker holds, those in the trash with them.
+#[must_use]
+pub fn locker_items(connection: &Connection) -> i64 {
+    rows_of(connection, "SELECT count(*) FROM locker_item")
+}
+
+/// How many of them were ever used.
+#[must_use]
+pub fn locker_items_used(connection: &Connection) -> i64 {
+    rows_of(
+        connection,
+        "SELECT count(*) FROM locker_item WHERE last_used_at IS NOT NULL",
+    )
+}
+
+#[must_use]
+pub fn locker_passkeys(connection: &Connection) -> i64 {
+    rows_of(connection, "SELECT count(*) FROM locker_item_passkey")
+}
+
+/// Every file kept in Locker, in order: its field's id and the hash its sealed bytes are stored under.
+#[must_use]
+pub fn locker_files(connection: &Connection) -> Vec<(String, String)> {
+    pairs(
+        connection,
+        "SELECT id, hex(value_blob) FROM locker_item_field WHERE kind = 'file' ORDER BY position, id",
+    )
+    .into_iter()
+    .map(|(id, blob)| (id, blob.to_lowercase()))
+    .collect()
+}
+
+/// How many documents, photos and pictures made from either a vault holds.
+#[must_use]
+pub fn documents_photos_and_derivatives(connection: &Connection) -> i64 {
+    rows_of(
+        connection,
+        "SELECT (SELECT count(*) FROM document) + (SELECT count(*) FROM photo)
+              + (SELECT count(*) FROM derivative)",
+    )
+}
+
+fn rows_of(connection: &Connection, sql: &str) -> i64 {
+    connection
+        .query_row(sql, [], |row| row.get(0))
+        .expect("a count")
+}
+
+/// Give each of two logins the other's sealed password, and cut every passkey's key short.
+///
+/// # Errors
+/// SQLite's refusal to open or write the file.
+pub fn damage_locker(path: &std::path::Path) -> rusqlite::Result<()> {
+    Connection::open(path)?.execute_batch(
+        "CREATE TEMP TABLE cell AS SELECT item_id, value_sealed FROM locker_item_field
+           WHERE field_key = 'password';
+         UPDATE locker_item_field SET value_sealed = (
+           SELECT cell.value_sealed FROM cell WHERE cell.item_id <> locker_item_field.item_id)
+          WHERE field_key = 'password';
+         UPDATE locker_item_passkey SET private_key = substr(private_key, 1, 40);",
+    )
 }

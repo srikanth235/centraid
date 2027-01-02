@@ -22,7 +22,19 @@ pub struct DocRow {
     pub lead_text: Option<String>,
 }
 
+fn editable_text(media_type: &str, size: i64, text: Option<&str>) -> bool {
+    use centraid_vault::commands::note::BODY_BUDGET_BYTES;
+    centraid_vault::blob::base_media_type(media_type).starts_with("text/")
+        && usize::try_from(size).is_ok_and(|bytes| bytes <= BODY_BUDGET_BYTES)
+        && (size == 0 || text.is_some_and(|s| !s.is_empty() && s.len() <= BODY_BUDGET_BYTES))
+}
+
 impl DocRow {
+    #[must_use]
+    pub fn can_edit_text(&self) -> bool {
+        editable_text(&self.media_type, self.size, self.lead_text.as_deref())
+    }
+
     pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
@@ -46,6 +58,12 @@ pub struct FolderRow {
     pub parent_id: Option<String>,
     pub color: Option<String>,
     pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderSummary {
+    pub documents: i64,
+    pub connected: bool,
 }
 
 impl FolderRow {
@@ -76,10 +94,18 @@ pub struct DocDetail {
     pub file_created_at: Option<String>,
     pub expires_on: Option<String>,
     pub size: i64,
-    pub body_text: Option<String>,
+    pub search_text: Option<String>,
 }
 
 impl DocDetail {
+    #[must_use]
+    pub fn editable_body(&self) -> Option<&str> {
+        let words = self.search_text.as_deref().unwrap_or_default();
+        (editable_text(&self.media_type, self.size, Some(words))
+            && usize::try_from(self.size).ok() == Some(words.len()))
+        .then_some(words)
+    }
+
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
@@ -96,7 +122,7 @@ impl DocDetail {
             file_created_at: opt_instant(row, "file_created_at")?,
             expires_on: row.get("expires_on")?,
             size: row.get("size")?,
-            body_text: row.get("body_text")?,
+            search_text: row.get("search_text")?,
         })
     }
 }
@@ -131,7 +157,6 @@ pub struct FollowedFolder {
     pub id: String,
     pub external_ref: String,
     pub label: String,
-    pub fills: Option<String>,
 }
 
 impl FollowedFolder {
@@ -140,7 +165,6 @@ impl FollowedFolder {
             id: id(row, "id")?,
             external_ref: row.get("ref")?,
             label: row.get("label")?,
-            fills: opt_id(row, "fills")?,
         })
     }
 }
@@ -507,7 +531,7 @@ pub const BY_ID: Read<DocDetail> = read(
                      entity.starred_at IS NOT NULL AS starred, entity.arrived_via, entity.arrived_label, \
                      document.blob, document.media_type, document.original_name, document.file_created_at, \
                      document.expires_on, blob.size, \
-                     (SELECT text FROM derivative WHERE blob = document.blob AND variant = 'text') AS body_text \
+                     (SELECT text FROM derivative WHERE blob = document.blob AND variant = 'text') AS search_text \
               FROM entity JOIN document ON document.id = entity.id JOIN blob ON blob.hash = document.blob \
               WHERE entity.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],
@@ -539,11 +563,47 @@ pub const EXPIRING: Read<ExpiringDocRow> = read(
     ExpiringDocRow::of,
 );
 
+pub const FOLDER_SUMMARY: Read<FolderSummary> = read(
+    ReadDecl {
+        name: "docs.folder_summary",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS documents, \
+                     EXISTS(SELECT 1 FROM origin WHERE fills = :folder AND system = 'files' AND retired_at IS NULL) AS connected \
+              FROM entity INDEXED BY entity_by_home \
+              WHERE parent_id = :folder AND kind = 'document' AND deleted_at IS NULL",
+        params: &[param("folder", ParamTy::Id)],
+        reads: &["entity", "origin"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(FolderSummary {
+            documents: row.get("documents")?,
+            connected: row.get("connected")?,
+        })
+    },
+);
+
+pub const FOLLOWED_FOLDERS_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "docs.followed_folders_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM origin WHERE system = 'files' AND retired_at IS NULL",
+        params: &[],
+        reads: &["origin"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 pub const FOLLOWED_FOLDERS: Read<FollowedFolder> = read(
     ReadDecl {
         name: "docs.followed_folders",
         shape: Shape::PagedList,
-        sql: "SELECT id, ref, label, fills \
+        sql: "SELECT id, ref, label \
               FROM origin WHERE system = 'files' AND retired_at IS NULL AND ref > :after_ref \
               ORDER BY ref ASC LIMIT :n",
         params: &[],
@@ -553,6 +613,35 @@ pub const FOLLOWED_FOLDERS: Read<FollowedFolder> = read(
         cursor: &[asc("ref", "after_ref")],
     },
     FollowedFolder::of,
+);
+
+pub const PDF_FORM: Read<i64> = read(
+    ReadDecl {
+        name: "docs.pdf_form",
+        shape: Shape::ByKey,
+        sql: "SELECT entity.edit_version FROM entity JOIN document ON document.id = entity.id
+               WHERE entity.id = :id AND entity.deleted_at IS NULL AND document.media_type = 'application/pdf'",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity", "document"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+pub const PDF_SIGNATURE: Read<i64> = read(
+    ReadDecl {
+        name: "docs.pdf_signature",
+        shape: Shape::ByKey,
+        sql: "SELECT rev FROM pdf_signature WHERE id = 1",
+        params: &[],
+        reads: &["pdf_signature"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
 );
 
 pub const TRASH: Read<Trashed> = trash!("docs.trash", "'document', 'folder'");
@@ -573,22 +662,23 @@ pub const READS: &[ReadDecl] = &[
     FOLDERS_COUNT.decl,
     SUBFOLDERS.decl,
     BY_ID.decl,
+    PDF_FORM.decl,
+    PDF_SIGNATURE.decl,
     EXPIRING.decl,
+    FOLDER_SUMMARY.decl,
+    FOLLOWED_FOLDERS_COUNT.decl,
     FOLLOWED_FOLDERS.decl,
     TRASH.decl,
 ];
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "document",
+        centraid_vault::model::Kind::Document,
         "docs",
         "document",
         "documents",
         Trash::Listed("docs.trash"),
     )
-    .sits_in(&[
-        "folder", "txn", "event", "workout", "note", "task", "person",
-    ])
     .footers(&[
         Footer::Linked,
         Footer::MentionedIn,
@@ -601,13 +691,12 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "folder",
+        centraid_vault::model::Kind::Folder,
         "docs",
         "folder",
         "folders",
         Trash::Listed("docs.trash"),
     )
-    .sits_in(&["folder"])
     .holds(&["document", "folder"], &["entity.held_counts"])
     .exports(Export::Within("document")),
 ];

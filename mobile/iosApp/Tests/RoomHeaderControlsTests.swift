@@ -38,6 +38,51 @@ final class RoomHeaderControlsTests: XCTestCase {
         }
     }
 
+    func testChevronOnlyBackControlMirrorsWithTheLayout() throws {
+        let back = KitBackItem(words: "", parent: "Docs", roomScheme: .light, identifier: "back", action: {})
+        func render(_ direction: LayoutDirection) throws -> Data {
+            let face = back.face.environment(\.layoutDirection, direction)
+            assertTarget(size(face), "Back")
+            return try XCTUnwrap(ImageRenderer(content: face).uiImage?.pngData())
+        }
+        XCTAssertNotEqual(try render(.leftToRight), try render(.rightToLeft))
+    }
+
+    func testBackInkAndPlateFollowTheRoomWhenScrollingChangesTheToolbarScheme() throws {
+        for words in ["Docs", ""] {
+            func render(room: ColorScheme, bar: ColorScheme) throws -> Data {
+                let back = KitBackItem(words: words, parent: "Docs", roomScheme: room, identifier: "back", action: {})
+                let face = back.face.environment(\.colorScheme, bar)
+                assertTarget(size(face), "Back")
+                return try XCTUnwrap(ImageRenderer(content: face).uiImage?.pngData())
+            }
+            let dark = try render(room: .dark, bar: .dark)
+            let light = try render(room: .light, bar: .light)
+            XCTAssertNotEqual(dark, light)
+            XCTAssertEqual(try render(room: .dark, bar: .light), dark)
+            XCTAssertEqual(try render(room: .light, bar: .dark), light)
+        }
+    }
+
+    func testHeroHeadingIncludesTheSuppliedStarLabelOnlyWhenPresent() throws {
+        AccessibilityTree.turnOn()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (star, expected) in [("", "Post letter"), ("Star", "Post letter, Star"), ("Favori", "Post letter, Favori")] {
+            let hero = Centraid_Core_V1_RoomHero.with {
+                $0.title = "Post letter"
+                $0.starred = star
+            }
+            let window = UIWindow(windowScene: scene)
+            defer { window.isHidden = true }
+            window.rootViewController = UIHostingController(rootView: RoomHeroBlock(hero: hero, onTap: { _ in }))
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            let heading = try XCTUnwrap(AccessibilityTree.first(in: window) { $0.accessibilityTraits.contains(.header) })
+            XCTAssertEqual(heading.accessibilityLabel, expected)
+        }
+    }
+
     func testRoomHeaderMenuKeyUsesTheHeaderTarget() {
         let key = Centraid_Core_V1_RoomKey.with { key in
             key.selectorID = "calendar-options"
@@ -53,19 +98,19 @@ final class RoomHeaderControlsTests: XCTestCase {
     func testRoomFilterUsesTheHeaderTargetAndMenuHeadingForVoiceOver() {
         let filter = Centraid_Core_V1_RoomFilterMenu.with { filter in
             filter.menu = menu()
+            filter.accessibilityLabel = "Calendar view"
         }
         let button = RoomFilterButton(filter: filter, onTap: { _ in })
-        XCTAssertEqual(button.filterAccessibilityLabel, "Calendar view")
         assertTarget(size(button), "Room filter button")
     }
 
     func testAFunnelWithOnlyFiltersIsNamedByItsSheet() {
         let filter = Centraid_Core_V1_RoomFilterMenu.with { filter in
             filter.menu = Centraid_Core_V1_RoomMenu.with { $0.selectorID = "photos-filter-menu" }
+            filter.accessibilityLabel = "Filter"
             filter.filters = Centraid_Core_V1_RoomMenu.with { $0.title = "Filter"; $0.sheet = true }
         }
         let button = RoomFilterButton(filter: filter, onTap: { _ in })
-        XCTAssertEqual(button.filterAccessibilityLabel, "Filter")
         assertTarget(size(button), "Room filter button")
     }
 

@@ -366,8 +366,12 @@ impl Writer<'_, '_, '_> {
             let Some(value) = wanted.get(column) else {
                 continue;
             };
+            // A currency relabel has already rescaled the balance since we read `held`.
+            let rescaled = part.name == "account"
+                && column == "opening_minor"
+                && wanted.get("currency") != held.get("currency");
             if only.is_some_and(|only| !only.contains(&column.as_str()))
-                || same(Some(value), held.get(column))
+                || (!rescaled && same(Some(value), held.get(column)))
             {
                 continue;
             }
@@ -381,6 +385,12 @@ impl Writer<'_, '_, '_> {
                 crate::log::quoted(column),
                 values.len()
             ));
+            if part.name == "photo" && column == "taken_at" {
+                sets.push(format!(
+                    "effective_at = COALESCE(?{}, (SELECT created_at FROM entity WHERE id = photo.id))",
+                    values.len()
+                ));
+            }
         }
         if sets.is_empty() {
             return Ok(());

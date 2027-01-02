@@ -3,15 +3,17 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, param, read,
+};
 
-use super::{Item, Trashed, id, instant, opt_id, opt_instant, trash};
+use super::{Item, Trashed, id, instant, opt_id, opt_instant, photos, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventSummary {
     pub id: String,
     pub title: String,
-    pub calendar_id: Option<String>,
+    pub parent_id: Option<String>,
     pub starts: String,
     pub ends: Option<String>,
     pub timing: String,
@@ -28,7 +30,7 @@ impl EventSummary {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
-            calendar_id: opt_id(row, "calendar_id")?,
+            parent_id: opt_id(row, "parent_id")?,
             starts: row.get("starts")?,
             ends: row.get("ends")?,
             timing: row.get("timing")?,
@@ -46,7 +48,7 @@ impl EventSummary {
 pub struct EventDetail {
     pub id: String,
     pub title: String,
-    pub calendar_id: Option<String>,
+    pub parent_id: Option<String>,
     pub starts: String,
     pub ends: Option<String>,
     pub timing: String,
@@ -54,6 +56,8 @@ pub struct EventDetail {
     pub rule: Option<String>,
     pub status: String,
     pub busy: bool,
+    pub availability: String,
+    pub place_id: Option<String>,
     pub location: Option<String>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
@@ -118,7 +122,7 @@ impl EventDetail {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
-            calendar_id: opt_id(row, "calendar_id")?,
+            parent_id: opt_id(row, "parent_id")?,
             starts: row.get("starts")?,
             ends: row.get("ends")?,
             timing: row.get("timing")?,
@@ -126,6 +130,8 @@ impl EventDetail {
             rule: row.get("rule")?,
             status: row.get("status")?,
             busy: row.get::<_, i64>("busy")? != 0,
+            availability: row.get("availability")?,
+            place_id: opt_id(row, "place_id")?,
             location: row.get("location")?,
             lat: row.get("lat")?,
             lon: row.get("lon")?,
@@ -197,6 +203,24 @@ impl AlertRow {
     pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
+            offset_min: row.get("offset_min")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAlertRow {
+    /// Which kind of event the row is for; empty on a calendar's own row.
+    pub all_day: Option<bool>,
+    pub calendar_id: Option<String>,
+    pub offset_min: Option<i64>,
+}
+
+impl NewAlertRow {
+    pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            all_day: row.get("all_day")?,
+            calendar_id: opt_id(row, "calendar_id")?,
             offset_min: row.get("offset_min")?,
         })
     }
@@ -279,6 +303,7 @@ pub fn person_date_counts_for_year(rows: Vec<PersonDateCount>, year: i32) -> Vec
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarRow {
     pub id: String,
+    pub revision: i64,
     pub title: String,
     pub color: Option<String>,
     pub icon: Option<String>,
@@ -291,6 +316,7 @@ impl CalendarRow {
             title: row.get("title")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
+            revision: row.get("edit_version")?,
         })
     }
 }
@@ -326,17 +352,32 @@ pub const EVENT_START: Read<String> = read(
     |row| row.get("starts"),
 );
 
-pub const TODAY_SHORT: Read<Item> = read(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TodayEvent {
+    pub item: Item,
+    pub parent_id: Option<String>,
+}
+
+impl TodayEvent {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            item: Item::of(row)?,
+            parent_id: opt_id(row, "parent_id")?,
+        })
+    }
+}
+
+pub const TODAY_SHORT: Read<TodayEvent> = read(
     ReadDecl {
         name: "calendar.today_short",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, e.starts AS at \
+        sql: "SELECT e.id, n.title, e.starts AS at, n.parent_id \
               FROM event e INDEXED BY event_by_start CROSS JOIN entity n ON n.id = e.id \
               WHERE n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
                 AND e.starts >= :low AND e.starts <= :high \
                 AND (e.starts, e.id) > (:a, :b) \
-                AND ((e.timing = 'zoned' AND e.starts >= :from AND e.starts < :to) \
-                  OR (e.timing = 'floating' AND e.starts >= :floating_from AND e.starts <= :floating_to) \
+                AND ((e.timing = 'zoned' AND e.starts < :to AND (e.starts >= :from OR e.ends > :from)) \
+                  OR (e.timing = 'floating' AND e.starts <= :floating_to AND (e.starts >= :floating_from OR e.ends > :floating_from)) \
                   OR (e.timing = 'all-day' AND e.starts <= :day AND ifnull(e.ends, e.starts) >= :day)) \
               ORDER BY e.starts ASC, e.id ASC LIMIT :n",
         params: &[
@@ -353,33 +394,14 @@ pub const TODAY_SHORT: Read<Item> = read(
         bound: DEFAULT_PAGE,
         cursor: &[asc("at", "a"), asc_id("id", "b")],
     },
-    Item::of,
-);
-
-pub const TODAY_LONG: Read<Item> = read(
-    ReadDecl {
-        name: "calendar.today_long",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, e.starts AS at \
-              FROM event e INDEXED BY event_long CROSS JOIN entity n ON n.id = e.id \
-              WHERE e.long = 1 AND n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
-                AND e.starts <= :day AND ifnull(e.ends, e.starts) >= :day \
-                AND (e.starts, e.id) > (:a, :b) \
-              ORDER BY e.starts ASC, e.id ASC LIMIT :n",
-        params: &[param("day", ParamTy::Day)],
-        reads: &["event"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc("at", "a"), asc_id("id", "b")],
-    },
-    Item::of,
+    TodayEvent::of,
 );
 
 pub const RANGE_SHORT: Read<EventSummary> = read(
     ReadDecl {
         name: "calendar.range_short",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, n.parent_id AS calendar_id, e.starts, e.ends, e.timing, \
+        sql: "SELECT e.id, n.title, n.parent_id, e.starts, e.ends, e.timing, \
                 e.zone, e.rule, e.status, e.busy, e.location, n.starred_at \
               FROM event e INDEXED BY event_by_start CROSS JOIN entity n ON n.id = e.id \
               WHERE n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
@@ -399,7 +421,7 @@ pub const RANGE_LONG: Read<EventSummary> = read(
     ReadDecl {
         name: "calendar.range_long",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, n.parent_id AS calendar_id, e.starts, e.ends, e.timing, \
+        sql: "SELECT e.id, n.title, n.parent_id, e.starts, e.ends, e.timing, \
                 e.zone, e.rule, e.status, e.busy, e.location, n.starred_at \
               FROM event e INDEXED BY event_long CROSS JOIN entity n ON n.id = e.id \
               WHERE e.long = 1 AND n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
@@ -419,7 +441,7 @@ pub const RECURRING: Read<EventSummary> = read(
     ReadDecl {
         name: "calendar.recurring",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, n.parent_id AS calendar_id, e.starts, e.ends, e.timing, \
+        sql: "SELECT e.id, n.title, n.parent_id, e.starts, e.ends, e.timing, \
                 e.zone, e.rule, e.status, e.busy, e.location, n.starred_at \
               FROM event e INDEXED BY event_by_rule CROSS JOIN entity n ON n.id = e.id \
               WHERE e.rule IS NOT NULL AND n.deleted_at IS NULL AND e.status <> 'cancelled' \
@@ -515,14 +537,53 @@ pub const MOVED_OCCURRENCES: Read<OccurrenceOverride> = read(
     OccurrenceOverride::of,
 );
 
+/// Use the write guard directly so an event's available actions reflect its origin.
+pub const INLINE_ELIGIBLE: Read<bool> = read(
+    ReadDecl {
+        name: "calendar.inline_eligible",
+        shape: Shape::Aggregate,
+        sql: centraid_vault::commands::event::INLINE_ELIGIBLE,
+        params: &[param("id", ParamTy::Id)],
+        reads: &["event", "event_guest"],
+        across: &["entity", "source", "origin", "vault"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+/// Which of up to 50 events a drag leaves where they are: one the phone's calendar fills, which
+/// Centraid never writes back to, and an invitation from someone else.
+pub const HELD_IN_PLACE: Read<String> = read(
+    ReadDecl {
+        name: "calendar.held_in_place",
+        sql: concat!(
+            "SELECT e.id FROM event e CROSS JOIN entity n ON n.id = e.id WHERE e.id IN (",
+            photos::requested_ids!(),
+            ") AND (EXISTS (SELECT 1 FROM origin o WHERE o.fills = n.parent_id AND o.retired_at IS NULL) \
+                 OR EXISTS (SELECT 1 FROM source s JOIN origin o ON o.id = s.origin_id \
+                             WHERE s.entity_id = e.id AND o.system = 'calendar' AND o.retired_at IS NULL) \
+                 OR EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id = e.id AND g.organizer = 1 \
+                              AND (g.person_id IS NULL OR g.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1)))) \
+              LIMIT 51"
+        ),
+        reads: &["event", "event_guest"],
+        across: &["entity", "source", "origin", "vault"],
+        ..photos::TILES.decl
+    },
+    |row| id(row, "id"),
+);
+
 pub const BY_ID: Read<EventDetail> = read(
     ReadDecl {
         name: "calendar.by_id",
         shape: Shape::ByKey,
-        sql: "SELECT event.id AS id, entity.title AS title, entity.parent_id AS calendar_id, \
+        sql: "SELECT event.id AS id, entity.title AS title, entity.parent_id, \
                 event.starts AS starts, event.ends AS ends, event.timing AS timing, \
                 event.zone AS zone, event.rule AS rule, event.status AS status, \
-                event.busy AS busy, event.location AS location, event.lat AS lat, \
+                event.busy AS busy, event.availability, \
+                (SELECT id FROM entity WHERE id = event.place_id AND deleted_at IS NULL) AS place_id, \
+                event.location AS location, event.lat AS lat, \
                 event.lon AS lon, event.url AS url, event.conference_url AS conference_url, \
                 event.travel_min AS travel_min, \
                 event.description AS description, entity.starred_at AS starred_at, \
@@ -590,6 +651,43 @@ pub const REMINDERS: Read<AlertRow> = read(
     AlertRow::of,
 );
 
+/// The alerts new events start with: one row per kind of event that has one (`all_day`), and one per
+/// calendar with its own (`calendar_id`), whose empty `offset_min` is none.
+pub const NEW_ALERTS: Read<NewAlertRow> = read(
+    ReadDecl {
+        name: "calendar.new_alerts",
+        shape: Shape::BoundedChild,
+        sql: "SELECT all_day, NULL AS calendar_id, offset_min FROM event_alert \
+                WHERE all_day IN (0, 1) \
+              UNION ALL \
+              SELECT NULL AS all_day, calendar_id, offset_min FROM calendar_alert \
+                WHERE calendar_id > x'' LIMIT 201",
+        params: &[],
+        reads: &["event_alert", "calendar_alert"],
+        across: &[],
+        bound: 200,
+        cursor: &[],
+    },
+    NewAlertRow::of,
+);
+
+/// The next zone, by name, that an event uses, and when its latest event starts. A walk over the zones
+/// seeks once for each, however many events there are.
+pub const ZONE_AFTER: Read<Option<(String, String)>> = read(
+    ReadDecl {
+        name: "calendar.zone_after",
+        shape: Shape::Aggregate,
+        sql: "SELECT zone, max(starts) FROM event \
+              WHERE zone = (SELECT min(zone) FROM event WHERE zone > :after)",
+        params: &[param("after", ParamTy::Text)],
+        reads: &["event"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| Ok(row.get::<_, Option<String>>(0)?.zip(row.get(1)?)),
+);
+
 pub const SNOOZE: Read<SnoozeRow> = read(
     ReadDecl {
         name: "calendar.snooze",
@@ -609,18 +707,22 @@ pub const SNOOZE: Read<SnoozeRow> = read(
 pub const PERSON_DATES_ON_MD: Read<PersonDateOnDay> = read(
     ReadDecl {
         name: "calendar.person_dates_on_md",
-        shape: Shape::BoundedChild,
-        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date \
+        shape: Shape::PagedList,
+        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date, d.rowid AS date_row \
               FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
               WHERE substr(d.date, -5) = :md \
+                AND (d.person_id, d.rowid) > (:after_person, :after_row) \
                 AND (substr(d.date, 1, 2) = '--' OR substr(d.date, 1, 4) <= printf('%04d', :year)) \
                 AND e.deleted_at IS NULL \
-              ORDER BY d.person_id ASC LIMIT 201",
+              ORDER BY d.person_id, d.rowid LIMIT :n",
         params: &[param("md", ParamTy::Text), param("year", ParamTy::Int)],
         reads: &[],
         across: &["person_date", "entity"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            asc_id("person_id", "after_person"),
+            asc_int("date_row", "after_row"),
+        ],
     },
     PersonDateOnDay::of,
 );
@@ -628,18 +730,22 @@ pub const PERSON_DATES_ON_MD: Read<PersonDateOnDay> = read(
 pub const PERSON_DATES_FEB29: Read<PersonDateOnDay> = read(
     ReadDecl {
         name: "calendar.person_dates_feb29",
-        shape: Shape::BoundedChild,
-        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date \
+        shape: Shape::PagedList,
+        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date, d.rowid AS date_row \
               FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
               WHERE substr(d.date, -5) = '02-29' \
+                AND (d.person_id, d.rowid) > (:after_person, :after_row) \
                 AND (substr(d.date, 1, 2) = '--' OR substr(d.date, 1, 4) <= printf('%04d', :year)) \
                 AND e.deleted_at IS NULL \
-              ORDER BY d.person_id ASC LIMIT 201",
+              ORDER BY d.person_id, d.rowid LIMIT :n",
         params: &[param("year", ParamTy::Int)],
         reads: &[],
         across: &["person_date", "entity"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            asc_id("person_id", "after_person"),
+            asc_int("date_row", "after_row"),
+        ],
     },
     PersonDateOnDay::of,
 );
@@ -662,7 +768,7 @@ pub const CALENDARS: Read<CalendarRow> = read(
     ReadDecl {
         name: "calendar.calendars",
         shape: Shape::PagedList,
-        sql: "SELECT c.id, e.title, c.color, c.icon \
+        sql: "SELECT c.id, e.title, e.edit_version, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'calendar' AND e.deleted_at IS NULL AND c.id > :after_id \
               ORDER BY c.id ASC LIMIT :n",
@@ -680,7 +786,7 @@ pub const CALENDAR_BY_ID: Read<CalendarRow> = read(
         name: "calendar.calendar_by_id",
         shape: Shape::ByKey,
         sql: "SELECT entity.id AS id, entity.title AS title, grouping.color AS color, \
-                grouping.icon AS icon \
+                grouping.icon AS icon, entity.edit_version \
               FROM entity CROSS JOIN grouping INDEXED BY sqlite_autoindex_grouping_1 \
                 ON grouping.id = entity.id \
               WHERE entity.id = :id AND entity.kind = 'calendar' AND entity.deleted_at IS NULL",
@@ -698,7 +804,6 @@ pub const READS: &[ReadDecl] = &[
     TRASH.decl,
     ICS_SEEN.decl,
     TODAY_SHORT.decl,
-    TODAY_LONG.decl,
     RANGE_SHORT.decl,
     RANGE_LONG.decl,
     RECURRING.decl,
@@ -706,9 +811,13 @@ pub const READS: &[ReadDecl] = &[
     OCCURRENCE_BY_KEY.decl,
     MOVED_OCCURRENCES.decl,
     BY_ID.decl,
+    INLINE_ELIGIBLE.decl,
+    HELD_IN_PLACE.decl,
     ATTACHMENTS.decl,
     GUESTS.decl,
     REMINDERS.decl,
+    NEW_ALERTS.decl,
+    ZONE_AFTER.decl,
     SNOOZE.decl,
     PERSON_DATES_ON_MD.decl,
     PERSON_DATES_FEB29.decl,
@@ -719,14 +828,12 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "event",
+        centraid_vault::model::Kind::Event,
         "calendar",
         "event",
         "events",
         Trash::Listed("calendar.trash"),
     )
-    .sits_in(&["calendar"])
-    .not_top()
     .takes_captures()
     .holds(&["photo", "document"], &["entity.held_counts"])
     .footers(&[
@@ -742,7 +849,7 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "calendar",
+        centraid_vault::model::Kind::Calendar,
         "calendar",
         "calendar",
         "calendars",

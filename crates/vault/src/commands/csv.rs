@@ -5,18 +5,18 @@
 /// One cell: words, which a spreadsheet must never run as a formula, or a number the exporter
 /// wrote itself, which it must leave as it is.
 #[derive(Clone, Copy)]
-pub(crate) enum Cell<'a> {
+pub enum Cell<'a> {
     Text(&'a str),
     Number(&'a str),
 }
 
 /// A words cell.
-pub(crate) fn words(value: &str) -> Cell<'_> {
+pub fn words(value: &str) -> Cell<'_> {
     Cell::Text(value)
 }
 
 /// A number the exporter spelled (`-12.50`): written as is, never prefixed.
-pub(crate) fn number(value: &str) -> Cell<'_> {
+pub fn number(value: &str) -> Cell<'_> {
     Cell::Number(value)
 }
 
@@ -24,7 +24,7 @@ pub(crate) fn number(value: &str) -> Cell<'_> {
 /// cell that opens with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so
 /// Excel and Sheets show it instead of running it (OWASP, CSV injection). This is the one place
 /// that rule lives.
-pub(crate) fn field(cell: Cell<'_>) -> String {
+pub fn field(cell: Cell<'_>) -> String {
     let (value, prefix) = match cell {
         Cell::Text(value) => (value, value.starts_with(['=', '+', '-', '@', '\t', '\r'])),
         Cell::Number(value) => (value, false),
@@ -42,7 +42,7 @@ pub(crate) fn field(cell: Cell<'_>) -> String {
 }
 
 /// One record: its cells joined by commas, ended by CRLF.
-pub(crate) fn row(cells: &[Cell<'_>]) -> String {
+pub fn row(cells: &[Cell<'_>]) -> String {
     let mut out = cells
         .iter()
         .map(|c| field(*c))
@@ -53,7 +53,7 @@ pub(crate) fn row(cells: &[Cell<'_>]) -> String {
 }
 
 /// One record of words only (a header).
-pub(crate) fn text_row(cells: &[&str]) -> String {
+pub fn text_row(cells: &[&str]) -> String {
     row(&cells.iter().map(|c| words(c)).collect::<Vec<_>>())
 }
 

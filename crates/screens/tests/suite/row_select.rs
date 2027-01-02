@@ -3,6 +3,25 @@ use serde_json::json;
 
 use crate::promise_support::{command, last, open, phone, push, rendered, send, tap};
 
+pub(super) fn select_all_label(shown: &wire::RoomShown) -> &str {
+    shown
+        .room
+        .as_ref()
+        .expect("a room")
+        .header
+        .as_ref()
+        .expect("a header")
+        .keys
+        .iter()
+        .filter_map(|key| key.menu.as_ref())
+        .flat_map(|menu| &menu.sections)
+        .flat_map(|section| &section.items)
+        .find(|item| item.selector_id == "selection/all" && item.enabled)
+        .expect("an enabled Select all action")
+        .label
+        .as_str()
+}
+
 #[test]
 fn a_row_menus_select_picks_that_row_on_every_list_page() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -14,31 +33,31 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
             .to_owned()
     };
     let notebook = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "notebook", "title": "Trips" }),
         "notebook",
     );
     let folder = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Papers" }),
         "folder",
     );
     let note = id_of(
-        "note.create",
-        json!({ "title": "Packing", "body": "Boots", "notebook_id": notebook }),
+        "note.add",
+        json!({ "title": "Packing", "body": "Boots", "parent_id": notebook }),
         "note",
     );
     let entry = id_of(
-        "note.create",
+        "note.add",
         json!({ "title": "", "body": "Rain", "journal_on": "2026-11-26", "mood": "calm" }),
         "entry",
     );
     let lease = id_of(
-        "document.create_text",
-        json!({ "title": "Lease", "folder_id": folder }),
+        "document.add",
+        json!({ "title": "Lease", "parent_id": folder }),
         "lease",
     );
-    let loose = id_of("document.create_text", json!({ "title": "Deed" }), "loose");
+    let loose = id_of("document.add", json!({ "title": "Deed" }), "loose");
     let account = id_of(
         "account.add",
         json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
@@ -46,14 +65,14 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
     );
     let txn = id_of(
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-24", "amount_minor": -8450, "title": "Market Fresh" }),
+        json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": "Market Fresh" }),
         "txn",
     );
     let task = id_of("task.add", json!({ "title": "Pay rent" }), "task");
     let person = id_of("person.add", json!({ "title": "Ana" }), "person");
     let workout = id_of(
-        "workout.log",
-        json!({ "type": "run", "starts": "2026-11-26T07:00:00Z", "moving_s": 1800 }),
+        "workout.add",
+        json!({ "kind": "run", "starts": "2026-11-26T07:00:00Z", "moving_s": 1800 }),
         "workout",
     );
     for (page, row) in [

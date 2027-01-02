@@ -1,7 +1,10 @@
 package org.centraid.android.room
 
+import android.view.InputDevice
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -12,10 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -35,10 +43,41 @@ import org.centraid.android.kit.KitType
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
+import org.centraid.android.kit.filledClickable
 import org.centraid.android.kit.rememberLargestText
 
 /** The room draws its explicit save in [RoomSheetHeader], so the form leaves its own bar out. */
 internal val LocalSaveInHeader = compositionLocalOf { false }
+
+internal data class EditorRelease(val time: Long, val position: Offset)
+internal val LocalEditorRelease = compositionLocalOf<MutableState<EditorRelease?>?> { null }
+
+/** An editor can close between two taps, leaving Add or Edit under the same finger. */
+@Composable
+internal fun Modifier.editorTouch(saving: Boolean): Modifier {
+    val last = LocalEditorRelease.current ?: return this
+    return pointerInput(last, saving) {
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            val saved = last.value
+            last.value = null
+            val event = currentEvent.motionEvent ?: return@awaitEachGesture
+            if (down.type != PointerType.Touch &&
+                !(down.type == PointerType.Unknown && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))
+            ) return@awaitEachGesture
+            if (saving) {
+                val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
+                val release = currentEvent.motionEvent ?: return@awaitEachGesture
+                last.value = EditorRelease(up.uptimeMillis, Offset(release.rawX, release.rawY))
+            } else if (saved != null &&
+                down.uptimeMillis - saved.time in 0..viewConfiguration.doubleTapTimeoutMillis &&
+                (Offset(event.rawX, event.rawY) - saved.position).getDistance() <= viewConfiguration.touchSlop
+            ) {
+                down.consume()
+            }
+        }
+    }
+}
 
 /** The explicit save of the first form among these blocks (or inside their sections). */
 internal fun explicitSaveOf(blocks: List<RoomBlock>): RoomExplicitSave? {
@@ -98,12 +137,13 @@ internal fun RoomSheetHeader(
         Box(Modifier.widthIn(min = 76.dp), contentAlignment = Alignment.CenterEnd) {
             if (save.save_label.isNotEmpty()) {
                 val shape = RoundedCornerShape(percent = 50)
+                val touch = if (save.save_enabled && LocalSaveInHeader.current) Modifier.editorTouch(saving = true) else Modifier
                 Box(
-                    Modifier
+                    touch
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clip(shape)
                         .background(if (save.save_enabled) ink.fill else Surface.fill)
-                        .clickable(enabled = save.save_enabled) { onTap(save.save_selector_id) }
+                        .filledClickable(enabled = save.save_enabled) { onTap(save.save_selector_id) }
                         .padding(horizontal = 18.dp)
                         .testTag(save.save_selector_id.ifEmpty { "form-save" })
                         .clearAndSetSemantics {

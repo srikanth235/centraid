@@ -63,7 +63,7 @@ fn background_records_are_acknowledged_while_a_media_bundle_waits_for_ack() {
     let bundles_before = home.spawned.shared().store().knobs().bundle_calls();
     command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({"title":"Before the media acknowledgement","body":"recover this record during the outstanding media bundle","format":"plain"}),
         "edit-inflight-bundle",
     );

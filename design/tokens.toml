@@ -4,10 +4,10 @@
 # `design/icons.toml`, `design/fonts/` and the light screens in
 # `design/mockups/`) and writes every design artifact from it:
 #
-#   mobile/iosApp/Design/{Theme,Catalog,Words,DesignScale}.swift
+#   mobile/iosApp/Design/{Theme,Catalog,Words,DesignScale,WidgetGrounds}.swift
 #   mobile/iosApp/Resources/Assets.xcassets/Colors/*.colorset
 #   mobile/iosApp/Resources/Fonts/*.ttf
-#   mobile/androidApp/src/main/kotlin/org/centraid/android/design/{Tokens,Catalog,Words}.kt
+#   mobile/androidApp/src/main/kotlin/org/centraid/android/design/{Tokens,Catalog,Words,WidgetGrounds}.kt
 #   mobile/androidApp/src/main/res/values/{colors,dimens}.xml
 #   mobile/androidApp/src/main/res/values-night/colors.xml
 #   mobile/androidApp/src/main/res/font/*.ttf
@@ -23,7 +23,7 @@
 # Three layers live here, on purpose (the third, `site.*`, is at the end):
 #
 #   1. THE REDESIGN (#1173): the values in `design/mockups/DesignRules.dc.html`.
-#      Sections `surface`, `text`, `shell`, `app`, `state`, `list`, `type`,
+#      Sections `surface`, `text`, `shell`, `app`, `state`, `list`, `widget`, `type`,
 #      `radius`. Dark fill and dark text pairs are read off that board.
 #   2. THE LEGACY NATIVE LOWERING (`native.*`): the 55-role theme, the app
 #      catalogue and the geometry the shells draw today, transcribed verbatim
@@ -191,6 +191,133 @@ indigo = "#6785F5"
 graphite = "#6E6B66"
 raspberry = "#CC4268"
 orchid = "#D462B2"
+
+# The grounds of the phone's Home Screen widgets (`design/mockups/WidgetSmall.dc.html`, #1301): the
+# only place a whole tile carries a colour. `ground` fills the tile, `panel` is the darker (or, on a
+# pale ground, lighter) part that holds what is left to do, `text` is the big answer and the solid
+# button, `soft` the small words beside it, `accent` the one shape that says now, `dim` the track
+# under it and `bar` the other bars and outlines. They do not change in dark. `quiet` and
+# `quiet_dim` draw the same shapes on a card, which does follow light and dark.
+[widget.terracotta]
+ground = "#B14A1E"
+panel = "#8A3512"
+text = "#FFFFFF"
+soft = "#FFEDE2"
+accent = "#FFD9A0"
+dim = "#CC7347"
+bar = "#F3BFA3"
+quiet = { light = "#B14A1E", dark = "#F08A55" }
+quiet_dim = { light = "#EBCDBE", dark = "#5C4436" }
+
+[widget.blue]
+ground = "#2761B2"
+panel = "#1C4A8E"
+text = "#FFFFFF"
+soft = "#DCE9FB"
+accent = "#FFD98A"
+dim = "#4F82CA"
+bar = "#A9C8F2"
+quiet = { light = "#2761B2", dark = "#6FA8F5" }
+quiet_dim = { light = "#C6D8F0", dark = "#2C4263" }
+
+[widget.green]
+ground = "#1F6A45"
+panel = "#164F33"
+text = "#FFFFFF"
+soft = "#D5F0DF"
+accent = "#FFD98A"
+dim = "#4E9270"
+bar = "#9BD0B3"
+quiet = { light = "#1F6A45", dark = "#6FC796" }
+quiet_dim = { light = "#C3DDCF", dark = "#2A4A3A" }
+
+[widget.purple]
+ground = "#7638AD"
+panel = "#5A2888"
+text = "#FFFFFF"
+soft = "#EBDDF8"
+accent = "#FFD98A"
+dim = "#9A68C8"
+bar = "#D0AFEC"
+quiet = { light = "#7638AD", dark = "#BA82F5" }
+quiet_dim = { light = "#DDCBEC", dark = "#46345A" }
+
+[widget.yellow]
+ground = "#F5C431"
+panel = "#FFE08A"
+text = "#1C1B19"
+soft = "#5A4300"
+accent = "#1C1B19"
+dim = "#D3A21A"
+bar = "#8A6400"
+quiet = { light = "#8C6802", dark = "#F5C431" }
+quiet_dim = { light = "#EADDB4", dark = "#4F4420" }
+
+[widget.rose]
+ground = "#A92F52"
+panel = "#841F3C"
+text = "#FFFFFF"
+soft = "#FFDCE4"
+accent = "#FFD98A"
+dim = "#C2607C"
+bar = "#E8A3B6"
+quiet = { light = "#A92F52", dark = "#F76E8E" }
+quiet_dim = { light = "#EBCAD4", dark = "#5A3340" }
+
+[widget.navy]
+ground = "#27388B"
+panel = "#1B2869"
+text = "#FFFFFF"
+soft = "#D3D9F8"
+accent = "#FFD98A"
+dim = "#46579F"
+bar = "#8292E2"
+quiet = { light = "#27388B", dark = "#8FA2F5" }
+quiet_dim = { light = "#CBD0E8", dark = "#323B66" }
+
+[widget.teal]
+ground = "#087990"
+panel = "#065C6E"
+text = "#FFFFFF"
+soft = "#E6F7FA"
+accent = "#FFD98A"
+dim = "#3790A5"
+bar = "#9AD8E6"
+quiet = { light = "#087990", dark = "#4FC0DB" }
+quiet_dim = { light = "#BFDDE4", dark = "#1F4650" }
+
+[widget.night]
+ground = "#262048"
+panel = "#3A3170"
+text = "#FFFFFF"
+soft = "#D9D2FF"
+accent = "#F6E3A8"
+dim = "#4A4188"
+bar = "#8F83D8"
+quiet = { light = "#5B4FA0", dark = "#A99DF0" }
+quiet_dim = { light = "#D6D1EA", dark = "#3E3763" }
+
+[widget.water]
+ground = "#0E3A5C"
+panel = "#1B6BA2"
+text = "#FFFFFF"
+soft = "#D6EBF9"
+accent = "#FFD98A"
+dim = "#2E6C99"
+bar = "#8FC4E8"
+quiet = { light = "#1F76B0", dark = "#62B4EC" }
+quiet_dim = { light = "#C4DDEC", dark = "#254256" }
+
+[widget.morning]
+ground = "#F6CF85"
+panel = "#FFE9BE"
+text = "#1C1B19"
+soft = "#5F4310"
+accent = "#1C1B19"
+dim = "#E3B766"
+bar = "#86590F"
+quiet = { light = "#8C5F10", dark = "#F6CF85" }
+quiet_dim = { light = "#EADBBE", dark = "#4F4126" }
 
 # The four brand colours of the app mark (`design/mockups/CourtyardIcon.dc.html`):
 # four interlocking rooms in a 3×3 courtyard around an open square heart. Zero-grey
@@ -527,6 +654,7 @@ textDeepOchre = "#503a1e"
 textDeepForest = "#2a4630"
 textDeepTeal = "#0e464c"
 textDeepSlate = "#2d4058"
+noteHighlight = "#F5DE94"
 
 [native.colors.dark]
 accent = "#EDEDEC"
@@ -612,6 +740,7 @@ textDeepOchre = "#dec5a8"
 textDeepForest = "#b6d2b8"
 textDeepTeal = "#a5d2d7"
 textDeepSlate = "#b8cbe3"
+noteHighlight = "#5E4C14"
 
 [native.geometry]
 # Geometry both shells need that the token table does not carry.
@@ -838,6 +967,7 @@ tint-wisteria = { light = "#F0ECF7", dark = "#2B1D44" }
 tint-lilac = { light = "#F3EFF8", dark = "#2E1D43" }
 tint-peach = { light = "#F6E3D6", dark = "#442D1D" }
 tint-straw = { light = "#F6EFD8", dark = "#443B1D" }
+highlight = { light = "#F5DE94", dark = "#5E4C14" }
 tint-blush = { light = "#F8E4EA", dark = "#441D29" }
 tint-coral = { light = "#FBE7E4", dark = "#44221D" }
 tint-petal = { light = "#FBE7ED", dark = "#441D29" }

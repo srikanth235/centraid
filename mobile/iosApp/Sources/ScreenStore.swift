@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Combine
 import Foundation
 import Security
@@ -68,6 +69,9 @@ final class ScreenStore: ObservableObject {
         case unavailable = "vault.unavailable"
         case partialDamage = "vault.partial-damage"
         case partialUnavailable = "vault.partial-unavailable"
+
+        /// Another vault is open beside the one that is not.
+        var partial: Bool { self == .partialDamage || self == .partialUnavailable }
     }
 
     @Published private(set) var vaultIssue: VaultIssue?
@@ -293,8 +297,8 @@ final class ScreenStore: ObservableObject {
         unloadAssistModel()
     }
 
-    /// Unloads resident assistant weights under OS memory pressure or background-idle cleanup.
-    func unloadAssistModel() {
+    /// Unloads resident assistant weights under OS memory pressure.
+    private func unloadAssistModel() {
         var assist = Centraid_Core_V1_AssistRequest()
         assist.kind = .unload(Centraid_Core_V1_AssistUnloadRequest())
         var req = Centraid_Core_V1_Request()
@@ -541,7 +545,7 @@ final class ScreenStore: ObservableObject {
             LockerClipboardLeaseStore.clearOwnedClipboard(vaultID: clear.vaultID)
             answer(request, done)
         case .haptic(let haptic)?:
-            Self.play(haptic.kind)
+            Haptic.play(haptic.kind)
             answer(request, done)
         case .share(let share)?:
             Self.present(share)
@@ -559,10 +563,10 @@ final class ScreenStore: ObservableObject {
         case .cameraRoll(let roll)?:
             answer(request, Self.cameraRoll(roll))
         case .openNotificationSettings?:
-            // Open this app's notification settings.
             #if os(iOS)
-            if let url = URL(string: UIApplication.openSettingsURLString) {
-                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            guard await Self.openSettings(for: "notifications") else {
+                answer(request, .failed(Self.failure(EffectReason.unavailable)))
+                return
             }
             #endif
             answer(request, done)
@@ -632,6 +636,9 @@ final class ScreenStore: ObservableObject {
             if let issue = VaultIssue(rawValue: note.topic) {
                 pendingVault = request
                 vaultIssue = issue
+                #if os(iOS)
+                if !issue.partial { WidgetSession.clear() }
+                #endif
             } else {
                 answer(request, done)
             }
@@ -667,6 +674,24 @@ final class ScreenStore: ObservableObject {
             answer(request, .failed(Self.failure(EffectReason.unsupported)))
         }
     }
+
+    #if os(iOS)
+    static func openSettings(
+        for system: String,
+        open: @MainActor (URL) async -> Bool = { await UIApplication.shared.open($0, options: [:]) }
+    ) async -> Bool {
+        if system == "notifications",
+           let url = URL(string: UIApplication.openNotificationSettingsURLString),
+           await open(url) {
+            return true
+        }
+        if system == "autofill" {
+            return (try? await ASSettingsHelper.openCredentialProviderAppSettings()) != nil
+        }
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return false }
+        return await open(url)
+    }
+    #endif
 
     /// Returns camera-library grant status without enumerating photos; Rust owns the walk.
     private static func cameraRoll(_ roll: Centraid_Core_V1_CameraRoll) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
@@ -766,15 +791,6 @@ final class ScreenStore: ObservableObject {
     }
 
     #if os(iOS)
-    static func play(_ kind: Centraid_Core_V1_HapticKind) {
-        switch kind {
-        case .success: UINotificationFeedbackGenerator().notificationOccurred(.success)
-        case .warning: UINotificationFeedbackGenerator().notificationOccurred(.warning)
-        case .error: UINotificationFeedbackGenerator().notificationOccurred(.error)
-        default: UISelectionFeedbackGenerator().selectionChanged()
-        }
-    }
-
     /// The OS share sheet over the frontmost screen: the text, then the link.
     private static func present(_ share: Centraid_Core_V1_Share) {
         var items: [Any] = []

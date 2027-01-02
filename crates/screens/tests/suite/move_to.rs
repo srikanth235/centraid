@@ -20,7 +20,7 @@ fn made(handle: &Handle, name: &str, input: Value) -> String {
 fn place(handle: &Handle, kind: &str, title: &str) -> String {
     made(
         handle,
-        "container.create",
+        "container.add",
         json!({ "kind": kind, "title": title }),
     )
 }
@@ -45,8 +45,8 @@ fn the_sheet_marks_the_present_place_and_counts_what_each_one_holds() {
     let work = place(&handle, "notebook", "Work");
     let note = made(
         &handle,
-        "note.create",
-        json!({ "title": "Lisbon trip", "notebook_id": travel }),
+        "note.add",
+        json!({ "title": "Lisbon trip", "parent_id": travel }),
     );
     let text = rendered(&open(&handle, &format!("move-to/{note}")));
     assert!(text.contains("\"Move to\""), "{text}");
@@ -68,8 +68,8 @@ fn moving_names_the_item_and_the_place_and_one_undo_puts_it_back() {
     let work = place(&handle, "notebook", "Work");
     let note = made(
         &handle,
-        "note.create",
-        json!({ "title": "Lisbon trip", "notebook_id": travel }),
+        "note.add",
+        json!({ "title": "Lisbon trip", "parent_id": travel }),
     );
     let go = |to: &str| {
         open(&handle, &format!("notes/note/{note}"));
@@ -100,7 +100,7 @@ fn a_new_place_is_named_in_the_sheet_and_undone_with_the_move() {
             "notebook",
             "notes",
             "New notebook",
-            "note.create",
+            "note.add",
             json!({ "title": "One" }),
         ),
         (
@@ -114,7 +114,7 @@ fn a_new_place_is_named_in_the_sheet_and_undone_with_the_move() {
             "folder",
             "docs",
             "New folder",
-            "container.create",
+            "container.add",
             json!({ "kind": "folder", "title": "One" }),
         ),
     ] {
@@ -147,7 +147,7 @@ fn a_new_place_with_a_name_that_exists_uses_the_one_there_is() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "move-exists");
     let travel = place(&handle, "notebook", "Travel");
-    let note = made(&handle, "note.create", json!({ "title": "Lisbon trip" }));
+    let note = made(&handle, "note.add", json!({ "title": "Lisbon trip" }));
     open(&handle, "notes");
     let sheet = push(&handle, &format!("move-to/{note}"));
     let named = last(send(&handle, &sheet, tap("organize/new")));
@@ -171,10 +171,10 @@ fn several_items_from_different_places_move_together() {
     let work = place(&handle, "notebook", "Work");
     let one = made(
         &handle,
-        "note.create",
-        json!({ "title": "One", "notebook_id": travel }),
+        "note.add",
+        json!({ "title": "One", "parent_id": travel }),
     );
-    let two = made(&handle, "note.create", json!({ "title": "Two" }));
+    let two = made(&handle, "note.add", json!({ "title": "Two" }));
     open(&handle, "notes");
     let sheet = push(&handle, &format!("move-to/{one},{two}"));
     let text = rendered(&sheet);
@@ -194,13 +194,13 @@ fn several_items_from_different_places_move_together() {
 fn the_items_own_menu_offers_move_to() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "move-menu");
-    let note = made(&handle, "note.create", json!({ "title": "Note" }));
+    let note = made(&handle, "note.add", json!({ "title": "Note" }));
     let task = made(&handle, "task.add", json!({ "title": "Reminder" }));
     let home = place(&handle, "calendar", "Home");
     let event = made(
         &handle,
-        "event.propose",
-        json!({ "title": "Dinner", "calendar_id": home, "timing": "floating",
+        "event.add",
+        json!({ "title": "Dinner", "parent_id": home, "timing": "floating",
                 "starts": "2026-11-25T18:00", "ends": "2026-11-25T19:00" }),
     );
     for (route, selector) in [

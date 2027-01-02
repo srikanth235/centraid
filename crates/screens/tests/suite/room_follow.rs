@@ -465,7 +465,7 @@ fn a_refused_card_on_home_opens_its_app_and_only_its_own_key_opens_settings() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     handle
-        .command("note.create", &json!({ "title": "Books" }), "begun")
+        .command("note.add", &json!({ "title": "Books" }), "begun")
         .expect("added");
     for (system, app) in [
         ("contacts", "people"),
@@ -595,6 +595,102 @@ fn a_permission_the_phone_forgot_can_be_asked_for_again() {
 }
 
 #[test]
+fn an_empty_photo_library_waits_for_the_first_inventory_before_showing_connection_details() {
+    use wire::FollowGrant::{Granted, Limited};
+    for grant in [Granted, Limited] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.open("photos");
+        shell.tap_id("first/photos/action");
+        let on_tap = shell.rendered();
+        assert!(on_tap.contains("loading"), "{on_tap}");
+        assert!(!on_tap.contains("#first/photos/action"), "{on_tap}");
+        let mut ask = shell.pump().remove(0);
+        let waiting = open_text(&handle, "photos");
+        assert!(waiting.contains("loading"), "{waiting}");
+        assert!(!waiting.contains("#first/photos/connection"), "{waiting}");
+
+        observe(&shell, "camera_roll", grant);
+        if let Some(replacement) = shell.pump().pop() {
+            ask = replacement;
+        }
+        let granted = open_text(&handle, "photos");
+        assert!(!granted.contains("#first/photos/action"), "{granted}");
+        assert!(!granted.contains("#first/photos/connection"), "{granted}");
+        assert!(!granted.contains("No photos yet"), "{granted}");
+        assert_eq!(granted.contains("#access/choose"), grant == Limited);
+        let answer = shell.answer(
+            &ask,
+            grant,
+            json!({
+                "origin":{"ref":"camera-roll","label":"Photos","cursor":""},
+                "records":[],"metadata_only":true,"complete":grant == Granted,"has_more":false
+            }),
+        );
+        assert!(!answer.declined && !answer.stale, "{answer:?}");
+        let empty = open_text(&handle, "photos");
+        assert!(empty.contains("No photos yet"), "{empty}");
+        assert!(empty.contains("#first/photos/connection"), "{empty}");
+        assert_eq!(empty.contains("#access/choose"), grant == Limited);
+        assert!(!empty.contains("loading"), "{empty}");
+    }
+}
+
+#[test]
+fn a_photo_grant_that_did_not_land_never_leaves_the_library_loading() {
+    use wire::FollowGrant::{Cancelled, Refused, Restricted, Unavailable};
+    for grant in [Cancelled, Refused, Restricted, Unavailable] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.verb(wire::FollowVerb::Enrol, "camera_roll");
+        let ask = shell.pump().remove(0);
+        shell.answer(&ask, grant, serde_json::Value::Null);
+        let page = open_text(&handle, "photos");
+        assert!(!page.contains("loading"), "{grant:?}: {page}");
+        assert!(!page.contains("#first/photos/connection"), "{page}");
+        assert!(page.contains("#first/photos/also"), "{page}");
+        assert_eq!(page.contains("#access/settings"), grant == Refused);
+        assert_eq!(
+            page.contains("#first/photos/action"),
+            matches!(grant, Cancelled | Unavailable)
+        );
+    }
+}
+
+#[test]
+fn the_first_import_never_calls_a_library_with_pending_photos_empty() {
+    for grant in [wire::FollowGrant::Limited, wire::FollowGrant::Granted] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.verb(wire::FollowVerb::Enrol, "camera_roll");
+        let ask = shell.pump();
+        shell.answer(
+            &ask[0],
+            grant,
+            json!({
+                "origin":{"ref":"camera-roll","label":"Camera roll","cursor":"first"},
+                "records":[{"external_id":"photo-1","version_token":"v1","fields":{
+                    "media_type":"image/jpeg","form":"image","paired_roles":[
+                        {"role":"original","os_ref":"photo-1","media_type":"image/jpeg"}
+                    ]}}],"metadata_only":true,"complete":true
+            }),
+        );
+        let page = open_text(&handle, "photos");
+        assert!(page.contains("0 of 1"), "{page}");
+        assert!(!page.contains("No photos yet"), "{page}");
+        assert!(!page.contains("#first/photos/connection"), "{page}");
+        if grant == wire::FollowGrant::Limited {
+            assert!(page.contains("#access/choose"), "{page}");
+        } else {
+            assert!(page.contains("loading"), "{page}");
+        }
+    }
+}
+
+#[test]
 fn a_library_that_shows_only_the_chosen_photos_offers_to_choose_more() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -653,7 +749,7 @@ fn allowing_notifications_takes_the_line_off_a_page_that_is_open() {
 }
 
 #[test]
-fn every_page_with_the_invitation_says_why_it_has_no_key() {
+fn a_permission_refusal_keeps_manual_entry_and_one_settings_action() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
@@ -669,8 +765,21 @@ fn every_page_with_the_invitation_says_why_it_has_no_key() {
         "health/trends",
         "health/workouts",
     ] {
+        let people = page.starts_with("people");
         let page = open_text(&handle, page);
-        assert!(page.contains("Centraid can’t see your"), "{page}");
+        if people {
+            assert!(page.contains("Access to phone contacts is off."), "{page}");
+            let add = page.find("#first/people/also").expect("manual entry");
+            assert!(
+                add < page.find("#access/settings").expect("settings"),
+                "{page}"
+            );
+        } else {
+            assert!(
+                page.contains("Centraid can’t see your health data."),
+                "{page}"
+            );
+        }
         assert_eq!(page.matches("#access/settings").count(), 1, "{page}");
         assert!(!page.contains("/action"), "{page}");
     }
@@ -688,7 +797,7 @@ fn the_line_stays_above_what_the_app_already_holds() {
     observe(&shell, "contacts", wire::FollowGrant::Refused);
     let page = open_text(&handle, "people");
     let (line, ada) = (
-        page.find("Centraid can’t see your contacts.")
+        page.find("Access to phone contacts is off. People you add here stay visible.")
             .expect("the line"),
         page.find("Ada Lindell").expect("the person"),
     );
@@ -742,17 +851,25 @@ fn an_empty_followed_reminders_list_offers_writing_and_recovers_revoked_access()
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("reminders");
-    shell.tap("Connect iPhone Reminders");
+    shell.tap_id("first/reminders/action");
     let asks = shell.pump();
+    assert_eq!(asks.len(), 1);
+    assert_eq!(read_of(&asks[0]).system, "reminders");
     shell.answer(
         &asks[0],
         wire::FollowGrant::Granted,
         json!({"snapshots":[]}),
     );
     shell.pump();
-    let page = open_text(&handle, "reminders");
+    shell.open("reminders");
+    let page = shell.rendered();
     assert!(!page.contains("Connect your reminders"), "{page}");
     assert!(page.contains("Add the first thing"), "{page}");
+    shell.tap_id("first/reminders/action");
+    assert_eq!(
+        super::room_support::key_of(shell.room.as_ref().unwrap()),
+        "reminders/inbox/new"
+    );
     observe(&shell, "reminders", wire::FollowGrant::Refused);
     let page = open_text(&handle, "reminders");
     assert!(page.contains("#access/settings"), "{page}");
@@ -1006,20 +1123,179 @@ fn one_pass_draws_the_open_room_once() {
     assert_eq!(drawn, 1);
 }
 
+fn lifecycle(handle: &Handle, phase: wire::room_lifecycle::Phase) {
+    super::promise_support::call(
+        handle,
+        wire::room_request::Kind::Lifecycle(wire::RoomLifecycle {
+            phase: phase as i32,
+            ..Default::default()
+        }),
+    );
+}
+
 #[test]
-fn a_shell_that_never_answers_is_asked_again_on_the_next_trigger_after_the_queued_one() {
+fn a_real_app_return_refreshes_connected_stores_once_without_a_permission_prompt() {
+    use wire::room_lifecycle::Phase::{Background, Foreground, Idle};
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     people_enrolled(&mut shell);
+    let asks = shell.permission_asks;
+    lifecycle(&handle, Foreground);
+    lifecycle(&handle, Idle);
+    assert!(shell.pump().is_empty());
+
+    lifecycle(&handle, Background);
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Granted).asked,
+        0
+    );
+    lifecycle(&handle, Foreground);
+    lifecycle(&handle, Foreground);
+    let reads = shell.pump();
+    assert_eq!(reads.len(), 1);
+    let done = shell.answer(
+        &reads[0],
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Changed while away"), ("c2", "Alan Turing")]),
+    );
+    assert!(!done.declined && !done.stale);
+    assert_eq!(done.asked, 0);
+    assert!(shell.pump().is_empty());
+    assert!(shell.rendered().contains("Changed while away"));
+
+    lifecycle(&handle, Background);
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Refused).asked,
+        0
+    );
+    lifecycle(&handle, Foreground);
+    assert!(shell.pump().is_empty());
+
+    lifecycle(&handle, Background);
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Granted).asked,
+        1
+    );
+    lifecycle(&handle, Foreground);
+    let resumed = shell.pump();
+    assert_eq!(resumed.len(), 1);
+    let restored = shell.answer(
+        &resumed[0],
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Restored"), ("c2", "Alan Turing")]),
+    );
+    assert_eq!(restored.asked, 0);
+    assert!(shell.pump().is_empty());
+    assert_eq!(shell.permission_asks, asks);
+}
+
+#[test]
+fn a_watch_while_away_cannot_hide_a_later_silent_change() {
+    use wire::room_lifecycle::Phase::{Background, Foreground};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    lifecycle(&handle, Background);
+    assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 1);
+    let watcher = shell.pump().remove(0);
+    shell.answer(
+        &watcher,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Earlier"), ("c2", "Alan Turing")]),
+    );
+    assert!(shell.pump().is_empty());
+
+    lifecycle(&handle, Foreground);
+    let reads = shell.pump();
+    assert_eq!(reads.len(), 1);
+    assert!(!read_of(&reads[0]).ask_permission);
+    let update = shell.answer(
+        &reads[0],
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Later"), ("c2", "Alan Turing")]),
+    );
+    assert_eq!(update.asked, 0);
+    assert!(shell.pump().is_empty());
+    assert!(shell.rendered().contains("Later"));
+}
+
+#[test]
+fn a_read_from_before_background_needs_a_followup_but_the_previous_vault_does_not() {
+    use wire::room_lifecycle::Phase::{Background, Foreground};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 1);
+    let first = shell.pump().remove(0);
+    lifecycle(&handle, Background);
+    lifecycle(&handle, Foreground);
+    assert!(shell.pump().is_empty());
+    let answer = shell.answer(
+        &first,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Before"), ("c2", "Alan Turing")]),
+    );
+    assert_eq!(answer.asked, 1);
+    let second = shell.pump().remove(0);
+    lifecycle(&handle, Background);
+    let _ = handle.suspend_follow();
+    lifecycle(&handle, Foreground);
+    assert!(shell.pump().is_empty());
+    assert!(
+        shell
+            .answer(
+                &second,
+                wire::FollowGrant::Granted,
+                contacts(&[("c1", "Late")])
+            )
+            .stale
+    );
+}
+
+#[test]
+fn a_burst_waits_for_one_read_and_a_lost_reply_can_still_be_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = super::promise_support::clock();
+    let handle = super::promise_support::phone_at(dir.path(), "unanswered", clock.clone());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    let asks = shell.permission_asks;
 
     assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 1);
+    let first = shell.pump().remove(0);
+    for _ in 0..6 {
+        assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 0);
+    }
+    clock.advance_ms(59_999);
     assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 0);
-    assert_eq!(
-        shell.verb(wire::FollowVerb::Trigger, "contacts").asked,
-        1,
-        "the third trigger replaces an ask nobody answered"
+    assert!(shell.pump().is_empty());
+
+    clock.advance_ms(1);
+    assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 1);
+    let mut sent = shell.pump();
+    assert_eq!(sent.len(), 1);
+    let retry = sent.remove(0);
+    assert_eq!(shell.permission_asks, asks);
+    assert!(
+        shell
+            .answer(
+                &first,
+                wire::FollowGrant::Granted,
+                contacts(&[("c1", "Late")])
+            )
+            .stale
     );
+    let accepted = shell.answer(
+        &retry,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Current")]),
+    );
+    assert!(!accepted.stale && !accepted.declined);
+    assert_eq!(accepted.asked, 0);
+    assert!(shell.pump().is_empty());
 }
 
 #[test]
@@ -1088,7 +1364,7 @@ fn health_resumes_from_the_cursor_the_origin_holds_and_never_asks_in_a_pass() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Apple Health");
+    shell.tap("Connect to Apple Health");
     shell.tap_id("connect/primary");
     let first = shell.pump().remove(0);
     assert!(
@@ -1131,7 +1407,7 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Apple Health");
+    shell.tap("Connect to Apple Health");
     shell.tap_id("connect/primary");
     let ask = shell.pump().remove(0);
     let done = shell.answer(
@@ -1212,6 +1488,139 @@ fn reminders_that_the_phone_does_not_have_say_so_and_are_never_read() {
 }
 
 #[test]
+fn unavailable_sources_are_status_rows_except_the_folder_picker() {
+    use wire::room_block::Kind;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    for (root, system) in [
+        ("people", "contacts"),
+        ("calendar", "calendar"),
+        ("reminders", "reminders"),
+        ("health", "health"),
+        ("docs", "files"),
+        ("photos/collections", "camera_roll"),
+    ] {
+        assert_eq!(shell.verb(wire::FollowVerb::Enrol, system).asked, 1);
+        let ask = shell.pump().remove(0);
+        shell.answer(
+            &ask,
+            wire::FollowGrant::Unavailable,
+            serde_json::Value::Null,
+        );
+        shell.pump();
+        shell.open(root);
+        let room = shell.room.as_ref().unwrap().room.as_ref().unwrap();
+        let id = format!("more/follow-{}", system.replace('_', "-"));
+        if let Some(menu) = room.band.as_ref().and_then(|band| band.more.as_ref()) {
+            let item = menu
+                .sections
+                .iter()
+                .flat_map(|s| &s.items)
+                .find(|item| item.selector_id == id)
+                .unwrap();
+            if system == "files" {
+                assert!(item.enabled && item.chevron, "{root} {item:?}");
+                assert_eq!(item.label, "Connect a folder");
+                assert_eq!(item.secondary, "Can’t read folders right now");
+            } else {
+                assert!(!item.enabled && !item.chevron, "{root} {item:?}");
+                assert!(
+                    item.label.ends_with("isn’t on this phone"),
+                    "{root} {item:?}"
+                );
+            }
+        } else {
+            assert_eq!(root, "photos/collections");
+            let Some(wire::room::State::Ready(ready)) = &room.state else {
+                panic!("expected the Collections page")
+            };
+            assert!(ready.blocks.iter().any(|block| matches!(&block.kind,
+                Some(Kind::Section(section)) if section.blocks.iter().any(|entry| matches!(
+                    &entry.kind, Some(Kind::Row(row)) if row.selector_id == id && row.informational && !row.chevron
+                ))
+            )), "{}", shell.rendered());
+        }
+    }
+}
+
+#[test]
+fn refused_and_restricted_folders_name_the_permission_and_keep_the_settings_action_distinct() {
+    use wire::FollowGrant::{Refused, Restricted};
+    for grant in [Refused, Restricted] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.open("docs");
+        shell.tap("Connect a folder");
+        let ask = shell.pump().remove(0);
+        shell.answer(&ask, grant, serde_json::Value::Null);
+        assert!(shell.pump().is_empty());
+        shell.open("docs");
+        let labels = shell.labels();
+        assert!(
+            labels.iter().any(|label| label == "Folder access is off"),
+            "{labels:?}"
+        );
+        assert_eq!(
+            labels.iter().any(|label| label == "Open Settings"),
+            grant == Refused
+        );
+        shell.tap_id("header/add");
+        assert!(shell.rendered().contains("Choose file"));
+        assert!(!shell.rendered().contains("Connect a folder"));
+        assert!(shell.pump().is_empty());
+    }
+}
+
+#[test]
+fn docs_add_asks_before_connecting_and_keeps_more_for_managing_folders() {
+    use wire::FollowGrant::{Cancelled, Granted};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    for tab in ["docs", "docs/folders", "docs/starred"] {
+        shell.open(tab);
+        shell.tap_id("header/add");
+        assert!(shell.rendered().contains("Connect a folder"));
+        assert!(shell.pump().is_empty());
+        shell.tap_id("add/connect-folder");
+        let sent = shell.pump();
+        assert_eq!(sent.len(), 1);
+        let request = read_of(&sent[0]);
+        assert!(request.ask_permission);
+        assert!(request.folder_refs.is_empty());
+        shell.answer(&sent[0], Cancelled, serde_json::Value::Null);
+        assert!(shell.pump().is_empty());
+        assert!(
+            shell
+                .labels()
+                .iter()
+                .any(|label| label == "Connect a folder")
+        );
+    }
+    shell.open("docs");
+    shell.tap_id("header/add");
+    shell.tap_id("add/connect-folder");
+    let ask = shell.pump().remove(0);
+    let done = shell.answer(
+        &ask,
+        Granted,
+        json!({"origin":{"ref":"/Documents/Taxes", "label":"Taxes"}, "records":[], "complete":true}),
+    );
+    assert!(!done.declined && !done.stale);
+    assert!(shell.pump().is_empty());
+    shell.tap("Connected folders");
+    assert!(shell.rendered().contains("Taxes"));
+    shell.open("docs");
+    shell.tap_id("header/add");
+    shell.tap_id("add/connect-folder");
+    let again = shell.pump();
+    assert_eq!(again.len(), 1);
+    assert_eq!(read_of(&again[0]).folder_refs, ["/Documents/Taxes"]);
+}
+
+#[test]
 fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -1220,8 +1629,8 @@ fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
         ("people", "Connect iPhone Contacts"),
         ("calendar", "Connect iPhone Calendar"),
         ("reminders", "Connect iPhone Reminders"),
-        ("docs", "Choose a folder"),
-        ("health", "Connect Apple Health"),
+        ("docs", "Connect a folder"),
+        ("health", "Connect to Apple Health"),
         ("photos/collections", "Connect iPhone Photos"),
     ] {
         shell.open(key);
@@ -1235,12 +1644,445 @@ fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
 }
 
 #[test]
+fn docs_keeps_one_folder_list_and_a_separate_picker_after_connecting() {
+    use wire::FollowGrant::{Cancelled, Granted};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("docs");
+    shell.tap("Connect a folder");
+    let first = shell.pump().remove(0);
+    let done = shell.answer(
+        &first,
+        Granted,
+        json!({ "origin": { "ref": "/Documents/Taxes", "label": "Taxes" }, "records": [], "complete": true }),
+    );
+    assert!(!done.declined && !done.stale, "{done:?}");
+    assert!(shell.pump().is_empty());
+    for tab in ["docs", "docs/folders", "docs/starred"] {
+        shell.open(tab);
+        let labels = shell.labels();
+        for expected in ["Connected folders", "Connect a folder"] {
+            assert_eq!(
+                labels.iter().filter(|label| *label == expected).count(),
+                1,
+                "{tab} {labels:?}"
+            );
+        }
+        assert!(shell.rendered().contains(
+            "Tap Browse to choose a folder. Docs reads new and changed files without editing them."
+        ));
+        shell.tap("Connected folders");
+        assert!(shell.rendered().contains("Taxes"), "{}", shell.rendered());
+        assert!(shell.pump().is_empty());
+        let back = super::promise_support::last(super::promise_support::send(
+            &handle,
+            shell.room.as_ref().unwrap(),
+            wire::room_event::Kind::Dismissed(wire::RoomDismissed {}),
+        ));
+        assert_eq!(back.room.as_ref().unwrap().key, tab);
+    }
+    shell.open("docs");
+    shell.tap("Connect a folder");
+    let sent = shell.pump();
+    assert_eq!(sent.len(), 1);
+    assert!(read_of(&sent[0]).ask_permission);
+    assert_eq!(read_of(&sent[0]).folder_refs, ["/Documents/Taxes"]);
+    shell.answer(&sent[0], Cancelled, serde_json::Value::Null);
+    assert!(shell.pump().is_empty());
+    shell.tap("Connected folders");
+    assert!(shell.rendered().contains("Taxes"), "{}", shell.rendered());
+    assert!(shell.forgotten.is_empty());
+}
+
+#[test]
+fn choosing_another_folder_keeps_the_first_without_hiding_its_incomplete_read() {
+    use wire::FollowGrant::Granted;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    let folder = |name: &str| json!({"ref":format!("/Documents/{name}"),"label":name});
+    shell.open("docs");
+    shell.tap("Connect a folder");
+    let first = shell.pump().remove(0);
+    let partial = shell.answer(
+        &first,
+        Granted,
+        json!({"origin":folder("Taxes"),"records":[],"complete":false}),
+    );
+    assert!(!partial.declined && !partial.stale, "{partial:?}");
+    assert!(shell.pump().is_empty());
+    assert!(
+        shell
+            .rendered()
+            .contains("Only part of the folder was readable")
+    );
+
+    shell.tap("Connect a folder");
+    let picker = shell.pump().remove(0);
+    assert!(read_of(&picker).folder_cursors.is_empty());
+    let added = shell.answer(
+        &picker,
+        Granted,
+        json!({"snapshots":[{"origin":folder("Books"), "records":[], "complete":true}]}),
+    );
+    assert!(!added.declined && !added.stale, "{added:?}");
+    assert!(shell.pump().is_empty());
+    assert!(
+        shell
+            .rendered()
+            .contains("Only part of the folder was readable")
+    );
+    shell.tap("Connected folders");
+    let drawn = shell.rendered();
+    assert!(
+        drawn.contains("Taxes") && drawn.contains("Books"),
+        "{drawn}"
+    );
+    assert_eq!(shell.permission_asks, 2);
+}
+
+#[test]
+fn a_new_folder_finishes_its_second_page_without_leaving_docs() {
+    check_picked_folder(None);
+}
+
+#[test]
+fn a_second_folder_finishes_its_second_page_without_reading_the_first() {
+    check_picked_folder(Some("archive"));
+}
+
+#[test]
+fn a_reconnected_folder_finishes_its_second_page_and_reuses_existing_documents() {
+    check_picked_folder(Some("previous"));
+}
+
+fn check_picked_folder(previous: Option<&str>) {
+    use super::promise_support::{phone, stage_bytes};
+    use centraid_domain::apps::entity;
+    use wire::FollowGrant::Granted;
+    use wire::ShellFolderReadPhase::{Import, ProveGone};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "paged-folder");
+    let mut shell = Shell::new(&handle);
+    let file = |n: u32| {
+        let payload = stage_bytes(&handle, "text/plain", format!("File {n:04}\n").as_bytes());
+        json!({
+            "external_id":format!("file/{n:04}.txt"), "size":payload.byte_size,
+            "fields":{"title":format!("File {n:04}"), "blob":payload.content_hash,
+                      "media_type":"text/plain", "stat":format!("{}:1",payload.byte_size)}
+        })
+    };
+    let home = |reference: &str, cursor: &str| {
+        json!({
+            "ref":reference, "label":if reference == "archive" {"Archive"} else {"Reports"},
+            "cursor":cursor
+        })
+    };
+    let first = if let Some(reference) = previous {
+        let existing = if reference == "archive" { 90 } else { 1 };
+        shell.open("docs");
+        shell.tap("Connect a folder");
+        let ask = shell.pump().remove(0);
+        let done = shell.answer(
+            &ask,
+            Granted,
+            json!({"snapshots":[{
+                "origin":home(reference,"seed"), "records":[file(existing)], "complete":true
+            }]}),
+        );
+        assert!(!done.declined && !done.stale, "{done:?}");
+        assert!(shell.pump().is_empty());
+        let saved = source_id(&handle, "files", &format!("file/{existing:04}.txt"));
+        if reference == "previous" {
+            shell.verb(wire::FollowVerb::Stop, "files");
+            assert!(shell.pump().is_empty());
+        }
+        Some(saved)
+    } else {
+        None
+    };
+
+    // The picker supplies only 64 files. No watch, lifecycle event or manual
+    // refresh can rescue a missing continuation in this test.
+    shell.open("docs");
+    shell.tap("Connect a folder");
+    let mut imported_last = false;
+    for round in 0..8 {
+        let sent = shell.pump();
+        if sent.is_empty() {
+            break;
+        }
+        assert_eq!(sent.len(), 1);
+        let request = read_of(&sent[0]);
+        assert_eq!(request.ask_permission, round == 0);
+        let mut snapshots = Vec::new();
+        for cursor in &request.folder_cursors {
+            assert_eq!(cursor.r#ref, "reports");
+            let importing = cursor.phase() == Import;
+            let mut records = Vec::new();
+            let mut next = cursor.cursor.as_str();
+            if cursor.r#ref == "reports" && importing {
+                assert!(!imported_last);
+                assert_eq!(next, "after64");
+                next = "after65";
+                records.push(file(65));
+                imported_last = true;
+            }
+            assert!(matches!(cursor.phase(), ProveGone | Import));
+            snapshots.push(json!({
+                "origin":home(&cursor.r#ref,next), "records":records, "complete":importing,
+                "walk_id":cursor.walk_id, "walk_complete":true, "has_more":false,
+                "walk_fingerprint":format!("{}-tree",cursor.r#ref), "gone":[]
+            }));
+        }
+        if request.ask_permission {
+            let mut picked = home("reports", "after64");
+            if previous == Some("previous") {
+                picked["previous_ref"] = json!("previous");
+            }
+            snapshots.push(json!({
+                "origin":picked, "records":(1..=64).map(file).collect::<Vec<_>>(),
+                "complete":false, "has_more":true
+            }));
+        }
+        let done = shell.answer(&sent[0], Granted, json!({"snapshots":snapshots}));
+        assert!(!done.stale && !done.declined, "{done:?}");
+    }
+    assert!(imported_last, "stopped after file 64 with {previous:?}");
+    assert!(shell.pump().is_empty());
+    let status = shell
+        .verb(wire::FollowVerb::Status, "files")
+        .status
+        .unwrap();
+    assert!(
+        !status.asking && !status.more && !status.incomplete,
+        "{status:?}"
+    );
+    let origins = read(&handle, &entity::FILES_FOLLOWED, &Args::new());
+    let archive = previous == Some("archive");
+    assert_eq!(origins.len(), if archive { 2 } else { 1 });
+    let document = |name: &str, n: u32| {
+        let origin = origins.iter().find(|o| o.r#ref == name).unwrap();
+        let args = Args::new()
+            .text("origin", &origin.id)
+            .text("external_id", format!("file/{n:04}.txt"));
+        let matched = read(&handle, &entity::SOURCE_ENTITY, &args);
+        assert_eq!(matched.len(), 1, "{name} #{n}");
+        matched[0].entity_id.clone()
+    };
+    let ids = (1..=65)
+        .map(|n| document("reports", n))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), 65);
+    if let Some(saved) = first {
+        assert_eq!(
+            saved,
+            if archive {
+                document("archive", 90)
+            } else {
+                document("reports", 1)
+            }
+        );
+    }
+    let args = Args::new().text("system", "files").text("kind", "document");
+    assert_eq!(
+        read(&handle, &entity::STORE_HELD, &args)[0].count,
+        if archive { 66 } else { 65 }
+    );
+}
+
+#[test]
+fn connected_folder_text_from_images_and_pdf_pages_is_searchable_in_docs_and_home() {
+    use super::golden_apps::stage_png;
+    use super::promise_support::{phone, stage_bytes};
+    use super::search_rows::searched;
+
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "folder-text");
+    let mut shell = Shell::new(&handle);
+    shell.open("docs");
+    shell.tap("Connect a folder");
+    let [ask] = shell.pump().try_into().unwrap();
+    let files = [
+        ("Badge.png", stage_png(&handle), "Lighthouse"),
+        (
+            "Letter.pdf",
+            stage_bytes(&handle, "application/pdf", b"%PDF-letter"),
+            "Oceanside",
+        ),
+        (
+            "Paper.pdf",
+            stage_bytes(&handle, "application/pdf", b"%PDF-scan"),
+            "Pinecone",
+        ),
+    ];
+    let records = files.iter().map(|(title, file, _)| {
+        json!({
+            "external_id":format!("archive/{title}"), "size":file.byte_size,
+            "fields":{"title":title, "blob":file.content_hash,
+                "media_type": if title.ends_with(".pdf") { "application/pdf" } else { "image/png" },
+                "stat":format!("{}:1",file.byte_size)}
+        })
+    }).collect::<Vec<_>>();
+    let answer = shell.answer(
+        &ask,
+        wire::FollowGrant::Granted,
+        json!({"snapshots":[{
+            "origin":{"ref":"archive","label":"Archive"}, "records":records, "complete":true
+        }]}),
+    );
+    assert!(!answer.declined && !answer.stale, "{answer:?}");
+    assert!(shell.pump().is_empty());
+    assert!(!searched(&handle, "docs", "Lighthouse").contains("#search/hit/"));
+    let extract = |owner: &str, result| {
+        let answer = handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::DocumentText(
+                    wire::DocumentTextRequest {
+                        owner_vault_id: owner.to_owned(),
+                        result,
+                        ..Default::default()
+                    },
+                )),
+            })
+            .unwrap();
+        let Some(wire::response::Kind::DocumentText(page)) = answer.kind else {
+            panic!("the text reader answers");
+        };
+        page
+    };
+    let pending = extract("", None);
+    assert_eq!(pending.files.len(), files.len());
+    for (title, file, keyword) in &files {
+        let source = pending
+            .files
+            .iter()
+            .find(|entry| entry.content_id == file.content_hash)
+            .unwrap();
+        assert_eq!(source.pdf, title.ends_with(".pdf"));
+        assert!(std::path::Path::new(&source.path).is_file());
+        let saved = extract(
+            &pending.owner_vault_id,
+            Some(wire::DocumentTextResult {
+                content_id: source.content_id.clone(),
+                text: if source.pdf {
+                    format!("First page\u{c}Second page {keyword}")
+                } else {
+                    keyword.to_string()
+                },
+            }),
+        );
+        assert_eq!(saved.owner_vault_id, pending.owner_vault_id);
+    }
+    assert!(extract("", None).files.is_empty());
+    for room in ["docs", "home"] {
+        for (title, _, keyword) in &files {
+            let result = searched(&handle, room, keyword);
+            let id = source_id(&handle, "files", &format!("archive/{title}"));
+            assert!(result.contains(&id), "{room} {keyword}: {result}");
+            assert!(
+                result.contains(&format!("⟦{keyword}⟧")),
+                "{room} {keyword}: {result}"
+            );
+        }
+    }
+}
+
+#[test]
+fn settings_and_browse_manage_the_same_active_folder_and_keep_nested_documents() {
+    use super::promise_support::{command, phone, stage_bytes};
+    use centraid_domain::apps::{docs, entity};
+    use wire::FollowGrant::{Cancelled, Granted};
+
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "connected-folders");
+    let mut shell = Shell::new(&handle);
+    shell.open("settings/apps");
+    assert!(shell.rendered().contains("0 folders"));
+    shell.tap_id("apps/folders");
+    assert!(shell.rendered().contains("Connect a folder"));
+    assert!(shell.pump().is_empty());
+    shell.tap_id("more/follow-files");
+    let [ask] = shell.pump().try_into().unwrap();
+    assert!(read_of(&ask).ask_permission);
+    let file = stage_bytes(&handle, "text/plain", b"invoice");
+    let done = shell.answer(&ask, Granted, json!({
+        "origin":{"ref":"folder/receipts","label":"Receipts"},
+        "records":[{"external_id":"one","size":file.byte_size,
+            "fields":{"title":"Invoice","blob":file.content_hash,"media_type":"text/plain","stat":"7:1"}}],
+        "complete":true
+    }));
+    assert!(!done.declined && !done.stale, "{done:?}");
+    assert!(shell.pump().is_empty());
+    let origin = read(&handle, &entity::FILES_FOLLOWED, &Args::new()).remove(0);
+    let id = origin.fills.expect("a connected folder");
+    let nested = command(
+        &handle,
+        "container.add",
+        json!({"kind":"folder","title":"Older","parent_id":id}),
+        "child",
+    )["id"]
+        .clone();
+    let nested_doc = command(&handle, "document.add",
+        json!({"parent_id":nested,"title":"Old invoice","body_text":"Earlier", "media_type":"text/plain"}), "older")["id"].clone();
+    shell.open("settings/apps");
+    assert!(shell.rendered().contains("1 folder"));
+    shell.tap_id("apps/folders");
+    assert!(shell.rendered().contains("back \"Dismiss\""));
+    assert!(shell.rendered().contains("Disconnect Receipts"));
+    assert!(shell.rendered().contains("All documents stay in Docs"));
+    assert!(shell.rendered().contains("Connect a folder"));
+    shell.tap_id("more/follow-files");
+    let [pick] = shell.pump().try_into().unwrap();
+    assert!(read_of(&pick).ask_permission);
+    assert_eq!(read_of(&pick).folder_refs, ["folder/receipts"]);
+    shell.answer(&pick, Cancelled, serde_json::Value::Null);
+    assert!(shell.pump().is_empty());
+    shell.open("docs/folders");
+    assert!(
+        shell.rendered().contains("Connected · 1 document here"),
+        "{}",
+        shell.rendered()
+    );
+    shell.tap_id(&format!("folder/{id}/menu/connected"));
+    assert!(shell.rendered().contains("Disconnect Receipts"));
+    shell.open(&format!("docs/folder/{id}"));
+    assert!(shell.rendered().contains("Connected · 1 document here"));
+    assert!(!shell.rendered().contains(&format!(
+        "folder/{}/menu/connected",
+        nested.as_str().unwrap()
+    )));
+    shell.tap_id("header/menu/connected");
+    shell.tap_id(&format!("followed/{}", origin.id));
+    shell.tap_id("confirm/yes");
+    assert!(shell.pump().is_empty());
+    shell.open("settings/apps");
+    assert!(shell.rendered().contains("0 folders"));
+    shell.open("docs/folders");
+    assert!(
+        !shell
+            .rendered()
+            .contains(&format!("folder/{id}/menu/connected"))
+    );
+    assert_eq!(
+        read(
+            &handle,
+            &docs::BY_ID,
+            &Args::new().text("id", nested_doc.as_str().unwrap())
+        )
+        .len(),
+        1
+    );
+}
+
+#[test]
 fn a_followed_folder_is_stopped_from_its_page_and_its_grant_is_released() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("docs");
-    shell.tap("Choose a folder");
+    shell.tap("Connect a folder");
     let ask = shell.pump().remove(0);
     assert!(
         read_of(&ask).ask_permission,
@@ -1270,13 +2112,20 @@ fn a_followed_folder_is_stopped_from_its_page_and_its_grant_is_released() {
 
     shell.open("docs/followed");
     assert!(shell.rendered().contains("Taxes"), "{}", shell.rendered());
-    shell.open("follow/stop/files:/Documents/Taxes");
+    let folders = read(
+        &handle,
+        &centraid_domain::apps::entity::FILES_FOLLOWED,
+        &Args::new(),
+    );
+    shell.tap_id(&format!("followed/{}", folders[0].id));
     assert!(
         shell.rendered().contains("Disconnect Taxes?"),
         "{}",
         shell.rendered()
     );
     shell.tap_id("confirm/yes");
+    let status = super::room_support::status_of(shell.room.as_ref().unwrap()).unwrap();
+    assert_eq!(status.sentence, "Taxes disconnected. What’s here stays.");
     shell.pump();
     assert_eq!(
         shell.forgotten,
@@ -1292,35 +2141,44 @@ fn a_followed_folder_is_stopped_from_its_page_and_its_grant_is_released() {
 
 #[test]
 fn a_first_open_import_enrols_through_the_one_door_and_asks_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let handle = phone(dir.path());
-    let mut shell = Shell::new(&handle);
-    shell.open("people");
-    shell.tap_id("first/people/action");
-    let asks = shell.pump();
-    assert_eq!(asks.len(), 1, "one tap, one read");
-    assert!(read_of(&asks[0]).ask_permission);
-    assert_eq!(read_of(&asks[0]).system, "contacts");
-    shell.answer(
-        &asks[0],
-        wire::FollowGrant::Refused,
-        serde_json::Value::Null,
-    );
-    shell.pump();
-    shell.open("people");
-    assert!(
-        shell.rendered().contains("Open Settings"),
-        "{}",
-        shell.rendered()
-    );
+    for (app, system) in [
+        ("people", "contacts"),
+        ("photos", "camera_roll"),
+        ("calendar", "calendar"),
+        ("reminders", "reminders"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.open(app);
+        shell.tap_id(&format!("first/{app}/action"));
+        let asks = shell.pump();
+        assert_eq!(asks.len(), 1, "{app}: one tap, one read");
+        assert!(read_of(&asks[0]).ask_permission);
+        assert_eq!(read_of(&asks[0]).system, system);
+        shell.answer(
+            &asks[0],
+            wire::FollowGrant::Refused,
+            serde_json::Value::Null,
+        );
+        shell.pump();
+        shell.open(app);
+        assert!(
+            shell.rendered().contains("Open Settings"),
+            "{}",
+            shell.rendered()
+        );
+    }
 }
 
 #[test]
-fn android_has_no_reminders_source_and_its_first_open_offers_no_import() {
+fn android_first_open_adds_a_reminder_to_the_inbox_without_an_import() {
+    use super::promise_support::{last, rendered, send, tap, text_change};
+    use centraid_domain::apps::reminders::INBOX;
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let open = |platform: &str| {
-        let shown = room_call(
+        room_call(
             &handle,
             wire::room_request::Kind::Open(wire::RoomOpen {
                 key: "reminders".to_owned(),
@@ -1330,14 +2188,26 @@ fn android_has_no_reminders_source_and_its_first_open_offers_no_import() {
                 ..Default::default()
             }),
         )
-        .remove(0);
-        snapshot::render(shown.room.as_ref().unwrap())
+        .remove(0)
     };
-    let android = open("android");
+    let ios = rendered(&open("ios"));
+    assert!(ios.contains("Connect your reminders"), "{ios}");
+
+    let root = open("android");
+    let android = rendered(&root);
     assert!(!android.contains("Connect your reminders"), "{android}");
     assert!(android.contains("#first/reminders/action"), "{android}");
-    let ios = open("ios");
-    assert!(ios.contains("Connect your reminders"), "{ios}");
+    let capture = last(send(&handle, &root, tap("first/reminders/action")));
+    assert_eq!(super::room_support::key_of(&capture), "reminders/inbox/new");
+    let typed = last(send(
+        &handle,
+        &capture,
+        text_change("field/quick", 1, "Get milk"),
+    ));
+    send(&handle, &typed, tap("capture/return"));
+    let inbox = read(&handle, &INBOX, &Args::new());
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].title, "Get milk");
 }
 
 #[test]
@@ -1354,7 +2224,7 @@ fn a_followed_store_with_nothing_yet_opens_its_app_from_home() {
     let mut shell = Shell::new(&handle);
     shell.open("home");
     assert!(
-        shell.rendered().contains("Connect Apple Health"),
+        shell.rendered().contains("Connect to Apple Health"),
         "{}",
         shell.rendered()
     );
@@ -1372,7 +2242,7 @@ fn a_followed_store_with_nothing_yet_opens_its_app_from_home() {
     shell.open("home");
     let home = shell.rendered();
     assert!(
-        !home.contains("Connect Apple Health"),
+        !home.contains("Connect to Apple Health"),
         "a connected Health does not ask to connect: {home}"
     );
     shell.tap_id("tile/health");
@@ -1608,6 +2478,77 @@ fn a_followed_contact_says_it_could_not_check_only_while_the_store_is_blocked_an
 }
 
 #[test]
+fn limited_contacts_keep_earlier_people_without_claiming_that_the_read_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    let mut selected = contacts(&[("c1", "Grace Murray Hopper")]);
+    selected["complete"] = json!(false);
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let ask = shell.pump().remove(0);
+    shell.answer(&ask, wire::FollowGrant::Limited, selected);
+    shell.pump();
+
+    let limited =
+        "Only selected contacts can update from your phone. Other contacts stay saved here.";
+    let blocked = "Couldn’t check your phone’s contacts for changes.";
+    let store = open_text(&handle, "follow/store/contacts");
+    assert!(
+        store.contains("fact \"Contacts\" \"2\"") && store.contains(limited),
+        "{store}"
+    );
+    assert!(!store.contains("this shows what was read"), "{store}");
+    for name in ["Grace Murray Hopper", "Alan Turing"] {
+        let (_, shown) = person_page(&handle, name);
+        let page = snapshot::render(shown.room.as_ref().unwrap());
+        assert!(page.contains(limited) && !page.contains(blocked), "{page}");
+    }
+    observe(&shell, "contacts", wire::FollowGrant::Refused);
+    let (_, shown) = person_page(&handle, "Grace Murray Hopper");
+    let page = snapshot::render(shown.room.as_ref().unwrap());
+    assert!(page.contains(blocked) && !page.contains(limited), "{page}");
+    assert!(!open_text(&handle, "follow/store/contacts").contains(limited));
+
+    observe(&shell, "contacts", wire::FollowGrant::Granted);
+    let ask = shell.pump().remove(0);
+    shell.answer(
+        &ask,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Grace Murray Hopper"), ("c2", "Alan Turing")]),
+    );
+    shell.pump();
+    let (_, shown) = person_page(&handle, "Grace Murray Hopper");
+    let page = snapshot::render(shown.room.as_ref().unwrap());
+    assert!(!page.contains(blocked) && !page.contains(limited), "{page}");
+    assert!(!open_text(&handle, "follow/store/contacts").contains(limited));
+}
+
+#[test]
+fn an_incomplete_contacts_read_does_not_suggest_that_the_member_limited_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let ask = shell.pump().remove(0);
+    let mut answer = contacts(&[("c1", "Grace Hopper")]);
+    answer["complete"] = json!(false);
+    shell.answer(&ask, wire::FollowGrant::Granted, answer);
+    shell.pump();
+    let (_, retained) = person_page(&handle, "Alan Turing");
+    let page = snapshot::render(retained.room.as_ref().unwrap());
+    let store = open_text(&handle, "follow/store/contacts");
+    for text in [page, store] {
+        assert!(
+            text.contains("Some contacts couldn’t be checked."),
+            "{text}"
+        );
+        assert!(!text.contains("Only selected contacts"), "{text}");
+    }
+}
+
+#[test]
 fn empty_contact_read_replaces_connect_with_connection_details() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -1632,6 +2573,81 @@ fn empty_contact_read_replaces_connect_with_connection_details() {
     assert!(!shown.contains("Connect your contacts"));
     shell.tap_id("first/people/connection");
     assert!(shell.pump().is_empty());
+}
+
+#[test]
+fn the_calendar_is_usable_without_granting_phone_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("calendar");
+    shell.tap_id("first/calendar/action");
+    let ask = shell.pump().remove(0);
+    shell.answer(&ask, wire::FollowGrant::Refused, serde_json::Value::Null);
+    shell.pump();
+    shell.open("calendar");
+    let page = shell.rendered();
+    assert!(page.contains("calendar_grid day"), "{page}");
+    assert!(page.contains("#first/calendar/also"), "{page}");
+    assert!(page.contains("#access/settings"), "{page}");
+    assert!(!page.contains("#first/calendar/action"), "{page}");
+    shell.tap_id("first/calendar/also");
+    assert!(shell.rendered().contains("key=\"calendar/quick\""));
+    assert!(shell.pump().is_empty());
+}
+
+#[test]
+fn calendar_navigation_reads_other_years_without_requesting_permission_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("calendar");
+    assert!(shell.pump().is_empty());
+    shell.tap_id("first/calendar/action");
+    let ask = shell.pump().remove(0);
+    shell.answer(&ask, wire::FollowGrant::Granted, json!({"snapshots":[]}));
+    assert!(shell.pump().is_empty());
+    shell.tap_id("key/view/menu/year");
+    for year in [2026, 2027, 2028] {
+        let ask = shell.pump().remove(0);
+        let view = read_of(&ask).calendar_window.as_ref().unwrap();
+        assert!(view.first_day <= format!("{year}-01-01"));
+        assert!(view.last_day >= format!("{year}-12-31"));
+        shell.answer(&ask, wire::FollowGrant::Granted, json!({"snapshots":[]}));
+        assert!(shell.pump().is_empty());
+        shell.tap_id("cal/next");
+    }
+    assert_eq!(shell.permission_asks, 1);
+}
+
+#[test]
+fn three_days_ask_the_phone_for_the_days_they_show() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("calendar");
+    shell.tap_id("first/calendar/action");
+    let ask = shell.pump().remove(0);
+    shell.answer(&ask, wire::FollowGrant::Granted, json!({"snapshots":[]}));
+    shell.tap_id("key/view/menu/year");
+    let ask = shell.pump().remove(0);
+    let read = read_of(&ask).calendar_window.clone().unwrap();
+    shell.answer(&ask, wire::FollowGrant::Granted, json!({"snapshots":[]}));
+    shell.tap_id("key/view/menu/three");
+    assert!(
+        shell.pump().is_empty(),
+        "the year just read holds these days"
+    );
+    let asked = (0..30).find_map(|_| {
+        shell.tap_id("cal/next");
+        shell.pump().into_iter().next()
+    });
+    let view = read_of(&asked.unwrap()).calendar_window.clone().unwrap();
+    assert!(view.last_day > read.last_day, "{view:?}");
+    assert_eq!(
+        centraid_screens::kit::civil::plus_days(&view.first_day, 14 + 2 + 14).as_deref(),
+        Some(view.last_day.as_str())
+    );
 }
 
 #[test]
@@ -1716,7 +2732,7 @@ fn the_folders_page_asks_for_a_folder_and_goes_back_to_docs() {
     shell.open("follow/store/files");
     let drawn = shell.rendered();
     assert!(drawn.contains("\"Connected folders\""), "{drawn}");
-    assert!(drawn.contains("\"Choose a folder\""), "{drawn}");
+    assert!(drawn.contains("\"Connect a folder\""), "{drawn}");
     assert!(
         drawn.contains("back") && drawn.contains("\"Docs\"") && !drawn.contains("Collections"),
         "{drawn}"
@@ -1732,23 +2748,23 @@ fn a_refused_store_reads_access_off_on_the_connect_pages_too() {
             "photos/collections",
             "Connect iPhone Photos",
             "photos",
-            "Centraid can’t see your photos.",
+            "Photo library access is off. Photos and videos you add here stay visible.",
         ),
         (
             "people",
             "Connect iPhone Contacts",
             "follow/store/contacts",
-            "Centraid can’t see your contacts.",
+            "Access to phone contacts is off. People you add here stay visible.",
         ),
         (
             "calendar",
             "Connect iPhone Calendar",
             "follow/store/calendar",
-            "Centraid can’t see your calendar.",
+            "Access to your phone calendar is off. Events you add here stay visible.",
         ),
         (
             "health",
-            "Connect Apple Health",
+            "Connect to Apple Health",
             "health/connect",
             "Centraid can’t see your health data.",
         ),
@@ -1774,6 +2790,546 @@ fn a_refused_store_reads_access_off_on_the_connect_pages_too() {
             drawn.contains(title) && drawn.contains("Open Settings"),
             "{page}: {drawn}"
         );
-        assert!(!drawn.contains("Connect Apple Health"), "{page}: {drawn}");
+        assert!(
+            !drawn.contains("Connect to Apple Health"),
+            "{page}: {drawn}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_limited_health_pass_keeps_and_qualifies_stored_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("health");
+    shell.tap("Connect to Apple Health");
+    shell.tap_id("connect/primary");
+    let pass = |cursor: &str, days: serde_json::Value| {
+        json!({
+            "workouts":{"origin":{"ref":"healthkit","label":"Health","cursor":cursor},"records":[],"complete":false,"gone":[]},
+            "readings":{"origin":{"ref":"healthkit-readings","label":"Health"},"records":[],"complete":false},
+            "totals":{"origin":{"system":"health","ref":"healthkit","cursor":cursor},"days":days}
+        })
+    };
+    for (turn, value) in [Some(300), Some(200), None].into_iter().enumerate() {
+        if turn > 0 {
+            shell.verb(wire::FollowVerb::Trigger, "health");
+        }
+        let ask = shell.pump().remove(0);
+        let days = value.map_or_else(
+            || json!([]),
+            |n| {
+                json!([
+                    {"day":"2026-11-25","metric":"steps","value":n},
+                    {"day":"2026-11-26","metric":"steps","value":n}
+                ])
+            },
+        );
+        let reply = shell.answer(
+            &ask,
+            wire::FollowGrant::Limited,
+            pass(&format!("cursor-{turn}"), days),
+        );
+        assert!(!reply.declined);
+        shell.pump();
+        let total = if turn == 0 { 600 } else { 400 };
+        let shown = open_text(&handle, "health/metric/steps");
+        assert!(shown.contains(&format!("{total} steps")), "{shown}");
+    }
+    assert_eq!(shell.permission_asks, 1);
+    handle.close();
+    handle.close_file().unwrap();
+    drop(handle);
+    let handle = opened(dir.path());
+    let page = open_text(&handle, "health/metric/steps");
+    assert!(page.contains("400 steps"), "{page}");
+    assert!(
+        page.contains("Some saved totals may be out of date."),
+        "{page}"
+    );
+    assert!(page.contains("#health/access"));
+    let mut shell = Shell::new(&handle);
+    shell.open("health/metric/steps");
+    shell.tap_id("health/access");
+    assert!(shell.rendered().contains("follow/store/health"));
+    assert!(shell.pump().is_empty());
+    assert_eq!(shell.permission_asks, 0);
+}
+
+#[test]
+fn a_metric_follows_access_changes_without_asking_for_another_read() {
+    use wire::FollowGrant as Grant;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("health");
+    shell.tap("Connect to Apple Health");
+    shell.tap_id("connect/primary");
+    let ask = shell.pump().remove(0);
+    let snapshot = json!({
+        "totals": {
+            "origin": {"system": "health", "ref": "health:primary", "cursor":"first"},
+            "days": [{"day":"2026-11-26","metric":"steps","value":125}]
+        }
+    });
+    assert!(!shell.answer(&ask, Grant::Granted, snapshot).declined);
+    shell.pump();
+    shell.open("health/metric/steps");
+    let check = |shell: &Shell<'_>, notice: bool, review: bool| {
+        let text = shell.rendered();
+        assert!(text.contains("125 steps"), "{text}");
+        assert_eq!(
+            text.contains("Some saved totals may be out of date."),
+            notice,
+            "{text}"
+        );
+        assert_eq!(text.contains("#health/access"), review, "{text}");
+    };
+    check(&shell, false, false);
+    for (grant, notice, review) in [
+        (Grant::Limited, true, true),
+        (Grant::Granted, false, false),
+        (Grant::Refused, true, true),
+        (Grant::Restricted, true, false),
+    ] {
+        observe(&shell, "health", grant);
+        assert!(shell.pump().is_empty());
+        check(&shell, notice, review);
+    }
+    observe(&shell, "health", Grant::Granted);
+    let retry = shell.pump().remove(0);
+    assert!(!read_of(&retry).ask_permission);
+    shell.answer(&retry, Grant::Unavailable, serde_json::Value::Null);
+    shell.pump();
+    check(&shell, true, false);
+    shell.verb(wire::FollowVerb::Stop, "health");
+    shell.pump();
+    shell.open("health/metric/steps");
+    check(&shell, true, false);
+    assert_eq!(shell.permission_asks, 1);
+}
+
+fn read_one_source(
+    shell: &mut Shell<'_>,
+    system: &str,
+    grant: wire::FollowGrant,
+    records: serde_json::Value,
+    gone: &[&str],
+) {
+    use wire::FollowVerb::{Enrol, Status, Trigger};
+    let enrolled = shell.verb(Status, system).status.unwrap().enrolled;
+    assert_eq!(
+        shell
+            .verb(if enrolled { Trigger } else { Enrol }, system)
+            .asked,
+        1
+    );
+    let requests = shell.pump();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(read_of(&requests[0]).ask_permission, !enrolled);
+    let mut input = json!({
+        "origin":{"ref":system,"label":"Phone"},
+        "records":records, "complete":system!="calendar",
+    });
+    if !gone.is_empty() {
+        input["gone"] = json!(gone);
+    }
+    let result = shell.answer(&requests[0], grant, input);
+    assert!(!result.stale && !result.declined, "{system} {result:?}");
+    assert!(shell.pump().is_empty());
+}
+
+fn source_id(handle: &Handle, system: &str, external: &str) -> String {
+    use centraid_domain::apps::entity;
+    let key = if system == "reminders" {
+        "phone_reminders"
+    } else {
+        system
+    };
+    let origins = read(
+        handle,
+        &entity::FOLLOWED_STORES,
+        &Args::new().text("system", key),
+    );
+    assert_eq!(origins.len(), 1);
+    let rows = read(
+        handle,
+        &entity::SOURCE_ENTITY,
+        &Args::new()
+            .text("origin", &origins[0].id)
+            .text("external_id", external),
+    );
+    assert_eq!(rows.len(), 1);
+    rows[0].entity_id.clone()
+}
+
+#[test]
+fn a_local_clear_and_a_local_change_stand_while_other_phone_fields_keep_updating() {
+    use super::promise_support::command;
+    use centraid_domain::apps::{calendar, entity};
+    use wire::FollowGrant::{Granted, Limited};
+    for (system, route, command_name, field) in [
+        ("contacts", "person", "person.edit", "org"),
+        ("calendar", "calendar/event", "event.edit", "location"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        let records = |n: i32| {
+            let title = format!("Record {n}");
+            let fields = if system == "contacts" {
+                json!({"title":title,"org":format!("Team {n}"),"role":format!("Role {n}")})
+            } else {
+                json!({
+                    "title": title, "location": format!("Hall {n}"),
+                    "starts": format!("2026-12-0{n}T10:00:00"),
+                    "ends": format!("2026-12-0{n}T11:00:00"),
+                    "zone": "Europe/Paris"
+                })
+            };
+            json!([{"external_id":"one","fields":fields}])
+        };
+        read_one_source(&mut shell, system, Granted, records(1), &[]);
+        let id = source_id(&handle, system, "one");
+        let args = Args::new().text("id", &id);
+        let changes = if system == "contacts" {
+            json!({"id":id,"org":null})
+        } else {
+            json!({"id":id,"location":"My hall"})
+        };
+        command(&handle, command_name, changes, "local");
+        for (n, grant) in [(2, Limited), (3, Granted), (3, Granted)] {
+            read_one_source(&mut shell, system, grant, records(n), &[]);
+            assert_eq!(source_id(&handle, system, "one"), id);
+            assert_eq!(
+                read(&handle, &entity::META_BY_ID, &args)[0].title,
+                format!("Record {n}")
+            );
+            if system == "contacts" {
+                let person =
+                    read(&handle, &people_reads::BY_ID, &args.clone().int("now", NOW)).remove(0);
+                assert_eq!(person.org, None);
+                assert_eq!(person.role, Some(format!("Role {n}")));
+            } else {
+                let event = read(&handle, &calendar::BY_ID, &args).remove(0);
+                assert_eq!(event.location.as_deref(), Some("My hall"));
+                assert_eq!(event.starts, format!("2026-12-0{n}T09:00:00.000Z"));
+            }
+            let current = read(&handle, &entity::PHONE_DIFFERENCES, &args).remove(0);
+            let selector = format!("phone-says/{}/{field}", current.id);
+            shell.open(&format!("{route}/{id}"));
+            assert!(shell.rendered().contains(&selector), "{}", shell.rendered());
+            shell.open(if system == "contacts" {
+                "people"
+            } else {
+                "calendar"
+            });
+        }
+        let source = read(&handle, &entity::PHONE_DIFFERENCES, &args).remove(0);
+        shell.open(&format!("{route}/{id}"));
+        shell.tap_id(&format!("phone-says/{}/{field}", source.id));
+        let latest = if system == "contacts" {
+            read(&handle, &people_reads::BY_ID, &args.clone().int("now", NOW))
+                .remove(0)
+                .org
+        } else {
+            read(&handle, &calendar::BY_ID, &args).remove(0).location
+        };
+        assert_eq!(
+            latest.as_deref(),
+            Some(if system == "contacts" {
+                "Team 3"
+            } else {
+                "Hall 3"
+            })
+        );
+        assert_eq!(
+            read(&handle, &entity::PHONE_DIFFERENCES, &args)[0].stated,
+            source.stated
+        );
+        assert_eq!(shell.permission_asks, 1);
+    }
+}
+
+#[test]
+fn a_local_completion_and_a_local_due_date_each_survive_the_other_field_changing() {
+    use super::promise_support::command;
+    use centraid_domain::apps::reminders;
+    use wire::FollowGrant::Granted;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    let items = |due: &str, done: bool| {
+        json!([
+            {"external_id":"date", "fields":{
+                "title":"Date", "due":due,
+                "status": if done { "done" } else { "open" },
+                "done_at": done.then_some("2026-11-26T09:30:00Z")
+            }},
+            {"external_id":"completion","fields":{"title":"Completion","due":due,"status":"open","done_at":null}}
+        ])
+    };
+    read_one_source(
+        &mut shell,
+        "reminders",
+        Granted,
+        items("2026-11-27", false),
+        &[],
+    );
+    let date = source_id(&handle, "reminders", "date");
+    let completion = source_id(&handle, "reminders", "completion");
+    command(
+        &handle,
+        "task.edit",
+        json!({"id":date,"due":"2026-11-30"}),
+        "date",
+    );
+    command(&handle, "task.complete", json!({"id":completion}), "done");
+    for due in ["2026-11-28", "2026-11-29", "2026-11-29"] {
+        read_one_source(&mut shell, "reminders", Granted, items(due, true), &[]);
+        for (external, id, want) in [
+            ("date", &date, "2026-11-30"),
+            ("completion", &completion, due),
+        ] {
+            assert_eq!(source_id(&handle, "reminders", external), *id);
+            let task = read(&handle, &reminders::BY_ID, &Args::new().text("id", id)).remove(0);
+            assert_eq!(task.status, "done");
+            assert_eq!(task.due.as_deref(), Some(want));
+        }
+    }
+}
+
+#[test]
+fn confirmed_gone_retains_edits_and_restores_only_the_untouched_copy_on_return() {
+    use super::promise_support::command;
+    use centraid_domain::apps::entity;
+    use wire::FollowGrant::{Granted, Limited};
+    for system in ["contacts", "calendar", "reminders"] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        let item = |external: &str, title: &str| {
+            let mut fields = json!({"title": title});
+            if system == "calendar" {
+                fields["starts"] = json!("2026-12-04T10:00:00");
+                fields["ends"] = json!("2026-12-04T11:00:00");
+                fields["zone"] = json!("Europe/Paris");
+            }
+            json!({"external_id":external,"fields":fields})
+        };
+        let clean = item("b", "Clean");
+        read_one_source(
+            &mut shell,
+            system,
+            Granted,
+            json!([item("a", "First"), clean]),
+            &[],
+        );
+        let edited = source_id(&handle, system, "a");
+        let original = source_id(&handle, system, "b");
+        let edited_args = Args::new().text("id", &edited);
+        let clean_args = Args::new().text("id", &original);
+        command(
+            &handle,
+            "entity.retitle",
+            json!({"id":edited,"title":"Local name"}),
+            "mine",
+        );
+        let gone = if system == "calendar" {
+            &["a", "b"][..]
+        } else {
+            &[]
+        };
+        read_one_source(&mut shell, system, Limited, json!([]), gone);
+        assert_eq!(source_id(&handle, system, "a"), edited);
+        assert_eq!(source_id(&handle, system, "b"), original);
+        assert_eq!(
+            read(&handle, &entity::META_BY_ID, &clean_args)[0].title,
+            "Clean"
+        );
+        read_one_source(&mut shell, system, Granted, json!([]), gone);
+        assert!(read(&handle, &entity::PHONE_DIFFERENCES, &edited_args).is_empty());
+        assert_eq!(
+            read(&handle, &entity::META_BY_ID, &edited_args)[0].title,
+            "Local name"
+        );
+        assert!(read(&handle, &entity::META_BY_ID, &clean_args).is_empty());
+        read_one_source(&mut shell, system, Granted, json!([clean]), &[]);
+        assert_eq!(source_id(&handle, system, "b"), original);
+        assert_eq!(
+            read(&handle, &entity::META_BY_ID, &clean_args)[0].title,
+            "Clean"
+        );
+        assert_eq!(
+            read(&handle, &entity::META_BY_ID, &edited_args)[0].title,
+            "Local name"
+        );
+    }
+}
+
+fn phone_steps(cursor: &str, value: i32) -> serde_json::Value {
+    json!({
+        "workouts": {
+            "origin": {"ref":"health:workouts", "label":"Health", "cursor":cursor},
+            "records": [], "complete": false, "gone": []
+        },
+        "readings": {
+            "origin": {"ref":"health:readings", "label":"Health"},
+            "records": [], "complete": false
+        },
+        "totals": {
+            "origin": {"system":"health", "ref":"health:totals"},
+            "days": [{"day":"2026-11-26", "metric":"steps", "value":value}]
+        }
+    })
+}
+
+#[test]
+fn grants_alone_do_not_reconnect_and_a_late_reply_cannot_undo_disconnection() {
+    use wire::FollowGrant::{Granted, Refused};
+    use wire::FollowVerb::{Enrol, Status, Stop, Trigger};
+    use wire::room_lifecycle::Phase::{Background, Foreground};
+    for system in [
+        "contacts",
+        "calendar",
+        "reminders",
+        "camera_roll",
+        "files",
+        "health",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        let mut snapshot = match system {
+            "camera_roll" => json!({
+                "origin":{"ref":"camera","label":"Library","cursor":"next"},
+                "records":[], "complete":true, "has_more":false
+            }),
+            "health" => phone_steps("first", 125),
+            "files" => {
+                json!({"origin":{"ref":"/Documents/Local","label":"Local"},"records":[],"complete":true})
+            }
+            _ => json!({"origin":{"ref":system,"label":"Phone"},"records":[],"complete":false}),
+        };
+        for round in 0..2 {
+            if system == "files" && round == 1 {
+                snapshot["origin"]["previous_ref"] = json!("/Documents/Local");
+                snapshot["origin"]["ref"] = json!("new-grant");
+            }
+            if system != "files" {
+                assert_eq!(observe(&shell, system, Granted).asked, 0);
+            }
+            assert_eq!(shell.verb(Trigger, system).asked, 0);
+            assert_eq!(shell.verb(Enrol, system).asked, 1);
+            let asked = shell.pump().remove(0);
+            assert!(read_of(&asked).ask_permission);
+            shell.answer(&asked, Refused, serde_json::Value::Null);
+            assert!(shell.answer(&asked, Granted, snapshot.clone()).stale);
+            lifecycle(&handle, Background);
+            lifecycle(&handle, Foreground);
+            assert!(shell.pump().is_empty(), "{system}");
+            assert!(!shell.verb(Status, system).status.unwrap().enrolled);
+            assert_eq!(shell.verb(Enrol, system).asked, 1);
+            let asked = shell.pump().remove(0);
+            let accepted = shell.answer(&asked, Granted, snapshot.clone());
+            assert!(
+                !accepted.declined && !accepted.stale,
+                "{system} {accepted:?}"
+            );
+            let sent = shell.pump();
+            assert!(sent.is_empty(), "{system} {sent:?}");
+            lifecycle(&handle, Background);
+            lifecycle(&handle, Foreground);
+            let mut sent = shell.pump();
+            assert_eq!(sent.len(), 1, "{system}");
+            let pending = sent.remove(0);
+            assert_eq!(read_of(&pending).system, system);
+            assert!(!read_of(&pending).ask_permission);
+            if system == "files" {
+                let reference = if round == 0 {
+                    "/Documents/Local"
+                } else {
+                    "new-grant"
+                };
+                assert_eq!(read_of(&pending).folder_refs, [reference]);
+            }
+            let stopped = shell.verb(Stop, system);
+            assert!(!stopped.declined, "{system} {stopped:?}");
+            assert!(shell.answer(&pending, Granted, snapshot.clone()).stale);
+            assert!(!shell.verb(Status, system).status.unwrap().enrolled);
+            let sent = shell.pump();
+            assert!(sent.is_empty(), "{system} {sent:?}");
+        }
+    }
+}
+
+#[test]
+fn a_health_correction_stands_until_the_phone_agrees_then_follows_again() {
+    use super::promise_support::command;
+    use centraid_domain::apps::{entity, health};
+    use wire::FollowGrant::Granted;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    let owner = read(&handle, &entity::VAULT_INFO, &Args::new())
+        .remove(0)
+        .self_id;
+    let day = "2026-11-26";
+    let latest = || {
+        read(
+            &handle,
+            &health::DAY_TOTALS,
+            &Args::new().text("person", &owner).day("day", day),
+        )
+        .remove(0)
+    };
+    for (index, value) in [1000, 1100, 1250, 1200, 1300, 1400, 1450]
+        .into_iter()
+        .enumerate()
+    {
+        if index == 0 {
+            shell.verb(wire::FollowVerb::Enrol, "health");
+        } else {
+            lifecycle(&handle, wire::room_lifecycle::Phase::Background);
+            lifecycle(&handle, wire::room_lifecycle::Phase::Foreground);
+        }
+        let request = shell.pump().remove(0);
+        let result = shell.answer(&request, Granted, phone_steps(&format!("p{index}"), value));
+        assert!(!result.stale && !result.declined);
+        assert!(shell.pump().is_empty());
+        let total = latest();
+        assert_eq!(total.stated_value, Some(f64::from(value)));
+        if index == 0 {
+            command(
+                &handle,
+                "measurement.add",
+                json!({"day":day,"metric":"steps","value":1200}),
+                "mine",
+            );
+        } else if index <= 2 {
+            assert_eq!(total.value, 1200.0);
+            assert!(!total.follows_source());
+        } else {
+            assert!(total.follows_source());
+            assert_eq!(total.value, f64::from(value));
+            if value == 1400 {
+                command(
+                    &handle,
+                    "measurement.add",
+                    json!({"day":day,"metric":"steps","value":1350}),
+                    "correct-again",
+                );
+                assert!(!latest().follows_source());
+                command(
+                    &handle,
+                    "measurement.clear",
+                    json!({"day":day,"metric":"steps"}),
+                    "take",
+                );
+                assert_eq!(latest().value, 1400.);
+                assert!(latest().follows_source());
+            }
+        }
     }
 }

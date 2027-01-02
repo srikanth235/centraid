@@ -50,6 +50,15 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
     );
     assert!(text(&edit(3, "1,250")).contains("minor=125000"));
     let typed = edit(4, "12.3.4");
+    assert!(text(&typed).contains("Check the commas"));
+    drop(handle);
+    let handle = super::room_support::restarted(dir.path(), "money-invalid-restart");
+    let typed = open(&handle, "money/new", false);
+    assert!(
+        text(&typed).contains("Check the commas"),
+        "{}",
+        text(&typed)
+    );
 
     let _save = tap(&handle, typed.instance, "form/save");
     let rows = reader(&handle)
@@ -62,7 +71,8 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
                 .text("category_id", "")
                 .int("pending_only", 0)
                 .int("uncategorized_only", 0)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )
         .expect("daily transaction read")
         .rows;
@@ -110,7 +120,7 @@ fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
         command(
             &handle,
             "budget.set",
-            json!({"month": month, "category_id": id, "amount_minor": 12345}),
+            json!({"month": month, "category_id": id, "amount": "123.45"}),
             month,
         );
         let target = open(&handle, &format!("money/budget/{id}/{month}/USD"), false);
@@ -260,7 +270,7 @@ fn one_category_follows_a_changed_amount_and_parts_that_do_not_add_up_keep_save_
     ] {
         let txn = id_of(
             "txn.add",
-            json!({"account_id": account, "posted_on": "2026-11-24", "amount_minor": -1000, "category_id": books}),
+            json!({"account_id": account, "posted_on": "2026-11-24", "amount": "10.00", "flow": "out", "category_id": books}),
             case,
         );
         let form = open(&handle, &format!("money/txn/{txn}/edit"), false).instance;
@@ -277,9 +287,9 @@ fn one_category_follows_a_changed_amount_and_parts_that_do_not_add_up_keep_save_
 
     let txn = id_of(
         "txn.add",
-        json!({"account_id": account, "posted_on": "2026-11-24", "amount_minor": -1000, "splits": [
-            {"category_id": books, "amount_minor": -600},
-            {"category_id": music, "amount_minor": -400},
+        json!({"account_id": account, "posted_on": "2026-11-24", "amount": "10.00", "flow": "out", "splits": [
+            {"category_id": books, "amount": "6.00", "flow": "out"},
+            {"category_id": music, "amount": "4.00", "flow": "out"},
         ]}),
         "two",
     );
@@ -349,4 +359,89 @@ fn a_part_without_a_category_is_never_dropped_on_save() {
         .expect("the ledger")
         .rows;
     assert!(saved.is_empty(), "nothing was saved");
+}
+
+#[test]
+fn the_first_account_returns_to_the_account_field_and_leaves_the_category_alone() {
+    for categorized in [false, true] {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let handle = phone(dir.path(), "money-first-account");
+        let form = open(&handle, "money/new", false);
+        if categorized {
+            let categories = first(tap(&handle, form.instance, "field/category"));
+            let _picked = tap(&handle, categories.instance, "pick/category:food.dining");
+        }
+        let account = first(tap(&handle, form.instance, "field/add_account"));
+        let _named = change_text(&handle, account.instance, "field/title", "Sunrise");
+        let returned = first(tap(&handle, account.instance, "form/save"));
+        assert!(text(&returned).contains("Sunrise"), "{}", text(&returned));
+        let _amount = change_text(&handle, returned.instance, "field/amount", "45");
+        let _payee = change_text(&handle, returned.instance, "field/title", "Sunflower");
+        let _save = tap(&handle, returned.instance, "form/save");
+        let rows = reader(&handle)
+            .run(
+                &reads::TXN_ACTIVITY_FILTERED,
+                &Args::new()
+                    .day("from_day", "0001-01-01")
+                    .day("to_day", "9999-12-31")
+                    .text("account_id", "")
+                    .text("category_id", "")
+                    .int("pending_only", 0)
+                    .int("uncategorized_only", 0)
+                    .int("transfers_only", 0)
+                    .text("title", ""),
+            )
+            .expect("saved transactions")
+            .rows;
+        assert_eq!(rows.len(), 1, "new account, categorized={categorized}");
+        assert_eq!(rows[0].title, "Sunflower");
+        assert_eq!(rows[0].account_title, "Sunrise");
+        assert_eq!(rows[0].amount_minor, -4500);
+        assert_eq!(
+            rows[0].category_id.as_deref(),
+            categorized.then_some("category:food.dining")
+        );
+    }
+}
+
+#[test]
+fn new_transaction_direction_round_trip_leaves_no_discard_prompt_or_draft() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-direction");
+    open(&handle, "money", true);
+    let form = open(&handle, "money/new", false).instance;
+    let direction = "field/direction/choice";
+    assert!(text(&first(change_option(&handle, form, direction, "income"))).contains("dirty"));
+    change_option(&handle, form, direction, "expense");
+    let picker = first(tap(&handle, form, "field/category"));
+    let returned =
+        super::room_support::shown_at(&tap(&handle, picker.instance, "back"), "money/new");
+    assert!(!text(&returned).contains("dirty"), "{}", text(&returned));
+    super::room_support::shown_at(&tap(&handle, form, "form/cancel"), "money");
+    drop(handle);
+    let handle = super::room_support::restarted(dir.path(), "money-direction-restart");
+    let reopened = open(&handle, "money/new", false);
+    assert!(!text(&reopened).contains("dirty"));
+}
+
+#[test]
+fn new_transaction_direction_round_trip_protects_an_unresolved_amount() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-direction-invalid");
+    let form = open(&handle, "money/new", false).instance;
+    let direction = "field/direction/choice";
+    change_option(&handle, form, direction, "income");
+    change_text(&handle, form, "field/amount", "12.3.4");
+    change_option(&handle, form, direction, "expense");
+    let cancel = tap(&handle, form, "form/cancel");
+    assert!(
+        cancel
+            .shown
+            .iter()
+            .any(|s| text(s).contains("Discard changes?"))
+    );
+    drop(handle);
+    let handle = super::room_support::restarted(dir.path(), "money-invalid-restart");
+    let reopened = open(&handle, "money/new", false);
+    assert!(text(&reopened).contains("Check the commas and decimal point"));
 }

@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomPhotoCamera
@@ -34,11 +35,12 @@ import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.kitCard
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.rememberLargestText
 
 /**
- * THE PANEL UNDER THE PHOTO when Info is open: the caption field, the capture line with its Adjust
- * link, the file name, the camera card, then the details blocks (the place card, albums, tags). It
- * has no header and no Done: a swipe down closes it.
+ * THE PANEL UNDER THE PHOTO when Info is open: the caption field, when it was taken, the file name,
+ * the camera card, then the details blocks (the place card, albums, tags). It has no header and no
+ * Done: a swipe down closes it.
  */
 @Composable
 internal fun PhotoViewerInfoPanel(
@@ -59,29 +61,9 @@ internal fun PhotoViewerInfoPanel(
                     RoomFieldView(field = field, onTap = onTap, onChange = onChange)
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    info.when_line,
-                    style = kitTextStyle(KitType.Row),
-                    color = Surface.ink,
-                    modifier = Modifier.weight(1f).testTag("photo-viewer-when"),
-                )
-                info.adjust?.let { adjust ->
-                    Text(
-                        adjust.label,
-                        style = kitTextStyle(KitType.Key),
-                        color = appAccent("photos").text,
-                        modifier = Modifier
-                            .heightIn(min = KitGeometry.ROW_MIN)
-                            .wrapContentHeight(Alignment.CenterVertically)
-                            .clickable { onTap(adjust.selector_id) }
-                            .padding(start = 12.dp)
-                            .testTag(adjust.selector_id),
-                    )
+            info.taken?.let { taken ->
+                Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).kitCard().testTag("photo-viewer-when")) {
+                    FactRow(taken, onTap)
                 }
             }
             if (info.file_name.isNotEmpty()) {
@@ -181,6 +163,7 @@ private fun DetailsCard(info: RoomPhotoInfo, onTap: (String) -> Unit, onChange: 
 @Composable
 private fun FactRow(fact: RoomPhotoFact, onTap: (String) -> Unit) {
     val tap = if (fact.selector_id.isEmpty()) Modifier else Modifier.clickable { onTap(fact.selector_id) }
+    val beside = fact.links.size == 1 && !rememberLargestText()
     Column(Modifier.fillMaxWidth().testTag(fact.selector_id.ifEmpty { "photo-viewer-fact" })) {
         Row(
             Modifier.fillMaxWidth().then(tap).padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp),
@@ -192,25 +175,29 @@ private fun FactRow(fact: RoomPhotoFact, onTap: (String) -> Unit) {
                 KitText(fact.label, KitType.Meta, Surface.meta)
                 KitText(fact.value_, KitType.Row, Surface.ink)
             }
+            if (beside) FactLink(fact.links.single(), onTap)
         }
-        if (fact.links.isNotEmpty()) {
+        if (fact.links.isNotEmpty() && !beside) {
             FlowRow(
                 Modifier.fillMaxWidth().padding(start = KitGeometry.CARD_INSET + 30.dp, end = KitGeometry.CARD_INSET, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                fact.links.forEach { link ->
-                    Text(
-                        link.label,
-                        style = kitTextStyle(KitType.Key),
-                        color = appAccent("photos").text,
-                        modifier = Modifier
-                            .heightIn(min = KitGeometry.ROW_MIN)
-                            .wrapContentHeight(Alignment.CenterVertically)
-                            .clickable { onTap(link.selector_id) }
-                            .testTag(link.selector_id),
-                    )
-                }
+                fact.links.forEach { FactLink(it, onTap) }
             }
         }
     }
+}
+
+@Composable
+private fun FactLink(link: RoomAction, onTap: (String) -> Unit) {
+    Text(
+        link.label,
+        style = kitTextStyle(KitType.Key),
+        color = Surface.ink,
+        modifier = Modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .wrapContentHeight(Alignment.CenterVertically)
+            .clickable { onTap(link.selector_id) }
+            .testTag(link.selector_id),
+    )
 }

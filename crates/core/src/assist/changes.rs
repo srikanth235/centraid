@@ -1,3 +1,4 @@
+use super::said::Said;
 use centraid_domain::apps::{chat, entity, health, money};
 use centraid_domain::read::{Args, Read, ReadError, door::run_on};
 use centraid_vault::{VaultError, rusqlite::Connection};
@@ -42,7 +43,7 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
     let Some(marks) = one(conn, &entity::MARKS, &Args::new().text("id", id))? else {
         return Ok(Value::Null);
     };
-    let (kind, version) = (marks.kind, marks.version);
+    let (kind, version) = (marks.kind, marks.edit_version);
     if kind == "locker_item" || kind == "locker" {
         return Err(VaultError::InvalidInput {
             name: "assist.preview".into(),
@@ -51,7 +52,7 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
     }
     if centraid_domain::chat::KINDS
         .iter()
-        .any(|k| k.entity == kind && k.app == "health")
+        .any(|k| k.id == kind && k.app == "health")
         && kind == "workout"
         && let Some(store) = centraid_vault::commands::workout::followed_by(conn, id)?
     {
@@ -157,7 +158,6 @@ enum Auxiliary {
     Budget {
         category: String,
         month: String,
-        #[serde(default = "default_budget_currency")]
         currency: String,
     },
     Checkpoint {
@@ -170,9 +170,7 @@ enum Auxiliary {
         metric: String,
     },
 }
-fn default_budget_currency() -> String {
-    "USD".to_owned()
-}
+
 impl Auxiliary {
     fn state(&self, conn: &Connection) -> centraid_vault::Result<Value> {
         match self {
@@ -188,14 +186,7 @@ impl Auxiliary {
                     .day("day", day)
                     .text("metric", metric),
             )?
-            .map_or(Value::Null, |row| {
-                json!({
-                    "value": row.value,
-                    "manual_value": row.manual_value,
-                    "stated": row.stated_value,
-                    "origin_id": row.origin_id,
-                })
-            })),
+            .map_or(Value::Null, |row| json!(row))),
             Self::Budget {
                 category,
                 month,
@@ -210,28 +201,29 @@ impl Auxiliary {
             )?
             .map_or(
                 Value::Null,
-                |row| json!({ "amount_minor": row.amount_minor, "carry": row.carry }),
+                |row| json!({ "amount": centraid_vault::commands::money::decimal(row.amount_minor, currency), "carry": row.carry }),
             )),
             Self::Checkpoint { account, day } => Ok(one(
                 conn,
                 &money::CHECKPOINT_BALANCE,
                 &Args::new().text("account", account).day("day", day),
             )?
-            .map_or(Value::Null, |row| Value::from(row.balance_minor))),
+            .map_or(Value::Null, |row| Value::String(centraid_vault::commands::money::decimal(
+                row.balance_minor, &currency_of(conn, account).unwrap_or_default()
+            )))),
         }
     }
 }
 
-pub(super) fn protect_measurement(
+pub(super) fn measurement_refusal(
     conn: &Connection,
     command: &str,
     input: &serde_json::Map<String, Value>,
-) -> centraid_vault::Result<()> {
-    let reject = |detail: String| VaultError::InvalidInput {
-        name: "assist.health".into(),
-        detail,
-    };
-    let check = |person: Option<&str>, day: &str, metric: &str| -> centraid_vault::Result<()> {
+) -> centraid_vault::Result<Option<String>> {
+    let check = |person: Option<&str>,
+                 day: &str,
+                 metric: &str|
+     -> centraid_vault::Result<Option<String>> {
         let person = match person {
             Some(person) => person.to_owned(),
             None => one(conn, &entity::VAULT_INFO, &Args::new())?
@@ -247,44 +239,39 @@ pub(super) fn protect_measurement(
                 .text("metric", metric),
         )?
         .map(|row| row.label);
-        if let Some(store) = source {
-            return Err(reject(format!(
-                "This figure comes from {store}. Change it in {store}."
-            )));
-        }
-        Ok(())
+        Ok(source.map(|store| format!("This figure comes from {store}. Change it in {store}.")))
     };
     if command.starts_with("measurement.") {
-        if !matches!(command, "measurement.log" | "measurement.clear") {
-            return Err(reject(
+        if !matches!(command, "measurement.add" | "measurement.clear") {
+            return Ok(Some(
                 "Only manually logged figures can be changed here.".into(),
             ));
         }
-        let named = input
-            .get("id")
-            .and_then(Value::as_str)
-            .and_then(|v| v.split_once(':'));
-        if let Some((day, metric)) =
-            named.or_else(|| Some((input.get("day")?.as_str()?, input.get("metric")?.as_str()?)))
-        {
-            check(input.get("person_id").and_then(Value::as_str), day, metric)?;
+        if let (Some(day), Some(metric)) = (
+            input.get("day").and_then(Value::as_str),
+            input.get("metric").and_then(Value::as_str),
+        ) {
+            return check(input.get("person_id").and_then(Value::as_str), day, metric);
         }
     }
     if command == "history.restore_many"
         && let Some(items) = input.get("measurements").and_then(Value::as_array)
     {
         for item in items {
-            check(
+            if let Some(reason) = check(
                 item["person_id"].as_str(),
                 item["day"].as_str().unwrap_or_default(),
                 item["metric"].as_str().unwrap_or_default(),
-            )?;
+            )? {
+                return Ok(Some(reason));
+            }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn auxiliary_changes(
+    conn: &Connection,
     output: &Value,
     pre: &mut std::collections::BTreeMap<String, String>,
 ) -> Vec<String> {
@@ -293,7 +280,7 @@ pub(super) fn auxiliary_changes(
         let encoded = serde_json::to_string(&key).expect("serializable receipt key");
         pre.entry(format!("aux:{encoded}"))
             .or_insert_with(|| digest(before));
-        changes.push(describe(before, after));
+        changes.extend(key.line(conn, before, after));
     };
     if let Some(v) = output.get("measurement_undo")
         && let (Some(person), Some(day), Some(metric)) = (
@@ -313,13 +300,17 @@ pub(super) fn auxiliary_changes(
         );
     }
     if let Some(v) = output.get("budget_undo")
-        && let (Some(category), Some(month)) = (v["category_id"].as_str(), v["month"].as_str())
+        && let (Some(category), Some(month), Some(currency)) = (
+            v["category_id"].as_str(),
+            v["month"].as_str(),
+            v["currency"].as_str(),
+        )
     {
         record(
             Auxiliary::Budget {
                 category: category.into(),
                 month: month.into(),
-                currency: v["currency"].as_str().unwrap_or("USD").into(),
+                currency: currency.into(),
             },
             &v["restore"],
             &v["expected_current"],
@@ -338,12 +329,98 @@ pub(super) fn auxiliary_changes(
                     account: account.into(),
                     day: day.into(),
                 },
-                &v["restore_balance_minor"],
-                &v["expected_balance_minor"],
+                &v["restore_balance"],
+                &v["expected_balance"],
             );
         }
     }
     changes
+}
+
+impl Auxiliary {
+    fn line(&self, conn: &Connection, before: &Value, after: &Value) -> Option<String> {
+        let (name, from, to) = match self {
+            Self::Measurement { metric, .. } => {
+                let figure = |state: &Value| {
+                    state
+                        .get("value")
+                        .and_then(Value::as_f64)
+                        .map_or_else(|| "empty".to_owned(), |value| Said::figure(metric, value))
+                };
+                (
+                    Said::human_metric_title(metric),
+                    figure(before),
+                    figure(after),
+                )
+            }
+            Self::Budget { currency, .. } => {
+                let amount = |state: &Value| {
+                    state
+                        .get("amount")
+                        .unwrap_or(state)
+                        .as_str()
+                        .and_then(|amount| decimal_text(amount, currency))
+                        .unwrap_or_else(|| "empty".to_owned())
+                };
+                let mut parts = Vec::new();
+                let from = amount(before);
+                let to = amount(after);
+                if from != to {
+                    parts.push(format!("Budget: {from} → {to}"));
+                }
+                if let Some(after_carry) = after.get("carry").and_then(Value::as_bool) {
+                    let before_carry = before
+                        .get("carry")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if before_carry != after_carry {
+                        parts.push(format!(
+                            "Rollover: {} → {}",
+                            if before_carry { "on" } else { "off" },
+                            if after_carry { "on" } else { "off" }
+                        ));
+                    }
+                }
+                return (!parts.is_empty()).then(|| parts.join("\n"));
+            }
+            Self::Checkpoint { account, .. } => {
+                let currency = currency_of(conn, account);
+                let amount = |state: &Value| {
+                    state
+                        .as_str()
+                        .and_then(|amount| decimal_text(amount, currency.as_deref()?))
+                        .unwrap_or_else(|| "empty".to_owned())
+                };
+                ("Balance".to_owned(), amount(before), amount(after))
+            }
+        };
+        (from != to).then(|| format!("{name}: {from} → {to}"))
+    }
+}
+
+pub(super) fn decimal_text(amount: &str, code: &str) -> Option<String> {
+    let exponent = u32::from(centraid_domain::money::minor_units(code));
+    centraid_domain::money::parse_signed(amount, exponent, "en")
+        .map(|minor| money_text(minor, code))
+}
+
+pub(super) fn money_text(minor: i64, code: &str) -> String {
+    let exponent = u32::from(centraid_domain::money::minor_units(code));
+    centraid_domain::money::format(
+        &centraid_domain::money::Amount::new(minor, code, exponent),
+        "en",
+    )
+}
+
+fn currency_of(conn: &Connection, account: &str) -> Option<String> {
+    one(
+        conn,
+        &money::CURRENCY_OF,
+        &Args::new().text("account", account).text("id", ""),
+    )
+    .ok()
+    .flatten()
+    .map(|row| row.currency)
 }
 
 pub(super) fn digest(state: &Value) -> String {
@@ -361,7 +438,10 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
             v => v.to_string(),
         }
     }
-    fn walk(lines: &mut Vec<String>, path: &str, a: &Value, b: &Value) {
+    fn currency<'a>(a: &'a Value, b: &'a Value) -> Option<&'a str> {
+        b["currency"].as_str().or(a["currency"].as_str())
+    }
+    fn walk(lines: &mut Vec<String>, path: &str, a: &Value, b: &Value, currency_of: Option<&str>) {
         if a == b || lines.len() >= 20 {
             return;
         }
@@ -376,14 +456,20 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
                 if matches!(key.as_str(), "version" | "kind" | "id") {
                     continue;
                 }
-                walk(lines, key, &a[key], &b[key]);
+                walk(lines, key, &a[key], &b[key], currency(a, b));
             }
         } else {
             let name = path.replace('_', " ");
-            lines.push(format!("{name}: {} → {}", label(a), label(b)));
+            let said = |value: &Value| match (value.as_i64(), currency_of) {
+                (Some(minor), Some(currency)) if path.ends_with("_minor") => {
+                    super::reply::amount(minor, currency)
+                }
+                _ => label(value),
+            };
+            lines.push(format!("{name}: {} → {}", said(a), said(b)));
         }
     }
     let mut lines = Vec::new();
-    walk(&mut lines, "item", before, after);
+    walk(&mut lines, "item", before, after, None);
     lines.join("\n")
 }

@@ -224,7 +224,7 @@ struct LaunchOverlay: View {
     private func tick() {
         guard !ticked, !reduceMotion else { return }
         ticked = true
-        ScreenStore.play(.selection)
+        Haptic.play(.selection)
     }
 
     private func glide() {

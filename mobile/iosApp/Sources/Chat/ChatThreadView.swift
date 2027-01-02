@@ -16,6 +16,7 @@ struct RoomChatThreadBlock: View {
     @State private var draft = ""
     @State private var sync = RoomTextSync()
     @State private var atBottom = true
+    @State private var farBelow = false
     @State private var layout = ChatLayoutBox()
     @State private var viewportHeight: CGFloat = 0
     @State private var dictation = ChatDictation()
@@ -40,8 +41,7 @@ struct RoomChatThreadBlock: View {
     private var onTap: (String) -> Void { callbacks.tap }
 
     private var pending: Bool {
-        guard let last = thread.messages.last, last.hasChange else { return false }
-        return last.change.state == .proposed || last.change.state == .needsInput
+        thread.messages.last?.hasChange == true
     }
 
     private var environment: ChatMessageEnvironment {
@@ -128,7 +128,7 @@ struct RoomChatThreadBlock: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if thread.hasEarlier {
-                    ChatReplyChips(choices: [thread.earlier], onTap: onTap)
+                    ChatButtons(buttons: [thread.earlier], onTap: onTap)
                 }
                 ForEach(thread.messages[..<tailStart], id: \.key) { message in
                     ChatMessageView(message: message, env: environment).equatable().id(message.key)
@@ -152,9 +152,8 @@ struct RoomChatThreadBlock: View {
         .coordinateSpace(name: Self.scrollSpace)
         .background(GeometryReader { geometry in
             Color.clear
-                .onAppear { measured(geometry.size.height, geometry.safeAreaInsets.top) }
-                .onChange(of: geometry.size.height) { _, height in measured(height, geometry.safeAreaInsets.top) }
-                .onChange(of: geometry.safeAreaInsets.top) { _, top in measured(geometry.size.height, top) }
+                .onAppear { measured(geometry.size.height) }
+                .onChange(of: geometry.size.height) { _, height in measured(height) }
         })
         .onPreferenceChange(ChatTextEndKey.self) { edge in
             layout.edge = edge
@@ -179,7 +178,7 @@ struct RoomChatThreadBlock: View {
         }
         .onChange(of: thread.messages.first?.key) { previous, _ in
             if let previous, thread.messages.contains(where: { $0.key == previous }) {
-                proxy.scrollTo(previous, anchor: layout.topAnchor)
+                proxy.scrollTo(previous, anchor: .top)
             }
         }
     }
@@ -191,16 +190,15 @@ struct RoomChatThreadBlock: View {
         layout.held = true
         DispatchQueue.main.async {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-                proxy.scrollTo(key, anchor: layout.topAnchor)
+                proxy.scrollTo(key, anchor: .top)
             }
         }
     }
 
     /// What layout reports is kept off the view's state: only a change the view draws (a new viewport height,
     /// whether the reader is at the bottom) is written back, so layout never schedules the layout that made it.
-    private func measured(_ height: CGFloat, _ top: CGFloat) {
+    private func measured(_ height: CGFloat) {
         layout.viewport = height
-        layout.top = top
         if abs(height - viewportHeight) > 0.5 { viewportHeight = height }
         refreshBottom()
     }
@@ -208,6 +206,8 @@ struct RoomChatThreadBlock: View {
     private func refreshBottom() {
         let near = layout.edge <= layout.viewport + 40
         if near != atBottom { atBottom = near }
+        let far = ChatThreadScroll.offersLatest(hidden: layout.edge - layout.viewport, viewport: layout.viewport)
+        if far != farBelow { farBelow = far }
     }
 
     // MARK: foot
@@ -229,7 +229,7 @@ struct RoomChatThreadBlock: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 latestKey(toLatest)
-                if let status { RoomStatusLineView(status: status, onTap: onTap) }
+                if let status { StatusLineView(roomStatus: status, onTap: onTap) }
             }
             .alignmentGuide(.top) { $0[.bottom] + 4 }
         }
@@ -237,7 +237,7 @@ struct RoomChatThreadBlock: View {
 
     @ViewBuilder
     private func latestKey(_ toLatest: (() -> Void)?) -> some View {
-        if let toLatest, !atBottom, !thread.latestLabel.isEmpty, !thread.messages.isEmpty {
+        if let toLatest, farBelow, !thread.latestLabel.isEmpty, !thread.messages.isEmpty {
             Button(action: toLatest) {
                 CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 18)
                     .frame(width: 44, height: 44)
@@ -394,11 +394,8 @@ struct RoomChatThreadBlock: View {
 private final class ChatLayoutBox {
     var edge: CGFloat = 0
     var viewport: CGFloat = 0
-    var top: CGFloat = 0
     /// The reader is on a question just sent: a growing answer leaves it in place until Latest is tapped.
     var held = false
-
-    var topAnchor: UnitPoint { UnitPoint(x: 0.5, y: viewport > 0 ? top / viewport : 0) }
 }
 
 /// Where the last message's own words end, without the room left under them for an answer.

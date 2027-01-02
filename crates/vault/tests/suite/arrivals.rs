@@ -68,7 +68,7 @@ fn each_shared_type_lands_with_the_arrival_its_format_names() {
         ),
     );
     w.ok(
-        "event.propose",
+        "event.add",
         with(
             json!({ "title": "Dinner", "starts": "2026-03-05T19:00", "timing": "floating" }),
             shared("ics", "invite.ics"),
@@ -106,7 +106,7 @@ fn a_way_in_that_does_not_bring_in_that_kind_is_refused() {
             ),
         ),
         (
-            "event.propose",
+            "event.add",
             with(
                 json!({ "title": "E", "starts": "2026-03-05T19:00", "timing": "floating" }),
                 shared("share", "e.ics"),

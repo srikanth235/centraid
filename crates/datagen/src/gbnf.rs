@@ -248,3 +248,291 @@ fn match_expr(
     memo.insert(key, result.iter().copied().collect());
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use centraid_assist::gbnf::compile_gbnf;
+    use centraid_assist::lex::LexedTurn;
+    use centraid_assist::schema::AssistSchema;
+    use centraid_domain::chat_dialect::{eval_expr, select_cols, select_where};
+
+    use super::gbnf_accepts;
+
+    fn grammar(text: &str) -> String {
+        compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::extract(text, &[], None),
+            &[],
+            None,
+            &[],
+        )
+    }
+
+    #[test]
+    fn reads_use_the_same_names_as_the_vault() {
+        let g = grammar("run photos and tasks");
+        for (canonical, stale) in [
+            (
+                select_cols("title", "person"),
+                select_cols("title", "people"),
+            ),
+            (
+                select_cols("taken_at", "photo"),
+                select_cols("taken", "photo"),
+            ),
+            (
+                select_cols("sum(distance_m)", "workout"),
+                select_cols("sum(distance)", "workout"),
+            ),
+            (
+                select_where("*", "txn", "flow = 'out'"),
+                select_where("*", "txn", "flow = 'spending'"),
+            ),
+            (
+                select_where("*", "task", "status = 'done'"),
+                select_where("*", "task", "status = 'completed'"),
+            ),
+        ] {
+            assert!(gbnf_accepts(&g, &canonical), "{canonical}");
+            assert!(!gbnf_accepts(&g, &stale), "{stale}");
+        }
+    }
+
+    #[test]
+    fn the_grammar_and_validator_agree_on_read_operations() {
+        use centraid_assist::parse::{parse_statement, validate_statement};
+
+        let grammar = grammar("steps and transactions");
+        let schema = AssistSchema::compiled();
+        let check = |sql: String, valid: bool| {
+            assert_eq!(gbnf_accepts(&grammar, &sql), valid, "grammar: {sql}");
+            let stmt = parse_statement(&sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(
+                validate_statement(&stmt, schema).is_ok(),
+                valid,
+                "validation: {sql}"
+            );
+        };
+        for table in &schema.tables {
+            let read = |cols: &str| {
+                if table.name == "measurement" {
+                    select_where(cols, &table.name, "metric = 'steps'")
+                } else if !table.records() {
+                    select_where(cols, &table.name, "about('Plans')")
+                } else {
+                    select_cols(cols, &table.name)
+                }
+            };
+            check(read("count(*)"), table.records());
+            for col in &table.columns {
+                for dir in ["ASC", "DESC"] {
+                    check(
+                        format!("{} ORDER BY {} {dir}", read("*"), col.name),
+                        col.order.is_some(),
+                    );
+                }
+                for op in col.reductions {
+                    check(read(&format!("{op}({})", col.name)), true);
+                }
+                for group in col.groups {
+                    let agg = format!("{}({})", group.op, group.field.unwrap_or("*"));
+                    check(format!("{} GROUP BY {}", read(&agg), col.name), true);
+                    let pair = format!("{}, {agg}", col.name);
+                    check(
+                        format!(
+                            "{} GROUP BY {} ORDER BY {} DESC",
+                            read(&pair),
+                            col.name,
+                            group.order()
+                        ),
+                        true,
+                    );
+                }
+            }
+        }
+        check(select_cols("*", "vault"), false);
+        for (filter, valid) in [
+            ("about('Plans')", true),
+            ("ref('Plans') AND kind = 'note'", true),
+            ("kind = 'note' AND about('Plans')", true),
+            ("during('today')", true),
+            ("kind = 'note'", false),
+            ("about('Plans') OR about('Friends')", false),
+            ("about('Plans') AND during('today')", false),
+            ("NOT ref('Plans')", false),
+            ("ref(@m1)", false),
+            ("about(@r1)", false),
+            ("kind = 'locker_item' AND about('Plans')", false),
+        ] {
+            check(select_where("*", "vault", filter), valid);
+        }
+        for (kind, cols, suffix) in [
+            ("task", "*", " GROUP BY status"),
+            ("task", "sum(due)", ""),
+            ("event", "avg(starts)", ""),
+            ("task", "count(*)", " GROUP BY title"),
+            ("event", "count(*)", " GROUP BY day ORDER BY starts DESC"),
+            (
+                "txn",
+                "sum(amount)",
+                " GROUP BY category_id ORDER BY count DESC",
+            ),
+            ("rule", "avg(position)", ""),
+            ("measurement", "*", " WHERE ref('Test')"),
+            ("txn", "*", " WHERE status = 'reconciled'"),
+        ] {
+            check(format!("{}{suffix}", select_cols(cols, kind)), false);
+        }
+    }
+
+    #[test]
+    fn a_typed_month_rejects_every_other_month() {
+        let locked = grammar("rent paid in august 2025");
+        let during = |lit: &str| select_where("*", "txn", &format!("during('{lit}')"));
+        for lit in ["august", "august 2025"] {
+            assert!(gbnf_accepts(&locked, &during(lit)), "{lit}");
+        }
+        for lit in [
+            "september",
+            "last month",
+            "2025-08",
+            "august 2024",
+            "august 3",
+        ] {
+            assert!(!gbnf_accepts(&locked, &during(lit)), "{lit}");
+        }
+        assert!(gbnf_accepts(&grammar("rent paid"), &during("september")));
+    }
+
+    #[test]
+    fn an_iso_date_needs_a_typed_number_and_the_wall_is_not_offered() {
+        let iso = eval_expr("weekday(date('2027-03-09'))");
+        assert!(!gbnf_accepts(
+            &grammar("what weekday is the deadline"),
+            &iso
+        ));
+        assert!(gbnf_accepts(
+            &grammar("what weekday is march 9"),
+            &eval_expr("weekday(date('march 9'))")
+        ));
+        assert!(gbnf_accepts(&grammar("what weekday is 9 3 2027"), &iso));
+        let any = grammar("open my locker");
+        assert!(gbnf_accepts(&any, "OPEN(\"locker.wall\")"));
+        assert!(gbnf_accepts(&any, "OPEN(\"locker.create\")"));
+    }
+
+    #[test]
+    fn about_handles_follow_the_typed_links_and_search_requires_text() {
+        use centraid_assist::ground::VaultMatch;
+        let matches = ["person", "calendar", "category", "account", "notebook"]
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| VaultMatch {
+                handle: format!("@m{}", index + 1),
+                kind: (*kind).to_owned(),
+                entity_id: index.to_string(),
+                title: "Plans".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        let grammar = compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::default(),
+            &[],
+            Some("person"),
+            &matches,
+        );
+        for (table, filter, valid) in [
+            ("event", "about(@m2)", true),
+            ("event", "about(@m5)", false),
+            ("note", "about(@m5)", true),
+            ("workout", "about(@m1)", true),
+            ("workout", "with_person = ref(@m1)", true),
+            ("workout", "about(@m3)", false),
+            ("rule", "about(@m3)", true),
+            ("rule", "about(@m4)", true),
+            ("rule", "about(@m1)", false),
+            ("vault", "about(@m1)", false),
+            ("vault", "ref(@m1)", false),
+            ("vault", "ref(it)", false),
+        ] {
+            let sql = select_where("*", table, filter);
+            assert_eq!(gbnf_accepts(&grammar, &sql), valid, "{sql}");
+        }
+    }
+
+    #[test]
+    fn match_handles_not_integer_limit_and_grounded_years() {
+        use centraid_assist::ground::VaultMatch;
+        let matches = vec![
+            VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: "txn".to_owned(),
+                entity_id: String::new(),
+                title: "Blue Bottle".to_owned(),
+                detail: "merchant".to_owned(),
+                overlap_words: Vec::new(),
+            },
+            VaultMatch {
+                handle: "@m2".to_owned(),
+                kind: "place".to_owned(),
+                entity_id: String::new(),
+                title: "Mysuru".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+            VaultMatch {
+                handle: "@m3".to_owned(),
+                kind: "album".to_owned(),
+                entity_id: "0102030405060708090a0b0c0d0e0f01".to_owned(),
+                title: "Goa".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+        ];
+        let g = compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::extract("add brunch on new year's day", &[], None),
+            &[],
+            None,
+            &matches,
+        );
+        assert!(gbnf_accepts(&g, &select_where("*", "txn", "about(@m1)")));
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "txn", "NOT about(@m1)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "photo", "album_id = ref(@m3)")
+        ));
+        assert!(!gbnf_accepts(
+            &g,
+            &select_where("*", "photo", "album_id = ref(@m2)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "photo", "place_id = ref(@m2)")
+        ));
+        assert!(!gbnf_accepts(&g, &select_where("*", "txn", "about(@m4)")));
+        assert!(gbnf_accepts(
+            &g,
+            "do(event.add(title='Brunch', starts=at('new year')))"
+        ));
+        assert!(!gbnf_accepts(
+            &g,
+            "do(event.add(title='Brunch', starts=at('1970-01-01')))"
+        ));
+        let g_float = compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::extract("show top 2.5 notes", &[], None),
+            &[],
+            None,
+            &[],
+        );
+        let notes_q = select_cols("*", "note");
+        assert!(!gbnf_accepts(&g_float, &format!("{notes_q} LIMIT 2.5")));
+        assert!(gbnf_accepts(&g_float, &format!("{notes_q} LIMIT 3")));
+    }
+}

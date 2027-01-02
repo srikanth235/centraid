@@ -198,6 +198,11 @@ fn body_words(connection: &Connection, n: i64, body: &str) -> Result<BodyWords> 
     })
 }
 
+fn note_words_of(connection: &Connection, n: i64, body: &str) -> Result<BodyWords> {
+    let (words, named) = crate::rich_text::search_words(body);
+    body_words(connection, n, &[words, named].join("\n"))
+}
+
 fn write(
     connection: &Connection,
     n: i64,
@@ -289,14 +294,14 @@ pub(super) fn sync(connection: &Connection, n: i64, id: &str, kind: Kind) -> Res
         let note_words = if kind != Kind::Note {
             None
         } else if let Some(body) = group.last().and_then(|(_, _, body)| body.as_deref()) {
-            Some(body_words(connection, n, body)?)
+            Some(note_words_of(connection, n, body)?)
         } else {
             let current = connection
                 .prepare_cached("SELECT body FROM note WHERE id = ?1")?
                 .query_row([id_bytes], |row| row.get::<_, String>(0))
                 .optional()?
                 .unwrap_or_default();
-            Some(body_words(connection, n, &current)?)
+            Some(note_words_of(connection, n, &current)?)
         };
         for (seq, state, body) in group {
             let state = parse(state)?;

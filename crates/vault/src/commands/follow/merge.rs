@@ -80,7 +80,7 @@ fn to_sql_for(table: &str, column: &str, value: &Json) -> rusqlite::types::Value
 
 /// Whether two values say the same thing: a number is a number however it was
 /// spelled, and a missing value is a null.
-pub(super) fn same(left: Option<&Json>, right: Option<&Json>) -> bool {
+pub fn same(left: Option<&Json>, right: Option<&Json>) -> bool {
     match (left.unwrap_or(&Json::Null), right.unwrap_or(&Json::Null)) {
         (Json::Number(a), Json::Number(b)) => a.as_f64() == b.as_f64(),
         (Json::Bool(a), Json::Number(b)) | (Json::Number(b), Json::Bool(a)) => {
@@ -88,6 +88,15 @@ pub(super) fn same(left: Option<&Json>, right: Option<&Json>) -> bool {
         }
         (a, b) => a == b,
     }
+}
+
+pub(super) fn scalar_update<T: Copy>(
+    held: Option<T>,
+    previous: Option<T>,
+    incoming: T,
+    agrees: impl Fn(Option<T>, Option<T>) -> bool,
+) -> Option<T> {
+    (agrees(held, previous) && !agrees(held, Some(incoming))).then_some(incoming)
 }
 
 /// The columns a row holds now, for the fields named, as JSON.
@@ -320,6 +329,25 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Res
     } else {
         None
     };
+    if let Some(previous) = text("previous_ref") {
+        if map.system != "files"
+            || fills.is_some()
+            || device.as_deref().is_none_or(|id| id.trim().is_empty())
+            || known_origin(connection, map.system, &reference, None)?.is_some()
+        {
+            return Err(crate::error::VaultError::Refused {
+                sentence: "That folder can’t be reconnected. Choose it again.".to_owned(),
+            });
+        }
+        connection.execute(
+            "UPDATE origin SET ref = ?2
+              WHERE system = 'files' AND ref = ?1 AND retired_at IS NOT NULL
+                AND device_id = ?3 AND device_id <> 'this-phone'
+                AND EXISTS (SELECT 1 FROM entity WHERE id = origin.fills
+                            AND kind = 'folder' AND deleted_at IS NULL)",
+            rusqlite::params![previous, reference, device],
+        )?;
+    }
     let known = known_origin(connection, map.system, &reference, fills.as_deref())?;
     // A retired origin is reused by the same `ref`. It keeps its source links when the home stays
     // the same; choosing a new home below starts the mapping there and leaves old entities alone.
@@ -475,6 +503,65 @@ struct Record {
 
 /// A record's identity: its id at the source and the phone it is on.
 type RecordKey = (String, Option<String>);
+
+// A single, local Android contact is keyed by its raw row and an encoded
+// display name. Only that last part changes on rename. Aggregated and
+// account-backed keys do not have this identity rule.
+fn android_local_row(key: &str) -> Option<&str> {
+    let (row, name) = key.strip_prefix("lookup:0r")?.split_once('-')?;
+    (!row.is_empty()
+        && row.bytes().all(|b| b.is_ascii_digit())
+        && name.bytes().all(|b| b.is_ascii_hexdigit()))
+    .then_some(row)
+}
+
+fn keep_android_contact_keys(
+    connection: &Connection,
+    origin: &str,
+    records: &mut [Record],
+) -> Result<()> {
+    let origin = crate::id::parse_id_bytes(origin)?;
+    let mut unique = std::collections::HashMap::new();
+    for (index, record) in records.iter().enumerate() {
+        if let Some(row) = android_local_row(&record.external_id) {
+            unique
+                .entry(row.to_owned())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
+        }
+    }
+    // In the source_key index, '.' immediately follows '-'. Use explicit
+    // bounds for this row prefix so SQLite can reuse the same query plan
+    // for every contact in a full address book scan.
+    let mut keys = connection.prepare_cached(
+        "SELECT coalesce(max(external_id) FILTER (WHERE gone_at IS NULL), max(external_id))
+           FROM source WHERE origin_id = ?1 AND external_id >= ?2 AND external_id < ?3
+            AND ifnull(device_id, '') = ?4
+          HAVING count(*) = 1 OR count(*) FILTER (WHERE gone_at IS NULL) = 1",
+    )?;
+    for (row, index) in unique {
+        let Some(index) = index else { continue };
+        let record = &mut records[index];
+        let Some(device) = record.device_id.as_deref().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let key: Option<String> = keys
+            .query_row(
+                rusqlite::params![
+                    origin,
+                    format!("lookup:0r{row}-"),
+                    format!("lookup:0r{row}."),
+                    device
+                ],
+                |found| found.get(0),
+            )
+            .optional()?;
+        if let Some(key) = key.filter(|key| android_local_row(key).is_some()) {
+            record.external_id = key;
+        }
+    }
+    Ok(())
+}
 
 /// The records a command carries, and the ones its system could not read.
 fn records_of(
@@ -763,6 +850,7 @@ fn merge_children(
 fn statement_fields(
     connection: &Connection,
     map: &SystemMap,
+    id: &str,
     stated: Option<&Json>,
     fields: &Map<String, Json>,
 ) -> Result<Map<String, Json>> {
@@ -774,7 +862,7 @@ fn statement_fields(
         let before = stated.and_then(|stated| stated.get(name.as_str()));
         // The same test `merge_children` makes: a child that agrees was not merged.
         let merged = before.is_none_or(|before| !map.agree(name, Some(before), Some(value)));
-        out.insert(name.clone(), stamp(connection, before, value, merged)?);
+        out.insert(name.clone(), stamp(connection, id, before, value, merged)?);
     }
     Ok(out)
 }
@@ -795,6 +883,7 @@ fn link(
     let stated = Json::Object(statement_fields(
         ctx.connection(),
         map,
+        entity_id,
         None,
         &record.fields,
     )?);
@@ -1261,6 +1350,49 @@ fn spoke_of(ctx: &CommandCtx<'_, '_>, map: &SystemMap, source_id: &str) -> Resul
     Ok(())
 }
 
+fn matches_member_trash(
+    connection: &Connection,
+    map: &SystemMap,
+    origin: &OriginRow,
+    record: &Record,
+    ambiguous_in_batch: bool,
+) -> Result<bool> {
+    let Some(device) = record.device_id.as_deref() else {
+        return Ok(false);
+    };
+    if ambiguous_in_batch || !matchable(map, record) {
+        return Ok(false);
+    }
+    let mut query = connection.prepare_cached(
+        "SELECT s.stated, s.stated_shape FROM source s INDEXED BY source_key
+          CROSS JOIN entity e ON e.id = s.entity_id
+          WHERE s.origin_id = ?1 AND s.external_id = ?2 AND s.device_id <> ?3
+            AND s.entity_kind = ?4 AND e.deleted_at IS NOT NULL
+            AND e.deleted_at IS NOT s.gone_at LIMIT 2",
+    )?;
+    let mut rows = query.query(rusqlite::params![
+        crate::id::parse_id_bytes(&origin.id)?.as_slice(),
+        record.external_id,
+        device,
+        map.kind.as_str(),
+    ])?;
+    let Some(row) = rows.next()? else {
+        return Ok(false);
+    };
+    let prior = statement_at(row, 0)?;
+    let Some(fields) = prior.as_object() else {
+        return Ok(false);
+    };
+    if rows.next()?.is_some() {
+        return Ok(false);
+    }
+    let secret = vault_match_secret(connection)?;
+    let previous = compute_fingerprints(&secret, map, fields);
+    Ok(compute_fingerprints(&secret, map, &record.fields)
+        .iter()
+        .any(|key| previous.contains(key)))
+}
+
 fn merge_record(
     ctx: &CommandCtx<'_, '_>,
     map: &SystemMap,
@@ -1309,14 +1441,18 @@ fn merge_record(
             if !blanks.is_empty() || children_changed {
                 tally.updated_ids.insert(id.clone());
             }
-            // Another phone's source for the row is replaced by this one's.
             let id_bytes = crate::id::parse_id_bytes(&id)?;
             connection.execute(
-                "DELETE FROM source WHERE entity_id = ?1",
-                [id_bytes.as_slice()],
+                "DELETE FROM source WHERE entity_id = ?1 AND origin_id = ?2",
+                [
+                    id_bytes.as_slice(),
+                    crate::id::parse_id_bytes(&origin.id)?.as_slice(),
+                ],
             )?;
             link(ctx, map, origin, record, &id)?;
             tally.matched += 1;
+        } else if matches_member_trash(connection, map, origin, record, ambiguous_in_batch)? {
+            tally.unchanged += 1;
         } else if let Some(tombstone) =
             match_tombstone(connection, map, origin, record, ambiguous_in_batch)?
         {
@@ -1426,7 +1562,13 @@ fn merge_record(
             tally.added_ids.insert(id.clone());
             id
         };
-        let statement = Json::Object(statement_fields(connection, map, None, &record.fields)?);
+        let statement = Json::Object(statement_fields(
+            connection,
+            map,
+            &target,
+            None,
+            &record.fields,
+        )?);
         connection.execute(
             "UPDATE source SET entity_id=?2,stated_shape=1,stated=?3,stated_title=?4,seen_at=?5,gone_at=NULL WHERE id=?1",
             rusqlite::params![crate::id::parse_id_bytes(&source_id)?.as_slice(),crate::id::parse_id_bytes(&target)?.as_slice(),statement.to_string(),stated_title(&statement),ctx.now_ms],
@@ -1439,19 +1581,24 @@ fn merge_record(
         .iter()
         .filter(|(name, _)| map.child(name).is_none() && !map.fixed.contains(&name.as_str()))
     {
-        let mine = now.get(name.as_str());
-        let theirs = stated.get(name.as_str());
-        // Never edited: the vault still holds what the source last said. A field
-        // the source has not stated before, over a blank, is the same case.
-        let untouched = same(mine, theirs) || (theirs.is_none() && mine.is_none_or(Json::is_null));
-        if untouched && !same(mine, Some(new)) {
-            writes.push((name.as_str(), new));
+        if let Some(value) =
+            scalar_update(now.get(name.as_str()), stated.get(name.as_str()), new, same)
+        {
+            if map.kind == crate::model::Kind::Txn
+                && name == "amount_minor"
+                && let Some(amount) = value.as_i64()
+                && crate::commands::txn::transfer_change(connection, &entity_id, amount, false)?
+                    .is_some()
+            {
+                continue;
+            }
+            writes.push((name.as_str(), value));
         }
     }
     write_fields(ctx, map, &entity_id, &writes)?;
     let rows_changed = merge_children(ctx, map, &entity_id, Some(&stated), &record.fields)?;
     let mut statement = stated.as_object().cloned().unwrap_or_default();
-    let fields = statement_fields(connection, map, Some(&stated), &record.fields)?;
+    let fields = statement_fields(connection, map, &entity_id, Some(&stated), &record.fields)?;
     for (name, value) in &fields {
         // A field written once and never after keeps the source's first words:
         // a statement line's payee is the bank's, whatever a later import (its
@@ -1632,6 +1779,10 @@ fn settle_absent(
         if !proven && before_window(connection, map, entity_id, since)? {
             continue;
         }
+        let held = entity::require(connection, entity_id)?;
+        if held.deleted_at.is_some() {
+            continue;
+        }
         // Another phone's record is forgotten and the row kept, for the new
         // phone to re-find; the owner is nobody's record.
         if other_phone(row) || entity::is_self(connection, entity_id)? {
@@ -1660,14 +1811,13 @@ fn settle_absent(
             tally.forgotten += 1;
             continue;
         }
-        let held = entity::require(connection, entity_id)?;
         if map.gone == Gone::Forget || edited(connection, map, entity_id, &row.stated)? {
             connection.execute(
                 "DELETE FROM source WHERE id = ?1",
                 [row_id_bytes.as_slice()],
             )?;
             tally.forgotten += 1;
-        } else if held.deleted_at.is_none() {
+        } else {
             let stamp = trash_stamp(ctx)?;
             let mut trashed = Vec::new();
             entity::trash_one(ctx, entity_id, &stamp, &mut trashed)?;
@@ -1745,7 +1895,8 @@ fn forget_gone(
     for id in ids.into_iter().flatten().filter_map(Json::as_str) {
         tally.forgotten += ctx.connection().execute(
             "DELETE FROM source WHERE origin_id = ?1 AND external_id = ?2
-                AND ifnull(device_id, '') = ?3 AND entity_id IS NOT NULL",
+                AND ifnull(device_id, '') = ?3 AND entity_id IS NOT NULL
+                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = source.entity_id AND e.deleted_at IS NULL)",
             rusqlite::params![
                 origin_id_bytes.as_slice(),
                 id,
@@ -1829,7 +1980,10 @@ pub fn apply_input_with_home(
         origin_cursor::move_to(ctx, &origin.id, cursor)?;
     }
     let on_device = system_row(ctx.connection(), map.system)?.is_some_and(|row| row.on_device);
-    let (records, refused) = records_of(ctx, map, on_device, input)?;
+    let (mut records, refused) = records_of(ctx, map, on_device, input)?;
+    if map.system == "contacts" && input["origin"]["ref"] == "android:contacts" {
+        keep_android_contact_keys(ctx.connection(), &origin.id, &mut records)?;
+    }
     let mut tally = Tally {
         refused: refused.len(),
         ..Tally::default()

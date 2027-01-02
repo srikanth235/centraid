@@ -25,7 +25,7 @@ pub const WORDS_SOURCE: &str = "crates/screens/src/strings/shared.rs";
 
 /// A word the kit shares with one screen's own catalogue is read from there,
 /// as `<module>::<key>`, rather than spelled twice in Rust.
-pub const OTHER_SOURCES: [(&str, &str); 10] = [
+pub const OTHER_SOURCES: [(&str, &str); 11] = [
     ("calendar", "crates/screens/src/strings/calendar.rs"),
     ("docs", "crates/screens/src/strings/docs.rs"),
     ("home", "crates/screens/src/strings/home.rs"),
@@ -36,11 +36,12 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
     ("photos", "crates/screens/src/strings/photos.rs"),
     ("reminders", "crates/screens/src/strings/reminders.rs"),
     ("room", "crates/screens/src/strings/room.rs"),
+    ("widgets", "crates/screens/src/strings/widgets.rs"),
 ];
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 108] = [
+const CONSTANTS: [(&str, &str); 121] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -65,6 +66,18 @@ const CONSTANTS: [(&str, &str); 108] = [
     ("DETAILS", "kit_details"),
     ("DISMISS", "kit_dismiss"),
     ("DOC_EDITOR_BODY", "docs::field_body"),
+    ("SCAN_CLEAN", "docs::scan_clean"),
+    ("SCAN_ORIGINAL", "docs::scan_original"),
+    ("SCAN_EDGES", "docs::scan_edges"),
+    ("SCAN_ADD", "docs::scan_add"),
+    ("SCAN_RETAKE", "docs::scan_retake"),
+    ("SCAN_DRAG", "docs::scan_drag"),
+    ("OFFICE_TEXT", "docs::office_text"),
+    ("OFFICE_LAYOUT", "docs::office_layout"),
+    ("OFFICE_EXTERNAL", "docs::office_external"),
+    ("OFFICE_OPEN", "docs::office_open"),
+    ("OFFICE_MISSING", "docs::office_missing"),
+    ("OFFICE_FAILED", "docs::office_failed"),
     ("DOC_SCAN_DEFAULT_FILENAME", "docs::scan_default_filename"),
     ("DONE", "kit_done"),
     ("FLAG", "kit_flag"),
@@ -87,23 +100,13 @@ const CONSTANTS: [(&str, &str); 108] = [
     ("JUMP_TO_LETTER", "jump_to_letter"),
     ("LOADING_MORE", "kit_loading_more"),
     ("NEXT", "kit_next"),
-    ("NOTE_FORMAT_BOLD", "notes::format_bold"),
-    ("NOTE_FORMAT_HEADING", "notes::format_heading"),
-    ("NOTE_FORMAT_BULLET_LIST", "notes::format_bullet_list"),
-    ("NOTE_FORMAT_CHECKLIST", "notes::format_checklist"),
-    ("NOTE_FORMAT_NUMBER_LIST", "notes::format_number_list"),
-    ("NOTE_FORMAT_ITALIC", "notes::format_italic"),
-    ("NOTE_FORMAT_LINK", "notes::format_link"),
     ("NOTE_FORMAT_MENTION", "notes::format_mention"),
-    ("NOTE_FORMAT_STYLE", "notes::format_style"),
-    ("NOTE_ADD_TAG", "notes::format_add_tag"),
     ("NOTE_HIDE_KEYBOARD", "notes::format_hide_keyboard"),
     ("JUMP_TO_SECTION", "kit_jump_to_section"),
     ("NOTE_EDITOR_TITLE", "notes::field_title"),
     ("NOTE_EDITOR_BODY", "notes::field_body"),
     ("NOTE_EDITOR_BODY_HINT", "notes::field_body_hint"),
     ("OPEN", "kit_open"),
-    ("OPEN_CENTRAID", "room::widget_open_centraid"),
     ("OPEN_DAY_PROMPT", "room::open_day_prompt"),
     ("OPENING", "kit_opening"),
     ("PAUSE", "kit_pause"),
@@ -121,17 +124,18 @@ const CONSTANTS: [(&str, &str); 108] = [
     ("RETRY", "kit_retry"),
     ("REMINDERS_LABEL", "home::app_reminders"),
     ("REMINDERS_QUICK_ADD", "reminders::quick_add_title"),
+    ("REMOVE_DATE", "kit_remove_date"),
     ("SAVE", "kit_save"),
     ("SEARCH", "kit_search"),
     ("SELECT", "kit_select"),
     ("SELECTION_LIMIT", "selection_limit"),
     ("SHARE", "kit_share"),
+    ("AUDIO_POSITION", "audio_position"),
     ("VIDEO_POSITION", "photos::video_position"),
     ("VIEWER_CANT_DRAW", "viewer_cant_draw"),
     ("VIEWER_UNREADABLE", "viewer_unreadable"),
     ("VIEWER_CUT", "viewer_cut"),
     ("SHARE_IN_FAILED_ONE", "share_in_failed_one"),
-    ("SNOOZE", "room::notify_snooze"),
     ("TODAY", "today"),
     ("TRASH_PURGE", "trash_purge"),
     ("TRASH_RESTORE", "trash_restore"),
@@ -147,11 +151,21 @@ const CONSTANTS: [(&str, &str); 108] = [
         "WIDGET_REMINDERS_DESCRIPTION",
         "room::widget_reminders_description",
     ),
-    ("WIDGET_TODAY", "room::widget_today"),
+    ("WIDGET_MEMBER", "room::widget_member"),
     (
-        "WIDGET_UP_NEXT_DESCRIPTION",
-        "room::widget_up_next_description",
+        "WIDGET_MEMBER_DESCRIPTION",
+        "room::widget_member_description",
     ),
+    ("WIDGET_CHOOSE", "room::widget_choose"),
+    ("WIDGET_REFRESH", "kit_refresh"),
+    ("WIDGET_SMALL", "widgets::small"),
+    ("WIDGET_MEDIUM", "widgets::medium"),
+    ("WIDGET_LARGE", "widgets::large"),
+    ("WIDGET_CHOOSE_ANOTHER", "room::widget_choose_another"),
+    ("WIDGET_OPEN", "room::widget_open"),
+    ("WIDGET_EMPTY", "room::widget_empty"),
+    ("WIDGET_TODAY", "room::widget_today"),
+    ("WIDGET_TODAY_DESCRIPTION", "room::widget_today_description"),
     // THE LAUNCH SCREEN FOR A DAMAGED VAULT (#1191): no core is open, so no Rust screen can carry
     // these words. They are the Backup screen's own sentences, said once.
     ("VAULT_SETTING_UP_TITLE", "backup::vault_setting_up_title"),
@@ -198,6 +212,7 @@ const SET_MOMENT: (&str, &str) = ("set_moment", "label");
 const TOGGLE_MARK: (&str, &str) = ("toggle_mark", "label");
 const CREATE_EVENT_ON_DAY: (&str, &str) = ("create_event_on_day", "day");
 const CREATE_EVENT_AT_TIME: (&str, &str, &str) = ("create_event_at_time", "day", "time");
+const MOVING_EVENT: (&str, &[&str]) = ("moving_event", &["title", "day", "from", "to"]);
 const PHOTO_COUNTER: (&str, &str, &str, &str) = ("photos", "photo_counter", "index", "count");
 
 /// The words the two shells' `KitWords` carry.
@@ -216,6 +231,7 @@ pub struct KitWords {
     pub toggle_mark: String,
     pub create_event_on_day: String,
     pub create_event_at_time: String,
+    pub moving_event: String,
     pub photo_counter: String,
     pub page_of: String,
     pub share_in_failed_many: String,
@@ -387,6 +403,15 @@ pub fn resolve(shared: &str, others: &BTreeMap<String, String>) -> Result<KitWor
     let calendar = tables
         .get("calendar")
         .expect("calendar source was checked above");
+    let moving_event = lookup(calendar, MOVING_EVENT.0, WORDS_SOURCE)?;
+    for slot in MOVING_EVENT.1 {
+        if !moving_event.contains(&format!("{{{slot}}}")) {
+            bail!(
+                "design: `{}` must have a {{{slot}}} slot: {moving_event}",
+                MOVING_EVENT.0
+            );
+        }
+    }
     let create_event_at_time = lookup(calendar, CREATE_EVENT_AT_TIME.0, WORDS_SOURCE)?;
     if !create_event_at_time.contains(&format!("{{{}}}", CREATE_EVENT_AT_TIME.1))
         || !create_event_at_time.contains(&format!("{{{}}}", CREATE_EVENT_AT_TIME.2))
@@ -461,6 +486,7 @@ pub fn resolve(shared: &str, others: &BTreeMap<String, String>) -> Result<KitWor
             CREATE_EVENT_ON_DAY.0,
         )?,
         create_event_at_time,
+        moving_event,
         photo_counter,
         page_of,
         share_in_failed_many,
@@ -562,6 +588,9 @@ pub fn kotlin(words: &KitWords) -> String {
         "    public fun createCalendarEventAt(day: String, time: String): String =".to_owned(),
         format!("        {}.replace(\"{{day}}\", day).replace(\"{{time}}\", time)", kotlin_quote(&words.create_event_at_time)),
         String::new(),
+        "    public fun movingEvent(title: String, day: String, from: String, to: String): String =".to_owned(),
+        format!("        {}.replace(\"{{day}}\", day).replace(\"{{from}}\", from).replace(\"{{to}}\", to).replace(\"{{title}}\", title)", kotlin_quote(&words.moving_event)),
+        String::new(),
         "    public fun photoCounter(index: String, count: String): String =".to_owned(),
         format!("        {}.replace(\"{{index}}\", index).replace(\"{{count}}\", count)", kotlin_quote(&words.photo_counter)),
         String::new(),
@@ -580,9 +609,13 @@ pub fn kotlin(words: &KitWords) -> String {
 /// their labels and descriptions are emitted as XML resources from Rust copy.
 #[must_use]
 pub fn android_xml(words: &KitWords) -> String {
-    const RESOURCES: [(&str, &str); 6] = [
+    const RESOURCES: [(&str, &str); 10] = [
+        ("widget_member", "WIDGET_MEMBER"),
+        ("widget_member_description", "WIDGET_MEMBER_DESCRIPTION"),
+        ("widget_choose", "WIDGET_CHOOSE"),
+        ("widget_open", "WIDGET_OPEN"),
         ("widget_today", "WIDGET_TODAY"),
-        ("widget_today_description", "WIDGET_UP_NEXT_DESCRIPTION"),
+        ("widget_today_description", "WIDGET_TODAY_DESCRIPTION"),
         ("widget_reminders", "WIDGET_REMINDERS"),
         (
             "widget_reminders_description",
@@ -691,6 +724,10 @@ pub fn swift(words: &KitWords) -> String {
         format!("        {}.replacingOccurrences(of: \"{{day}}\", with: day).replacingOccurrences(of: \"{{time}}\", with: time)", quote(&words.create_event_at_time)),
         "    }".to_owned(),
         String::new(),
+        "    public static func movingEvent(title: String, day: String, from: String, to: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{day}}\", with: day).replacingOccurrences(of: \"{{from}}\", with: from).replacingOccurrences(of: \"{{to}}\", with: to).replacingOccurrences(of: \"{{title}}\", with: title)", quote(&words.moving_event)),
+        "    }".to_owned(),
+        String::new(),
         "    public static func photoCounter(index: String, count: String) -> String {".to_owned(),
         format!("        {}.replacingOccurrences(of: \"{{index}}\", with: index).replacingOccurrences(of: \"{{count}}\", with: count)", quote(&words.photo_counter)),
         "    }".to_owned(),
@@ -786,6 +823,10 @@ mod tests {
                 "room".to_owned(),
                 include_str!("../../screens/src/strings/room.rs").to_owned(),
             ),
+            (
+                "widgets".to_owned(),
+                include_str!("../../screens/src/strings/widgets.rs").to_owned(),
+            ),
         ])
     }
 
@@ -831,15 +872,7 @@ mod tests {
 
     #[test]
     fn a_template_without_its_slot_is_refused() {
-        let mut shared = String::from("catalog! {\n");
-        for (_, key) in CONSTANTS {
-            if !key.contains("::") {
-                shared.push_str(&format!("    plain {key} = (\"w\", \"w\");\n"));
-            }
-        }
-        shared.push_str("    plain back_to = (\"Back\", \"Back\");\n");
-        shared.push_str("    plain search_corrected = (\"{corrected}\", \"{corrected}\");\n}\n");
-        shared = shared.replace("}\n", "    plain page_of = (\"Page {n} of {m}\", \"Page {n} of {m}\");\n    plain share_in_failed_many = (\"{n} shared items\", \"{n} shared items\");\n    plain remove_chip = (\"Remove {label}\", \"Remove {label}\");\n    plain delete_item = (\"Delete {label}\", \"Delete {label}\");\n    plain reveal = (\"Reveal {label}\", \"Reveal {label}\");\n    plain hide = (\"Hide {label}\", \"Hide {label}\");\n    plain copy = (\"Copy {label}\", \"Copy {label}\");\n    plain set_moment = (\"Set {label}\", \"Set {label}\");\n    plain toggle_mark = (\"Toggle {label}\", \"Toggle {label}\");\n}\n");
+        let shared = include_str!("../../screens/src/strings/shared.rs").replace("{parent}", "");
         let home = include_str!("../../screens/src/strings/home.rs");
         let error = resolve(&shared, &others(home)).expect_err("no {parent}");
         assert!(error.to_string().contains("{parent}"), "{error}");

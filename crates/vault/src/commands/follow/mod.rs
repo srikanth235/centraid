@@ -75,7 +75,7 @@ pub use commands::{
     pass_schema,
 };
 pub(crate) use merge::keep_home;
-pub use merge::{apply, apply_input_with_home};
+pub use merge::{apply, apply_input_with_home, same as same_field};
 pub use sources::move_sources;
 pub use systems::{SYSTEMS, Systems, canonical_instants};
 pub use totals::write_day_totals;
@@ -165,7 +165,7 @@ pub struct Child {
 }
 
 /// See [`Child::stamp`].
-pub type Stamp = fn(&Connection, Option<&Json>, &Json, bool) -> Result<Json>;
+pub type Stamp = fn(&Connection, &str, Option<&Json>, &Json, bool) -> Result<Json>;
 
 /// See [`Child::take`].
 pub type Take = fn(&CommandCtx<'_, '_>, &str, Option<&str>, &Json) -> Result<bool>;

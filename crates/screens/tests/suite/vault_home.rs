@@ -236,6 +236,59 @@ fn relaunch(dir: &std::path::Path, phone: Phone) -> Phone {
     next
 }
 
+fn launch_refusal(phone: &Phone) -> Option<wire::ErrorCode> {
+    let launched = wire::NotifyLaunched {
+        pending_cap: 64,
+        zone: "UTC".into(),
+        locale: "en".into(),
+        ..Default::default()
+    };
+    let asked = phone.driver.handle.call(&wire::Request {
+        kind: Some(wire::request::Kind::Notify(wire::NotifyRequest {
+            kind: Some(wire::notify_request::Kind::Launched(launched)),
+        })),
+    });
+    asked.err().map(|error| error.code())
+}
+
+#[test]
+fn no_vault_is_said_only_when_there_is_none_or_the_member_removed_it() {
+    let notifying = |dir: &std::path::Path| {
+        let words = Arc::new(centraid_screens::room::notify_words::Catalogue::default());
+        let said = centraid_core::notify::Said::default();
+        let child =
+            centraid_screens::prepare_with_notify(Arc::new(|_| {}), words.clone(), said.clone());
+        let phone = Phone::prepared(dir, child);
+        phone.driver.handle.attach_notify_sharing(words, said);
+        phone
+    };
+    let none = scratch();
+    let mut empty = notifying(&none);
+    empty.launch();
+    assert_eq!(launch_refusal(&empty), Some(wire::ErrorCode::NoVault));
+
+    let dir = scratch();
+    let mine = lay_down(&dir, "mine", "Mine");
+    let mut healthy = notifying(&dir);
+    assert_eq!(
+        launch_refusal(&healthy),
+        Some(wire::ErrorCode::VaultNotOpen)
+    );
+    healthy.launch();
+    assert_eq!(launch_refusal(&healthy), None);
+    std::fs::create_dir(dir.join("unreadable")).unwrap();
+    std::fs::write(dir.join("unreadable/vault.db"), [0xa5; 16384]).unwrap();
+    assert!(healthy.shelf.forget(&mine).value);
+    assert_eq!(launch_refusal(&healthy), Some(wire::ErrorCode::NoVault));
+
+    let (dir, _, _) = protected_vault();
+    let mut locked = notifying(&dir);
+    locked.shell.refuse_listing = Some(wire::SecretStore::Device);
+    locked.launch();
+    assert_eq!(prompts(&locked), ["vault.unavailable"]);
+    assert_eq!(launch_refusal(&locked), Some(wire::ErrorCode::VaultNotOpen));
+}
+
 #[test]
 fn an_unreadable_store_is_set_aside_and_a_separate_copy_is_restored() {
     let (dir, file, before) = protected_vault();
@@ -342,13 +395,6 @@ fn restore_is_open(phone: &Phone) -> bool {
                 if open.route == Some(centraid_screens::custody::routes::restore())
         )
     })
-}
-
-fn protect(dir: &std::path::Path) {
-    centraid_vault::file::protection::Protection::mount(dir, [7; 32])
-        .unwrap()
-        .encrypt_samples()
-        .unwrap();
 }
 
 fn launch_protected(dir: &std::path::Path, seed: Option<&str>) -> Phone {

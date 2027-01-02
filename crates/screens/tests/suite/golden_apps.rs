@@ -168,7 +168,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
     // 2. Calendar & Reminders: create event & task, render root & detail, trash & undo.
     let event_id = cmd(
         &handle,
-        "event.propose",
+        "event.add",
         json!({
             "title": "Design review",
             "starts": "2026-11-26T10:00",
@@ -215,7 +215,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
     // 3. Notes & Docs: create note + folder + text doc, link note -> person.
     let note_id = cmd(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Architecture memo", "body": "Keep [[Ada Lovelace]] in mind.", "format": "plain" }),
     )["id"]
         .as_str()
@@ -277,7 +277,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
             }
             _ => None,
         })
-        .expect("Log a touch opens its kind picker");
+        .expect("Log interaction opens its kind picker");
     let picker_response = room_call(
         &handle,
         wire::room_request::Kind::Send(wire::RoomSend {
@@ -338,7 +338,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
             .as_ref()
             .and_then(|room| room.status_line.as_ref())
             .map(|line| line.sentence.as_str()),
-        Some("Touch logged · Message")
+        Some("Interaction logged · Message")
     );
 
     // 5. Money: a new transaction offers account setup before the vault has an account.
@@ -358,7 +358,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
     cmd(
         &handle,
         "txn.add",
-        json!({ "account_id": acct_id, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+        json!({ "account_id": acct_id, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
     );
     let money_txt = assert_ready(&open_root(&handle, "money"), "money");
     assert!(money_txt.contains("Checking") || money_txt.contains("Espresso"));
@@ -366,13 +366,13 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
     // 6. Health: log daily steps & workout.
     cmd(
         &handle,
-        "measurement.log",
+        "measurement.add",
         json!({ "metric": "steps", "day": "2026-11-26", "value": 8500 }),
     );
     cmd(
         &handle,
-        "workout.log",
-        json!({ "type": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
+        "workout.add",
+        json!({ "kind": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
     );
     let health_txt = assert_ready(&open_root(&handle, "health"), "health");
     assert!(
@@ -413,7 +413,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         &handle,
         "locker.add_item",
         json!({
-            "item_id": item_id,
+            "id": item_id,
             "type": "login",
             "title": "VaultHost",
             "fields": [
@@ -458,7 +458,7 @@ fn an_undo_line_names_the_item_from_a_list_and_from_its_page() {
     let handle = phone(dir.path(), "wording");
     let note_id = cmd(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Questions for the bank", "body": "", "format": "plain" }),
     )["id"]
         .as_str()
@@ -466,7 +466,7 @@ fn an_undo_line_names_the_item_from_a_list_and_from_its_page() {
         .to_owned();
     let other_id = cmd(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Second", "body": "", "format": "plain" }),
     )["id"]
         .as_str()

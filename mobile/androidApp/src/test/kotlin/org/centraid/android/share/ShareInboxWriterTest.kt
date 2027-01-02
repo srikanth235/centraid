@@ -1,5 +1,6 @@
 package org.centraid.android.share
 
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import java.io.ByteArrayInputStream
@@ -7,6 +8,9 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -22,7 +26,74 @@ import org.robolectric.Shadows.shadowOf
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ShareInboxWriterTest {
+    @Test
+    fun theInboxDoesNotBecomeTheLaunchedTask() {
+        val app = RuntimeEnvironment.getApplication()
+        val component = ComponentName(app, ShareInReceiverActivity::class.java)
+        val receiver = app.packageManager.getActivityInfo(component, 0)
+        assertTrue(receiver.taskAffinity.isNullOrEmpty())
+    }
+
     private fun tempInbox(): File = Files.createTempDirectory("centraid-share-inbox-test").toFile()
+
+    @Test
+    fun overlappingStartsDoNotDoubleFileTheSameShare() = runTest {
+        val inbox = tempInbox()
+        try {
+            val item = ShareInboxWriter.writeTextOrUrl(inbox, "One item")
+            val entered = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val first = launch {
+                ShareInboxWriter.drainPending(inbox) {
+                    entered.complete(Unit)
+                    finish.await()
+                    assertTrue(item.deleteRecursively())
+                }
+            }
+            entered.await()
+            val again = launch {
+                ShareInboxWriter.drainPending(inbox) { error("second drain claimed an item already in flight") }
+            }
+            finish.complete(Unit)
+            first.join()
+            again.join()
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aShareDeliveredDuringAnActiveDrainIsNotLost() = runTest {
+        val inbox = tempInbox()
+        try {
+            val first = ShareInboxWriter.writeTextOrUrl(inbox, "One item")
+            val entered = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val opening = launch {
+                ShareInboxWriter.drainPending(inbox) {
+                    entered.complete(Unit)
+                    finish.await()
+                    assertTrue(first.deleteRecursively())
+                }
+            }
+            entered.await()
+            val second = ShareInboxWriter.writeTextOrUrl(inbox, "Another item")
+            var drained = false
+            val arriving = launch {
+                ShareInboxWriter.drainPending(inbox) {
+                    assertFalse(first.exists())
+                    assertTrue(second.isDirectory)
+                    drained = true
+                }
+            }
+            finish.complete(Unit)
+            opening.join()
+            arriving.join()
+            assertTrue(drained)
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
 
     @Test
     fun writesTextItemWithManifestV1Schema() {
@@ -239,6 +310,50 @@ class ShareInboxWriterTest {
         } finally {
             inbox.deleteRecursively()
             file.delete()
+        }
+    }
+
+    @Test
+    fun repeatingAUriRetriesAFailedOpenButDoesNotChargeOrSaveItTwice() {
+        val app = RuntimeEnvironment.getApplication()
+        val inbox = tempInbox()
+        val first = Uri.parse("content://sender/one/guide.pdf")
+        val other = Uri.parse("content://sender/two/guide.pdf")
+        var attempts = 0
+        val resolver = shadowOf(app.contentResolver)
+        resolver.registerInputStreamSupplier(first) {
+            attempts++
+            if (attempts == 1) throw IOException("source temporarily unavailable")
+            ByteArrayInputStream("abc".toByteArray())
+        }
+        resolver.registerInputStreamSupplier(other) { ByteArrayInputStream("abc".toByteArray()) }
+        try {
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(first, first, first, other, first))
+            val result = ShareInReceiverActivity.ingestMultiple(app, intent, "", inbox, byteLimit = 6L)
+            assertEquals(ShareInIngestResult(2, 0), result)
+            assertEquals(2, attempts)
+            assertEquals(listOf("abc", "abc"), inbox.listFiles().orEmpty().map { File(it, ShareInboxWriter.PAYLOAD_FILE).readText() })
+
+            val next = Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(first))
+            assertEquals(ShareInIngestResult(1, 0), ShareInReceiverActivity.ingestResult(app, next, inboxDir = inbox))
+            assertEquals(3, attempts)
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun repeatedTextRemainsTwoItems() {
+        val inbox = tempInbox()
+        try {
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putStringArrayListExtra(Intent.EXTRA_TEXT, arrayListOf("same", "same"))
+            val result = ShareInReceiverActivity.ingestResult(RuntimeEnvironment.getApplication(), intent, inboxDir = inbox)
+            assertEquals(ShareInIngestResult(2, 0), result)
+        } finally {
+            inbox.deleteRecursively()
         }
     }
 

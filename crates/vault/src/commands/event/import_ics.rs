@@ -32,11 +32,13 @@ const FIELDS: &[&str] = &[
 struct Input {
     events: Vec<Json>,
     #[serde(default)]
-    calendar_id: Option<String>,
+    parent_id: Option<String>,
     arrived_label: String,
     arrived_via: String,
     #[serde(default)]
     rejected: usize,
+    #[serde(default)]
+    dry_run: bool,
 }
 
 struct Prepared {
@@ -45,7 +47,7 @@ struct Prepared {
 }
 
 fn home_id(input: &Input) -> &str {
-    input.calendar_id.as_deref().unwrap_or(DEFAULT_CALENDAR_ID)
+    input.parent_id.as_deref().unwrap_or(DEFAULT_CALENDAR_ID)
 }
 
 fn live_calendar(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<bool> {
@@ -148,9 +150,11 @@ fn preflight_event(
     if let Some(reminders) = fields.get("reminders") {
         let parsed: Vec<i64> =
             serde_json::from_value(reminders.clone()).map_err(|_| "invalid_reminder")?;
+        let all_day = fields.get("timing").and_then(Json::as_str) == Some("all-day");
+        let least = crate::alerts::least_lead(all_day);
         if parsed
             .iter()
-            .any(|minutes| !(0..=reminder::MAX_OFFSET_MIN).contains(minutes))
+            .any(|minutes| !(least..=reminder::MAX_OFFSET_MIN).contains(minutes))
         {
             return Err("invalid_reminder");
         }
@@ -194,7 +198,7 @@ fn create_event(ctx: &CommandCtx<'_, '_>, prepared: &Prepared, home: &str) -> Re
             timing,
             zone: text("zone"),
             rule: text("rule"),
-            calendar_id: Some(home),
+            parent_id: Some(home),
             reminders: &reminders,
             description: text("description"),
             location: text("location"),
@@ -238,6 +242,10 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
     }
 
+    if input.dry_run {
+        let readable: Vec<usize> = prepared.iter().map(|(index, _)| *index).collect();
+        return Ok(json!({"readable": readable}));
+    }
     let home = home_id(&input).to_owned();
     let mut created_items = Vec::new();
     let mut imported = 0usize;
@@ -289,10 +297,11 @@ pub fn definitions() -> Vec<CommandDefinition> {
           "type":"object","required":["events","arrived_label","arrived_via"],"additionalProperties":false,
           "properties":{
             "events":{"type":"array","maxItems":10000,"items":{"type":"object","additionalProperties":true}},
-            "calendar_id":{"type":"string","minLength":1,"maxLength":96},
+            "parent_id":{"type":"string","minLength":1,"maxLength":96},
             "arrived_label":{"type":"string","minLength":1,"maxLength":200},
             "arrived_via":{"type":"string","const":"ics"},
-            "rejected":{"type":"integer","minimum":0,"maximum":10000}
+            "rejected":{"type":"integer","minimum":0,"maximum":10000},
+            "dry_run":{"type":"boolean"}
           }
         }"#,
         Idempotency::Idempotent,

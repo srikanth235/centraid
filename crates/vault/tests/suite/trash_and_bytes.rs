@@ -171,7 +171,7 @@ fn a_person_with_too_many_live_readings_purges_in_bounded_leaf_first_steps() {
     for minute in 0..4 {
         let at = format!("2026-03-04T07:{minute:02}:00Z");
         w.ok(
-            "reading.add",
+            "measurement.add",
             json!({"person_id": person, "metric": "weight_kg", "at": at, "value": 70 + minute}),
         );
     }
@@ -248,14 +248,14 @@ fn a_row_still_inside_its_window_is_not_taken_by_the_pass() {
 fn purging_a_calendar_or_a_folder_an_origin_fills_clears_the_origin() {
     let w = World::new();
     let calendar = w.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Work" }),
     )["id"]
         .as_str()
         .unwrap()
         .to_owned();
     let folder = w.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Inbox" }),
     )["id"]
         .as_str()

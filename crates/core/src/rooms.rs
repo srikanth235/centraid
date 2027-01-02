@@ -123,6 +123,29 @@ pub trait RoomCtx {
         })
     }
 
+    /// A copy of the held PDF `hash` with its marks and form values painted in; `None` when it has none.
+    fn painted_pdf(&self, _hash: &str) -> Option<String> {
+        None
+    }
+
+    fn pdf_form(&self, _id: &str) -> Result<centraid_vault::pdf::Form> {
+        Err(crate::error::CoreError::Unavailable {
+            reason: "PDF forms are unavailable.".to_owned(),
+        })
+    }
+
+    fn pdf_signature(&self) -> Result<centraid_vault::pdf::SavedSignature> {
+        Err(crate::error::CoreError::Unavailable {
+            reason: "Saved signatures are unavailable.".to_owned(),
+        })
+    }
+
+    fn seal_pdf_signature(&self, _drawing: &centraid_vault::pdf::Drawing) -> Result<String> {
+        Err(crate::error::CoreError::Unavailable {
+            reason: "Saved signatures are unavailable.".to_owned(),
+        })
+    }
+
     /// Remove a room export after the shell's save sheet closes.
     fn remove_room_file(&self, path: &str) {
         let _ = path;
@@ -153,6 +176,15 @@ pub trait RoomCtx {
     /// What a draft is kept under for the vault in front.
     fn vault_id(&self) -> String;
 
+    fn set_creation_place(
+        &self,
+        _vault: &str,
+        _id: &str,
+        _place: Option<centraid_vault::creation_place::CreationPlace>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Whether a vault is in front. A fresh install holds none, and no read can succeed.
     fn founded(&self) -> bool;
 
@@ -166,6 +198,12 @@ pub trait RoomCtx {
     /// The vault file cannot be opened for reading.
     fn reader(&self) -> Result<centraid_domain::read::Reader>;
 
+    /// Which of these items have an alert to snooze: one still to come, or one that just rang.
+    fn alerting(&self, ids: &[String]) -> Result<Vec<String>>;
+
+    /// Who rings for this open reminder at its place.
+    fn place_turn(&self, task_id: &str) -> Result<centraid_vault::alerts::places::Turn>;
+
     fn locker_unlocked(&self) -> bool;
 
     /// The ids of the live items whose password equals another item's, compared in memory under
@@ -175,10 +213,12 @@ pub trait RoomCtx {
     /// The monotonic Locker session epoch used to reject stale secure room payloads.
     fn locker_epoch(&self) -> u64;
 
+    fn locker_activity(&self);
+
     fn locker_locks_in_ms(&self) -> u64;
 
-    /// Advance the secure response epoch after a pending owner check is cancelled by navigation.
-    /// This does not relock an already-open session.
+    /// Invalidate queued secure responses on background or owner-check cancellation
+    /// without ending the session during the member's lock delay.
     fn locker_cancel_check(&self);
 
     fn locker_unlock(&self) -> Result<(u32, Option<String>)>;
@@ -237,6 +277,41 @@ pub trait RoomCtx {
     ) -> Result<LockerEarlierPreview>;
 
     fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)>;
+
+    /// Seal the app's own temporary copy at `path`, deleted at once, as a file of the item: the input of
+    /// `locker.set_field`.
+    fn locker_file_sealed(
+        &self,
+        item_id: &str,
+        path: &std::path::Path,
+        name: &str,
+        media_type: &str,
+    ) -> Result<serde_json::Value>;
+
+    /// What a file of the item is called, without its bytes.
+    fn locker_file_note(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<crate::locker_files::FileNote>;
+
+    /// The input of `locker.set_field` that gives a file another name.
+    fn locker_file_renamed(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        name: &str,
+    ) -> Result<serde_json::Value>;
+
+    /// A file of the item in memory, for its page alone.
+    fn locker_file_opened(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<crate::locker_files::OpenedFile>;
+
+    /// The fill desk of the vault in front; `None` with no vault to fill from.
+    fn locker_fill(&self) -> Option<crate::locker_fill::Desk>;
 
     fn search(
         &self,
@@ -302,6 +377,16 @@ pub trait RoomHost: Send + Sync {
     /// A refusal the shell should see as a typed error.
     fn call(&self, ctx: &dyn RoomCtx, request: &wire::RoomRequest) -> Result<wire::RoomResponse>;
 
+    /// What the phone's fill service asks: the room to open, or what the keyboard may offer.
+    ///
+    /// # Errors
+    /// An ask that is not complete, or is for a site its address does not match.
+    fn fill(
+        &self,
+        ctx: &dyn RoomCtx,
+        request: &wire::LockerFillRequest,
+    ) -> Result<wire::LockerFillResponse>;
+
     /// A commit wrote these tables: rooms that read them are built again and shown.
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]);
 
@@ -310,8 +395,7 @@ pub trait RoomHost: Send + Sync {
         let _ = (ctx, event);
     }
 
-    /// The phone's 12 or 24 hour setting changed: every open room is built again and shown.
-    fn environment_changed(&self, ctx: &dyn RoomCtx) {
-        let _ = ctx;
+    fn environment_changed(&self, ctx: &dyn RoomCtx, zone: Option<&str>, clock_changed: bool) {
+        let _ = (ctx, zone, clock_changed);
     }
 }

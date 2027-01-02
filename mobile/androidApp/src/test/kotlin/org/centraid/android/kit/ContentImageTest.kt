@@ -12,16 +12,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.size
 import androidx.activity.ComponentActivity
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowMediaMetadataRetriever
+import org.robolectric.shadows.util.DataSource
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CountDownLatch
 import android.os.ParcelFileDescriptor
+import android.os.CancellationSignal
 import android.os.Bundle
 import android.os.Build
 import android.net.Uri
 import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
 import android.database.Cursor
 import android.content.res.AssetFileDescriptor
 import android.content.pm.ProviderInfo
@@ -34,9 +38,15 @@ import android.os.Looper
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.util.Base64
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
@@ -52,6 +62,81 @@ import org.robolectric.annotation.Config
 class ContentImageTest {
     @get:Rule val temporary = TemporaryFolder()
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun aReplacedLibraryPathDoesNotDisplayTheOldImageWhileTheNewOneIsUnavailable() {
+        val cache = LibraryThumbnails()
+        var path by mutableStateOf("content://media/external/images/media/1")
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).asImageBitmap()
+        runBlocking { cache.load("same", path, 288) { bitmap } }
+        compose.setContent {
+            LibraryTile(cache, "same", path, 288, Modifier.size(40.dp).testTag("tile")) {
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        compose.onNodeWithTag("tile").assertExists()
+        compose.runOnIdle { path = "content://media/external/images/media/2" }
+        compose.onNodeWithTag("tile").assertDoesNotExist()
+        cache.close()
+    }
+
+    @Test
+    @Config(sdk = [29, 34])
+    fun storedMovieUsesAScaledFrameAndCachesItsDurationWithThePicture() {
+        val path = temporary.newFile("shared movie").path
+        val source = DataSource.toDataSource(path)
+        ShadowMediaMetadataRetriever.addMetadata(source, MediaMetadataRetriever.METADATA_KEY_DURATION, "3250")
+        ShadowMediaMetadataRetriever.addScaledFrame(source, -1L, 360, 360, Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888))
+        val poster = requireNotNull(decodeStoredPoster(path))
+        assertEquals(320, poster.bitmap.width)
+        assertEquals(180, poster.bitmap.height)
+        assertEquals("0:03", poster.duration)
+        val cache = ContentImageCache(320L * 180 * 4)
+        val key = "room\u0000poster\u0000$path"
+        cache.put(key, poster.bitmap, poster.duration)
+        assertEquals(poster, cache.poster(key))
+        cache.clearScope("room")
+        assertNull(cache.poster(key))
+        assertNull(decodeStoredPoster(temporary.newFile("unreadable").path))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun vaultGridCropsTheCenterAndNeverReusesAnotherPathOrClosedScope() = runBlocking {
+        val source = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888)
+        source.eraseColor(android.graphics.Color.RED)
+        for (x in 8 until 24) for (y in 0 until 16) source.setPixel(x, y, android.graphics.Color.BLUE)
+        val file = temporary.newFile("landscape.png")
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val cache = LibraryThumbnails()
+        val tile = requireNotNull(cache.load("photo", file.path, 32) { decodeVaultTile(file, 32) })
+        assertEquals(16, tile.width)
+        assertEquals(16, tile.height)
+        val pixels = IntArray(256)
+        tile.readPixels(pixels)
+        assertTrue(pixels.all { it == android.graphics.Color.BLUE })
+        assertSame(tile, cache.peek("photo", 32, file.path))
+        assertNull(cache.peek("photo", 32, "elsewhere"))
+        cache.close()
+        assertNull(cache.peek("photo", 32, file.path))
+        assertNull(decodeVaultTile(temporary.newFile("empty"), 32))
+    }
+
+    @Test
+    fun cameraRollTilesCropBeforeScalingAndNeverStretchSmallFrames() {
+        val wide = Bitmap.createBitmap(48, 24, Bitmap.Config.ARGB_8888)
+        wide.eraseColor(android.graphics.Color.RED)
+        for (x in 12 until 36) for (y in 0 until 24) wide.setPixel(x, y, android.graphics.Color.BLUE)
+        val tile = squareTile(wide, 16)
+        assertEquals(16, tile.width)
+        assertEquals(16, tile.height)
+        val pixels = IntArray(256)
+        tile.readPixels(pixels)
+        assertTrue(pixels.all { it == android.graphics.Color.BLUE })
+        val tall = squareTile(Bitmap.createBitmap(12, 48, Bitmap.Config.ARGB_8888), 16)
+        assertEquals(12, tall.width)
+        assertEquals(12, tall.height)
+    }
 
     @Test
     fun contentImageDecoderRunsOffTheMainLooperAndReadsAValidImage() = runBlocking {
@@ -90,6 +175,28 @@ class ContentImageTest {
         assertEquals(16L, cache.sizeBytes)
         cache.clearScope(scope)
         assertEquals(0L, cache.sizeBytes)
+    }
+
+    @Test
+    fun cancellingAnInFlightThumbnailSignalsTheBlockedReader() = runBlocking {
+        val started = CompletableDeferred<CancellationSignal>()
+        val release = CountDownLatch(1)
+        val request = launch(Dispatchers.IO) {
+            cancellableThumbnail { signal ->
+                started.complete(signal)
+                release.await()
+                signal.throwIfCanceled()
+                null
+            }
+        }
+        try {
+            val signal = withTimeout(5_000) { started.await() }
+            request.cancel()
+            assertTrue(signal.isCanceled)
+        } finally {
+            release.countDown()
+            request.cancelAndJoin()
+        }
     }
 
     @Test

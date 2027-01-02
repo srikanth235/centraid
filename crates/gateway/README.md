@@ -1,6 +1,6 @@
 # Centraid gateway
 
-The gateway holds encrypted backups on a machine the member controls. One phone vault pairs with one gateway. The phone seals content, signs changes and decides when to transfer. The gateway can check stored bytes without having the keys to open them.
+The gateway holds encrypted backups on a machine the member controls. One gateway can hold backups for several independent vaults. Each phone vault pairs with one gateway. The phone seals content, signs changes and decides when to transfer. The gateway can check stored bytes without having the keys to open them.
 
 [Run a gateway](../../deploy/gateway/README.md) · [Deploy a service or container](../../deploy/README.md) · [Backup specification](../../contracts/backup/spec.md) · [Verification cases](../../contracts/backup/tests.md)
 

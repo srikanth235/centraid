@@ -44,8 +44,7 @@ fn true_member_override_survives_sensor_crossing_and_clears_explicitly() {
                     tx.connection(),
                     &health,
                     &person,
-                    day,
-                    &[("steps", v)],
+                    [(day, "steps", v)],
                 )
             })
             .unwrap()
@@ -53,10 +52,10 @@ fn true_member_override_survives_sensor_crossing_and_clears_explicitly() {
     let figure = || w.one::<f64>("SELECT value FROM measurement WHERE metric='steps'", &[]);
     write(9000.0);
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({"metric":"steps","day":day,"value":10000}),
     );
-    for value in [10000.0, 11000.0] {
+    for value in [9999.0, 10001.0, 11000.0] {
         write(value);
         assert_eq!(figure(), 10000.0);
     }
@@ -107,7 +106,7 @@ fn cross_currency_transfer_is_one_relationship_and_deletion_removes_it() {
     let txn = |a: &str, amt: i64| {
         w.ok(
             "txn.add",
-            json!({"account_id":a,"posted_on":"2026-03-02","amount_minor":amt,"title":"transfer"}),
+            json!({"account_id":a,"posted_on":"2026-03-02","amount": centraid_vault::commands::money::magnitude(amt, "USD"), "flow": centraid_vault::commands::money::flow(amt),"title":"transfer"}),
         )["id"]
             .as_str()
             .unwrap()
@@ -180,7 +179,7 @@ fn bare_names_reappear_but_matching_followed_contact_stays_purged_on_new_phone()
 fn old_bulk_undo_receipt_cannot_reverse_a_later_unrelated_edit() {
     let w = World::new("verify_history_guard");
     let id = w.ok(
-        "note.create",
+        "note.add",
         json!({"title":"Original","body":"body","format":"plain"}),
     )["id"]
         .as_str()

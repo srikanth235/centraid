@@ -1,6 +1,6 @@
 # Board to launch state. One table per light board in design/mockups/boards.json.
 # snapshot: a file in crates/screens/tests/rooms that draws the board; room: the room key, where {kind:title} is the id of the vault item of that kind and title,
-# looked up in the seeded vault at launch; events: control ids sent in order after the room opens, or shell:more and shell:filter for the controls the shell draws itself;
+# looked up in the seeded vault at launch; events: control ids sent in order after the room opens, say:<words> to ask Chat a question, or shell:more and shell:filter for the controls the shell draws itself;
 # world: demo or empty; reach: "launch", or "manual: why" when a launch cannot reach it. Read by mobile/scripts/capture-boards.sh.
 
 [DesignRules]
@@ -147,6 +147,9 @@ reach = "manual: no screen: a design sheet, part or system surface"
 [Welcome]
 reach = "manual: needs an item id, typed text or a staged state"
 
+[WelcomeShort]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [HomeWidgets]
 room = "home"
 world = "demo"
@@ -169,6 +172,9 @@ reach = "manual: no screen: a design sheet, part or system surface"
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
 [BackupBehindFull]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupRestoreSpace]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [BackupDamaged]
@@ -636,12 +642,6 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
-[MoneyRecurring]
-room = "money/recurring"
-world = "demo"
-platforms = ["ios", "android"]
-reach = "launch"
-
 [MoneyBudget]
 reach = "manual: needs an item id, typed text or a staged state"
 
@@ -834,7 +834,10 @@ reach = "manual: secure room: the owner check runs first"
 reach = "manual: secure room: the owner check runs first"
 
 [PhotoEditor]
-reach = "manual: needs an item id or a staged state"
+room = "photos/photo/{photo:The new desk}/edit"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyTransaction]
 room = "money/txn/{txn:Olive Beach}"
@@ -941,6 +944,19 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[PhotosCollectionsEmpty]
+room = "photos/collections"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotosUtilities]
+room = "photos"
+events = ["#header/utilities"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
 [PhotosConnected]
 reach = "manual: needs an item id or a staged state"
 
@@ -991,6 +1007,21 @@ room = "settings"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
+
+[LocationConnection]
+room = "settings/location"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[LocationConnected]
+reach = "manual: enable Location in Connected apps"
+
+[LocationRemove]
+reach = "manual: choose Remove location from a saved item"
+
+[LocationSaved]
+reach = "manual: open Location when saved on a new item"
 
 [ConnectedApps]
 room = "settings/apps"
@@ -1138,6 +1169,9 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [AndroidLocker]
 reach = "manual: secure room: the owner check runs first"
 
+[AndroidLockerFill]
+reach = "manual: the phone's own list, over another app"
+
 [AndroidPeople]
 room = "people"
 world = "demo"
@@ -1179,6 +1213,9 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [AndroidRecoveryKey]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[AndroidOffice]
+reach = "manual: open a stored Word, Excel or PowerPoint file"
 
 [AndroidScanCapture]
 reach = "manual: needs an item id, typed text or a staged state"
@@ -1552,7 +1589,11 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [ChatCards]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:Remind me to pay rent", "live/1/a/confirm", "say:Remind me to bring Ana a card"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatMessageActions]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
@@ -1588,19 +1629,110 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [ChatCardsMore]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:What is due today?", "say:Move them to tomorrow"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatReveal]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [ChatFoundNothing]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:When did I last see the plumber?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatTooLong]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [ChatAnswer]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:When is lunch with Ana?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatSleep]
+room = "chat"
+events = ["say:How did I sleep?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatSleepMonth]
+room = "chat"
+events = ["say:How did I sleep?", "live/1/a/span/month"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatSteps]
+room = "chat"
+events = ["say:How many steps this week?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatSpending]
+room = "chat"
+events = ["say:How much did I spend last month?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatSpendingCategory]
+room = "chat"
+events = ["say:How much did I spend last month?", "live/1/a/button/0"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatItems]
+room = "chat"
+events = ["say:What is due today?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatPhotos]
+room = "chat"
+events = ["say:Show me my photos"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatWhich]
+reach = "manual: needs two people of one name, which the demo vault does not hold"
+
+[ChatWhichPicked]
+reach = "manual: needs two people of one name, which the demo vault does not hold"
+
+[ChatTalk]
+room = "chat"
+events = ["say:What can I cook with rice and lemons?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatCannot]
+room = "chat"
+events = ["say:Did I spend more than last month?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatLooking]
+reach = "manual: needs a slow mock model, and is gone once the answer is here"
+
+[ChatCardsDone]
+room = "chat"
+events = ["say:What is due today?", "say:Move them to tomorrow", "live/2/a/confirm"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatVersions]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
@@ -1615,7 +1747,11 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [ChatNotUnderstood]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:What is the weather like?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [NotifyRefusedRow]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
@@ -1716,6 +1852,9 @@ world = "empty"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[AndroidLockerSetup]
+reach = "manual: Android device without a screen lock"
+
 [LockerFirstCheck]
 reach = "manual: secure room: the owner check runs first"
 
@@ -1748,6 +1887,13 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 
 [PeopleTouch]
 room = "people/touch"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PeopleActivityPicker]
+room = "people/touch"
+events = ["#recent/log"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
@@ -1811,6 +1957,9 @@ reach = "manual: needs an item id or a staged state"
 [PhotosSelectDrag]
 reach = "manual: needs an item id or a staged state"
 
+[PhotosSelectionMenu]
+reach = "manual: needs an item id or a staged state"
+
 [PhotoViewerStrip]
 reach = "manual: needs an item id or a staged state"
 
@@ -1821,6 +1970,9 @@ reach = "manual: needs an item id or a staged state"
 reach = "manual: needs an item id or a staged state"
 
 [PhotosScrolling]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosMonths]
 reach = "manual: needs an item id or a staged state"
 
 [PhotosFew]
@@ -1856,6 +2008,9 @@ reach = "manual: the board is ahead of the app"
 [MoneyNewTransactionDetails]
 reach = "manual: needs a switch turned on, not a tap"
 
+[MoneyNewTransactionCurrency]
+reach = "manual: enter 45.50 in USD, then select an account in JPY"
+
 [MoneyNewTransactionNoAccount]
 room = "money/new"
 world = "empty"
@@ -1874,8 +2029,8 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
-[MoneyImportExport]
-room = "money/import-export"
+[MoneyExport]
+room = "money/export"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
@@ -1924,3 +2079,369 @@ reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell
 
 [CalendarMonthAway]
 reach = "manual: the view menu id does not change the view from a launch"
+
+[NoteRich]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteTextMarks]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteUndo]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteInsert]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteTableEdit]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteTableColumn]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteTableRow]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteTableWide]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteCode]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteListIndent]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteWebLink]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteLinkMenu]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NotePictureMenu]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PhotoEditAdjust]
+room = "photos/photo/{photo:The new desk}/edit"
+events = ["#edit/tool/adjust"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotoEditAuto]
+room = "photos/photo/{photo:The new desk}/edit"
+events = ["#edit/tool/adjust", "#edit/adjust/auto"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotoEditFilters]
+room = "photos/photo/{photo:The new desk}/edit"
+events = ["#edit/tool/filters"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotoEditDraw]
+room = "photos/photo/{photo:The new desk}/edit"
+events = ["#edit/tool/draw"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[VideoEditAdjust]
+room = "photos/photo/{photo:Tram ride}/edit"
+events = ["#edit/tool/adjust"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[VideoEditCrop]
+room = "photos/photo/{photo:Tram ride}/edit"
+events = ["#edit/tool/crop"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[VideoEditFilters]
+room = "photos/photo/{photo:Tram ride}/edit"
+events = ["#edit/tool/filters"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[VideoEditSaving]
+reach = "manual: change a video and tap Save; shown only while it is written"
+
+[VideoTrim]
+room = "photos/photo/{photo:Tram ride}/edit"
+events = ["#edit/tool/trim"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotoLive]
+room = "photos/photo/{photo:Waves at the beach}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocFind]
+room = "docs/doc/{document:Lease agreement}/find"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocHighlight]
+room = "docs/doc/{document:Lease agreement}/mark"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocFill]
+room = "docs/doc/{document:School trip form}/fill"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocSign]
+room = "docs/doc/{document:Lease agreement}/signature"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocSignPlace]
+reach = "manual: needs a signature drawn by hand"
+
+[DocPages]
+room = "docs/doc/{document:Lease agreement}/pages"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocMerge]
+room = "docs/combine/{document:Rent receipts},{document:Form 16 FY2025},{document:Whiteboard}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[LockerFill]
+reach = "manual: the phone's own keyboard, over another app"
+
+[LockerFillPick]
+reach = "manual: over another app, after the owner check"
+
+[LockerFillSave]
+reach = "manual: over another app that offers a new login"
+
+[LockerFillOn]
+room = "settings/locker-fill"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[LockerPasskeyNew]
+reach = "manual: over a website that offers a passkey"
+
+[LockerPasskeyBackup]
+platforms = ["ios"]
+reach = "manual: over a website that offers a passkey, with no gateway paired"
+
+[LockerPasskeyUse]
+reach = "manual: over a website, after the owner check"
+
+[LockerScanCode]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerPhrase]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerPin]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerFiles]
+reach = "manual: secure room: the owner check runs first"
+
+[CalendarDrag]
+reach = "manual: in Calendar's day or 3 days hold an event, then drag it"
+
+[CalendarThree]
+reach = "manual: in Calendar tap View, then choose 3 days"
+
+[CalendarViewThree]
+reach = "manual: in Calendar with 3 days chosen, tap View"
+
+[EventMenuCopy]
+reach = "manual: open an event, then tap More (or hold the event in a list)"
+
+[EventCopy]
+reach = "manual: in an event's More menu choose Duplicate"
+
+[EventAlerts]
+reach = "manual: in an event's editor tap Alerts"
+
+[CalendarAlertDefault]
+reach = "manual: in Calendar's More tap Alerts for new events"
+
+[EventZone]
+reach = "manual: edit an event, open More details, then tap Time zone and search for a city"
+
+[ReminderRepeat]
+reach = "manual: on a reminder tap Repeat, then choose Custom repeat"
+
+[ReminderTyped]
+reach = "manual: in the Inbox tap New reminder and type “Gym every Monday 7am”"
+
+[ReminderSnooze]
+reach = "manual: on a reminder with an alert tap More, then Snooze"
+
+[ReminderAlerts]
+reach = "manual: system surface: with a reminder at a place, arrive there and pull down the notifications"
+
+[RemindersFilters]
+reach = "manual: Reminders, once a filter is saved"
+
+[RemindersFilterNew]
+reach = "manual: on Reminders tap New filter"
+
+[ReminderPlace]
+reach = "manual: in a reminder's editor tap Place, then choose one"
+
+[PersonRelationNew]
+reach = "manual: on a person’s page tap Add relationship, then choose a person and a word"
+
+[PersonPhotoMenu]
+reach = "manual: on a person's page tap their picture"
+
+[PersonPhotoCrop]
+reach = "manual: on a person's page tap their picture, then choose a photo"
+
+[PersonWays]
+room = "person/{person:Ada Lindell}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PeopleBirthdays]
+reach = "manual: in People's More tap Birthdays and turn on Remind me of every birthday"
+
+[MoneyTransferNew]
+reach = "manual: on New transaction choose Transfer"
+
+[MoneyRepeat]
+room = "money/txn/{txn:Rent · Prestige Landlord}/repeat"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyComingUp]
+room = "money/recurring"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyGoals]
+room = "money/goals"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyGoalNew]
+room = "money/goals/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyReport]
+room = "money/report"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyReportCategory]
+room = "money/report/category:food.groceries/INR/3"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyStartBalance]
+room = "money/account/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyLoan]
+room = "money/account/{account:Car loan}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyLoans]
+room = "money/loans"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyLoanTerms]
+room = "money/account/{account:Car loan}/loan"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyLoanPay]
+room = "money/account/{account:Car loan}/loan/pay"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[HealthGym]
+reach = "manual: in Health's More tap Gym, then start a workout"
+
+[HealthExercises]
+reach = "manual: in a running workout tap Add an exercise"
+
+[HealthMedicines]
+reach = "manual: in Health's More tap Medicines, once a medicine is kept"
+
+[HealthMedicineNew]
+reach = "manual: on Medicines tap Add a medicine"
+
+[HealthCycle]
+reach = "manual: in Health's More tap Cycle"
+
+[HealthCycleLog]
+reach = "manual: on Cycle tap a day"
+
+[HealthFood]
+reach = "manual: in Health's More tap Food"
+
+[HealthFoodAdd]
+reach = "manual: on Food tap Add food"
+
+[HealthWater]
+reach = "manual: in Health's More tap Water"
+
+[WidgetMenu]
+reach = "manual: in Reminders open a list and tap More"
+
+[WidgetNew]
+reach = "manual: in a list menu tap Add as widget"
+
+[WidgetPlace]
+reach = "manual: save a widget or open its placement instructions in Settings, Widgets"
+
+[WidgetSmall]
+reach = "manual: place each ready widget from Settings, Widgets on the phone’s Home Screen"
+
+[WidgetMyDay]
+reach = "manual: place My day on the phone’s Home Screen and look at 07:10, 10:40 and 20:40"
+
+[WidgetParts]
+reach = "manual: in Settings, Widgets tap My day"
+
+[WidgetsYours]
+reach = "manual: in Settings tap Widgets"
+
+[WidgetHome]
+reach = "manual: on the phone’s Home Screen place Next up, a list, water, a birthday and On this day"
+
+[WidgetAnyHome]
+reach = "manual: place a countdown, then change its color, the phone’s icons, text size and language"

@@ -1,7 +1,6 @@
 package org.centraid.android.room.chat
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,13 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,14 +48,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import centraid.core.v1.RoomChatMessage
 import centraid.core.v1.RoomChatStarter
 import centraid.core.v1.RoomChatThread
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.rememberLargestText
 import org.centraid.android.kit.rememberReducedMotion
+import org.centraid.android.kit.kitBorderedCard
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -69,6 +71,8 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modifier = Modifier, latestLift: Dp = 0.dp) {
     val body = chatBody(thread)
+    val questionKey = thread.messages.lastOrNull { it.mine }?.key
+    var seenQuestion by remember { mutableStateOf(questionKey) }
     if (ChatBody.MESSAGES !in body) {
         ChatEmptyCanvas(thread, body, env, modifier)
         return
@@ -81,24 +85,25 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
     val lastQuestion = messages.indexOfLast { it.mine }
     val head = if (lastQuestion > 0) messages.subList(0, lastQuestion) else emptyList()
     val tail = if (lastQuestion >= 0) messages.subList(lastQuestion, messages.size) else messages
-    val questionKey = messages.getOrNull(lastQuestion)?.key
     val last = messages.last()
     var viewportPx by remember { mutableIntStateOf(0) }
     var tailPx by remember { mutableIntStateOf(0) }
     var tailTop by remember { mutableIntStateOf(0) }
+    var tailKey by remember { mutableStateOf<String?>(null) }
     var pinned by remember { mutableStateOf(false) }
     var following by remember { mutableStateOf(true) }
-    var seenQuestion by remember { mutableStateOf(questionKey) }
+    var placing by remember { mutableStateOf(false) }
     var seenFirst by remember { mutableStateOf(messages.first().key) }
     var seenHeight by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
+        if (questionKey != seenQuestion) return@LaunchedEffect
         snapshotFlow { scroll.maxValue }.first { it > 0 }
-        scroll.scrollTo(scroll.maxValue)
+        if (!pinned) scroll.scrollTo(scroll.maxValue)
     }
     LaunchedEffect(scroll) {
         snapshotFlow { scroll.value }.collect { value ->
-            if (scroll.isScrollInProgress) following = value >= scroll.maxValue - AT_BOTTOM_PX
+            if (scroll.isScrollInProgress && !placing) following = value >= scroll.maxValue - AT_BOTTOM_PX
         }
     }
     LaunchedEffect(questionKey) {
@@ -106,9 +111,13 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
         seenQuestion = questionKey
         pinned = true
         following = false
-        snapshotFlow { scroll.maxValue >= tailTop && tailPx > 0 }.first { it }
-        if (reduced) scroll.scrollTo(tailTop) else scroll.animateScrollTo(tailTop)
-        following = false
+        snapshotFlow { tailKey == questionKey && scroll.maxValue >= tailTop }.first { it }
+        placing = true
+        try {
+            if (reduced) scroll.scrollTo(tailTop) else scroll.animateScrollTo(tailTop)
+        } finally {
+            placing = false
+        }
     }
     LaunchedEffect(last.text.length, last.streaming) {
         if (last.streaming && following && !scroll.isScrollInProgress) scroll.scrollTo(scroll.maxValue)
@@ -121,39 +130,43 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
         seenHeight = scroll.maxValue
         seenFirst = first
     }
-    val awayFromBottom by remember { derivedStateOf { tailTop + tailPx - (scroll.value + viewportPx) > AT_BOTTOM_PX * 4 } }
-    val spacer = if (pinned) with(density) { (viewportPx - tailPx).coerceAtLeast(0).toDp() } else 0.dp
+    val farBelow by remember { derivedStateOf { offersLatest(hidden = tailTop + tailPx - (scroll.value + viewportPx), viewport = viewportPx) } }
+    val spacer = if (pinned) with(density) { (viewportPx - tailPx - 2 * EDGE.roundToPx()).coerceAtLeast(0).toDp() } else 0.dp
 
     Box(modifier.fillMaxSize().onSizeChanged { viewportPx = it.height }) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
+            Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = KitGeometry.GUTTER, vertical = EDGE),
         ) {
-            thread.earlier?.let { ChatChips(listOf(it), env.onTap, Modifier.padding(bottom = 12.dp)) }
+            thread.earlier?.let { ChatButtons(listOf(it), env.onTap, Modifier.padding(bottom = 16.dp)) }
             if (head.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(20.dp)) { head.forEach { ChatMessageView(it, env) } }
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { ChatMessages(head, env) }
             }
             Column(
                 Modifier
-                    .padding(top = if (head.isNotEmpty()) 20.dp else 0.dp)
+                    .padding(top = if (head.isNotEmpty()) 16.dp else 0.dp)
                     .onSizeChanged { tailPx = it.height }
-                    .onGloballyPositioned { tailTop = it.positionInParent().y.toInt() },
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) { tail.forEach { ChatMessageView(it, env) } }
+                    .onGloballyPositioned {
+                        tailTop = it.positionInParent().y.toInt()
+                        tailKey = questionKey
+                    },
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) { ChatMessages(tail, env) }
             Spacer(Modifier.height(spacer))
         }
-        if (awayFromBottom && thread.latest_label.isNotEmpty()) {
+        if (farBelow && thread.latest_label.isNotEmpty()) {
+            val press = rememberInsetPress()
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 4.dp + latestLift)
                     .size(CHAT_TARGET)
-                    .clickable(role = Role.Button) { scope.launch { scroll.animateScrollTo(scroll.maxValue) } }
+                    .then(press.button { scope.launch { scroll.animateScrollTo(scroll.maxValue) } })
                     .semantics { contentDescription = thread.latest_label }
                     .testTag("chat-latest"),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(Surface.card).border(1.dp, Surface.border, CircleShape),
+                    Modifier.size(40.dp).kitBorderedCard(CircleShape).then(press.face()),
                     contentAlignment = Alignment.Center,
                 ) { CentraidIcon(iconKey = "ArrowDown", tint = Surface.ink, size = 18.dp) }
             }
@@ -161,7 +174,16 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
     }
 }
 
+@Composable
+private fun ChatMessages(messages: List<RoomChatMessage>, env: ChatEnv) = messages.forEach { message ->
+    key(message.key) { ChatMessageView(remember(message) { message }, env) }
+}
+
 private const val AT_BOTTOM_PX = 16
+private val EDGE = 8.dp
+
+/** The key to the latest covers the page, so it stands only over more than a third of a page unread. */
+internal fun offersLatest(hidden: Int, viewport: Int): Boolean = viewport > 0 && hidden * 3 > viewport
 
 @Composable
 private fun ChatEmptyCanvas(thread: RoomChatThread, body: List<ChatBody>, env: ChatEnv, modifier: Modifier) {
@@ -225,9 +247,7 @@ private fun ChatStarterCard(starter: RoomChatStarter, onTap: (String) -> Unit, m
     Column(
         modifier
             .alpha(if (live) 1f else 0.45f)
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, Surface.line, RoundedCornerShape(16.dp))
-            .background(Surface.card)
+            .kitBorderedCard(borderColor = Surface.line)
             .heightIn(min = CHAT_TARGET)
             .then(if (live) Modifier.clickable(role = Role.Button) { onTap(starter.selector_id) }.testTag(starter.selector_id) else Modifier)
             .padding(12.dp),

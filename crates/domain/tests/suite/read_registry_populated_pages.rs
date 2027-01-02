@@ -122,7 +122,7 @@ fn seed_scoped_page_boundaries(
     people_list: &str,
     task_list: &str,
     album: &str,
-) {
+) -> Vec<String> {
     // Exercise list-specific keysets beyond one page, not just broad library reads. The document
     // rows use the same valid schema-level setup as the year-three corpus; the test measures
     // read pagination and does not claim to exercise content-store writes.
@@ -158,20 +158,21 @@ fn seed_scoped_page_boundaries(
     tx.commit().expect("commit scoped document fixture rows");
 
     let mut scoped_notes = Vec::new();
+    let mut bills = Vec::new();
     for index in 0..55 {
         let note = world.made(
-            "note.create",
+            "note.add",
             json!({ "title": format!("Scoped note {index:02}"),
-                    "body": "bounded audit note", "notebook_id": notebook }),
+                    "body": "bounded audit note", "parent_id": notebook }),
         );
         world.ok("tag.add", json!({ "id": note, "label": "audit-pages" }));
         scoped_notes.push(note);
 
-        world.made(
+        bills.push(world.made(
             "task.add",
             json!({ "title": format!("Scoped list task {index:02}"),
                     "parent_id": task_list }),
-        );
+        ));
     }
 
     let people = world
@@ -215,6 +216,64 @@ fn seed_scoped_page_boundaries(
             json!({ "from": album, "rel": "contains", "to": photo }),
         );
     }
+    bills
+}
+
+// Bind each detail read to a live parent after the audit has trashed part of the corpus.
+fn seed_health_rows(world: &World) {
+    world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-10T11:00:00Z","ends":"2026-06-10T12:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"reps":8,"done":true}]}]}));
+    world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-15T11:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"done":false}]}]}));
+    world.ok("medicine.add",json!({"id":world.vault.ids().next(),"title":"Audit tablets","plan":{"starts_on":"2026-01-01","dose":"1 tablet","rule":"FREQ=DAILY","times":["08:00"]}}));
+    world.ok("cycle_day.add",json!({"id":world.vault.ids().next(),"day":"2026-06-15","bleeding":"light","note":"Audit marker"}));
+    for day in ["2026-06-14", "2026-06-15"] {
+        world.ok("food_entry.add", json!({"id":world.vault.ids().next(),"day":day,"meal":"lunch","title":"Audit rice","amount":"1 bowl","kcal":200}));
+    }
+    world.ok("water.add", json!({"id":world.vault.ids().next(),"at":"2026-06-15T11:00:00Z","offset_min":0,"size":"glass"}));
+}
+
+fn seed_detail_rows(world: &World) {
+    let person = id_for(world, "person");
+    let document = id_for(world, "document");
+    let note = id_for(world, "note");
+    let task = id_for(world, "task");
+    world.ok(
+        "edge.add",
+        json!({"from":person,"rel":"attached","to":document}),
+    );
+    world.ok(
+        "edge.add",
+        json!({"from":document,"rel":"about","to":person}),
+    );
+    world.ok(
+        "person.add_relationship",
+        json!({"id":person,"name":"Audit colleague","kind":"report"}),
+    );
+    world.ok("tag.add", json!({"id":task,"label":"Audit checklist"}));
+    world.ok("task.add", json!({"parent_id":task,"title":"Audit child"}));
+    world.ok("note.edit", json!({"id":note,"body":"Audit revision"}));
+    // This read-only corpus has no file store. Reuse its registered document blob
+    // and cross a page boundary with tied positions to test the asset ID cursor.
+    let conn = Connection::open(world.vault.path()).expect("open asset fixture writer");
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .expect("foreign keys");
+    let note_id = centraid_vault::id::parse_id_bytes(&note).expect("note id");
+    let tx = conn.unchecked_transaction().expect("asset fixture");
+    for index in 0..55 {
+        let id = format!("03000000-0000-7000-8000-{index:012x}");
+        let id = centraid_vault::id::parse_id_bytes(&id).expect("asset id");
+        tx.execute(
+            "INSERT INTO note_asset (id, note_id, blob, name, media_type, position)
+             VALUES (?1, ?2, ?3, ?4, 'application/pdf', 1)",
+            rusqlite::params![
+                id.as_slice(),
+                note_id.as_slice(),
+                [0xaa_u8; 32].as_slice(),
+                format!("Audit {index}.pdf")
+            ],
+        )
+        .expect("note attachment");
+    }
+    tx.commit().expect("commit note attachments");
 }
 
 fn parameter_value(
@@ -231,7 +290,7 @@ fn parameter_value(
                 "from_day" => "2026-03-01",
                 "to_day" => "2026-06-30",
                 "prev" => "2026-06-14",
-                "next" => "2026-06-16",
+                "next" | "tomorrow" => "2026-06-16",
                 _ => "2026-06-15",
             }
             .to_owned(),
@@ -277,7 +336,18 @@ fn parameter_value(
                 "place" => Some("place"),
                 "tag" => Some("tag"),
                 "source" | "destination" | "category" => Some("category"),
+                "id" if decl.name == "money.goal_entries" => Some("goal"),
                 "id" if decl.name == "photos.photo_albums" => Some("photo"),
+                "id" if matches!(
+                    decl.name,
+                    "notes.note_tags" | "notes.assets" | "entity.earlier_versions"
+                ) =>
+                {
+                    Some("note")
+                }
+                "id" if decl.name == "entity.people_on" => Some("document"),
+                "id" if decl.name == "entity.attachments" => Some("person"),
+                "id" if decl.name == "locker.item_tags" => Some("locker_item"),
                 _ => None,
             };
             if name == "person"
@@ -356,18 +426,46 @@ fn parameter_value(
         {
             Bound::Text(id_for(world, "account"))
         }
+        ParamTy::OptId
+            if name == "h1"
+                && matches!(
+                    decl.name,
+                    "reminders.task_marks" | "reminders.list_subtasks"
+                ) =>
+        {
+            Bound::Text(id_for(world, "task"))
+        }
+        ParamTy::OptId if name == "h1" && decl.name == "reminder_filters.picks" => {
+            Bound::Text(id_for(world, "task_filter"))
+        }
+        ParamTy::OptId if decl.name == "money.report_category" && name == "category" => {
+            Bound::Text(id_for(world, "category"))
+        }
+        ParamTy::OptId if decl.name == "photos.selection_people" && name == "i0" => {
+            Bound::Text(id_at(world, "photo", 1))
+        }
+        ParamTy::OptId if decl.name == "photos.selection_people" && name == "i1" => {
+            Bound::Text(id_at(world, "photo", 2))
+        }
         ParamTy::OptId => Bound::Text(String::new()),
+        ParamTy::Ids => Bound::Blob(Vec::new()),
         ParamTy::Text => {
             let value = match name {
-                "now_text" => "2026-06-15T12:00:00.000Z".to_owned(),
+                "day_end" => "2026-06-16T00:00:00.000Z".to_owned(),
+                "now_text" => "2026-06-15T12:00".to_owned(),
+                "now_utc" => "2026-06-15T12:00:00.000Z".to_owned(),
+                "month" => "2026-06".to_owned(),
+                "currency" => "USD".to_owned(),
                 "kind" if decl.name.contains("container_matches") => "folder".to_owned(),
                 "kind" if decl.name == "entity.in_home" => "document".to_owned(),
                 "kind" if decl.name == "tags.wearers" => "note".to_owned(),
                 "kind" if decl.name.contains("containers_by_kind") => "folder".to_owned(),
                 "member" => "document".to_owned(),
+                "rel" if decl.name == "entity.people_on" => "about".to_owned(),
                 "kind" if decl.name == "people.labels" => "touch_kind".to_owned(),
                 "kind" if decl.name.starts_with("locker.") => "login".to_owned(),
                 "kind" => "person".to_owned(),
+                "query" if decl.name.starts_with("health.") => "audit".to_owned(),
                 "query" if decl.name.starts_with("notes.") => "year-three".to_owned(),
                 "query" if decl.name.contains("container_matches") => "audit".to_owned(),
                 "query" => "Person".to_owned(),
@@ -397,6 +495,7 @@ fn parameter_value(
                         )?)
                     })
                     .expect("a seeded Locker type"),
+                "source" if decl.name == "widgets.choices" => "note".to_owned(),
                 "system" => "files".to_owned(),
                 "metric" => ids.reading_metric.clone(),
                 "low" | "from_day" => "2020-01-01".to_owned(),
@@ -410,6 +509,7 @@ fn parameter_value(
                 "ref" if decl.name == "entity.calendar_source_ids" => "audit-calendar".to_owned(),
                 "ref" => "camera-roll".to_owned(),
                 "account_id" | "category_id" => String::new(),
+                "d1" => "any".to_owned(),
                 _ => String::new(),
             };
             Bound::Text(value)
@@ -426,6 +526,9 @@ fn args_for(world: &World, ids: &common::Year3Ids, decl: &ReadDecl) -> (Args, Ve
             Bound::Text(text) => args.text(parameter.name, text.clone()),
             Bound::Int(number) => args.int(parameter.name, *number),
             Bound::RealBits(bits) => args.real(parameter.name, f64::from_bits(*bits)),
+            Bound::Blob(_) if parameter.ty == centraid_domain::read::ParamTy::Ids => {
+                args.ids(parameter.name, &[])
+            }
             Bound::Blob(bytes) => args.text(
                 parameter.name,
                 centraid_vault::id::format_label_id_bytes(bytes).expect("blob id"),
@@ -555,27 +658,41 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     // The year-three corpus has hot rows for each app but intentionally omits empty user-owned
     // containers. Add a small set of real containers so scoped reads exercise their joins too.
     let folder = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Audit folder" }),
     );
     let notebook = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "notebook", "title": "Audit notebook" }),
     );
     let people_list = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "list", "title": "Audit list" }),
     );
     let task_list = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Audit tasks" }),
     );
     let album = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Audit photos" }),
     );
+    world.ok(
+        "task_filter.add",
+        json!({ "title": "Audit filter", "lists": [task_list] }),
+    );
+    for n in 0..51 {
+        let id = world.made(
+            "widget.add",
+            json!({"title":format!("Glass {n}"),"recipe":{"size":"small","layout":"single","look":"own","parts":[{"source":"water"}]}}),
+        );
+        if n == 0 {
+            world.ok("entity.trash", json!({"id":id}));
+        }
+    }
     let ids = world.seed_year3();
-    seed_scoped_page_boundaries(&world, &folder, &notebook, &people_list, &task_list, &album);
+    let mut bills =
+        seed_scoped_page_boundaries(&world, &folder, &notebook, &people_list, &task_list, &album);
     let person = ids.first_person.clone();
     world.ok("person.edit", json!({ "id": person, "cadence_days": 30 }));
     let document = id_for(&world, "document");
@@ -597,7 +714,10 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
 
     // Give scoped/filtered reads concrete rows from each relevant family. All commands are the
     // same registered production commands exercised by the app; no SQL-only fake row is used.
-    world.ok("entity.move", json!({ "id": document, "parent": folder }));
+    world.ok(
+        "entity.move",
+        json!({ "id": document, "parent_id": folder }),
+    );
     world.ok("flag.set", json!({ "id": document, "flag": "starred" }));
     world.ok("flag.set", json!({ "id": photo, "flag": "starred" }));
     // An archived photo leaves the Starred shelf, so the shelf gets a photo of its own.
@@ -607,13 +727,16 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     );
     world.ok("flag.set", json!({ "id": photo, "flag": "archived" }));
     world.ok("flag.set", json!({ "id": locker_item, "flag": "starred" }));
-    world.ok("locker.mark_used", json!({ "item_id": locker_item }));
+    world.ok("locker.mark_used", json!({ "id": locker_item }));
     world.ok(
         "edge.add",
         json!({ "from": album, "rel": "contains", "to": photo }),
     );
-    let place = world.made("place.add", json!({ "title": "Audit place" }));
-    world.ok("photo.set_place", json!({ "id": photo, "place_id": place }));
+    let place = world.made(
+        "place.add",
+        json!({ "title": "Audit place", "lat": 12.97, "lon": 77.59 }),
+    );
+    world.ok("photo.edit", json!({ "id": photo, "place_id": place }));
     world.ok(
         "edge.add",
         json!({ "from": people_list, "rel": "contains", "to": person }),
@@ -631,11 +754,11 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "from": workout, "rel": "with", "to": person }),
     );
     let body_note = world.made(
-        "note.create",
+        "note.add",
         json!({
             "title": "",
             "body": "Year-three body-only audit note",
-            "notebook_id": notebook,
+            "parent_id": notebook,
             "journal_on": "2026-06-15"
         }),
     );
@@ -660,24 +783,25 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "title": "Audit completed task", "due":"2026-05-12" }),
     );
     world.ok("task.complete", json!({ "id": done_task }));
+    bills.push(done_task);
     let done_in_list = world.made(
         "task.add",
         json!({ "title": "Audit completed list task", "parent_id": task_list }),
     );
     world.ok("task.complete", json!({ "id": done_in_list }));
     let timed_event = world.made(
-        "event.propose",
+        "event.add",
         json!({ "title": "Audit recurring event", "starts": "2026-06-15T10:00",
                 "ends": "2026-06-15T10:30", "timing": "floating", "rule": "FREQ=WEEKLY",
                 "guests": [{ "person_id": person }] }),
     );
     let spanning_event = world.made(
-        "event.propose",
+        "event.add",
         json!({ "title": "Audit spanning event", "starts": "2026-06-10",
                 "ends": "2026-06-18", "timing": "all-day" }),
     );
     world.made(
-        "event.propose",
+        "event.add",
         json!({ "title": "Audit overnight event", "starts": "2026-06-14T22:00",
                 "ends": "2026-06-15T02:00", "timing": "floating" }),
     );
@@ -690,16 +814,27 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "person.add_date",
         json!({ "id": person, "kind": "anniversary", "date": "06-15", "reminders": [1440] }),
     );
+    world.ok(
+        "person.add_date",
+        json!({ "id": person, "kind": "other", "date": "--02-29" }),
+    );
+    world.made("person.add", json!({ "title": "Person 0000" }));
     let trashed_event = id_for(&world, "event");
     world.ok("entity.trash", json!({ "id": trashed_event }));
+    world.ok(
+        "txn.add_repeat",
+        json!({"id":world.vault.ids().next(),"account_id":account,
+            "term":{"mode":"ask","starts_on":"2026-03-17","rrule":"FREQ=MONTHLY",
+                    "payment":{"title":"Rent","amount": "1200.00", "flow": "out"}}}),
+    );
     let txn = world.made(
         "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-15",
-                "amount_minor": -500, "title": "Audit category line" }),
+                "amount": "5.00", "flow": "out", "title": "Audit category line" }),
     );
     world.ok(
         "txn.split",
-        json!({ "id": txn, "parts": [{ "category_id": category, "amount_minor": -500 }] }),
+        json!({ "id": txn, "splits": [{ "category_id": category, "amount": "5.00", "flow": "out"}] }),
     );
     world.ok(
         "edge.add",
@@ -718,12 +853,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     let transfer_out = world.made(
         "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-14",
-                "amount_minor": -200, "title": "Audit transfer out" }),
+                "amount": "2.00", "flow": "out", "title": "Audit transfer out" }),
     );
     let transfer_in = world.made(
         "txn.add",
         json!({ "account_id": second_account, "posted_on": "2026-06-14",
-                "amount_minor": 200, "title": "Audit transfer in" }),
+                "amount": "2.00", "flow": "in", "title": "Audit transfer in" }),
     );
     world.ok(
         "txn.link_transfer",
@@ -742,7 +877,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     world.made(
         "txn.add",
         json!({ "account_id": if owner == account { &second_account } else { &account },
-                "posted_on": "2026-06-14", "amount_minor": -minor, "title": "Audit other side" }),
+                "posted_on": "2026-06-14", "amount": centraid_vault::commands::money::magnitude(-minor, "USD"), "flow": centraid_vault::commands::money::flow(-minor), "title": "Audit other side" }),
     );
     let audit_thread = ids.first_thread.clone();
     world.ok("entity.trash", json!({ "id": audit_thread }));
@@ -758,7 +893,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         world.ok("entity.trash", json!({ "id": id_at(&world, kind, offset) }));
     }
     let journal = world.made(
-        "note.create",
+        "note.add",
         json!({ "title": "Audit journal", "body": "Journal title audit",
                 "journal_on": "2026-06-15" }),
     );
@@ -770,7 +905,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         world.ok(
             "budget.set",
             json!({ "month": "2026-06", "category_id": category_id,
-                    "amount_minor": 1000 }),
+                    "amount": "10.00"}),
         );
     }
     let statement_records = [
@@ -788,7 +923,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "fields": {
                     "title": title,
                     "posted_on": posted_on,
-                    "amount_minor": amount_minor,
+                    "amount": centraid_vault::commands::money::magnitude(*amount_minor, "USD"), "flow": centraid_vault::commands::money::flow(*amount_minor),
                     "line": { "memo": "Audit fixture", "imported_from": "csv" }
                 }
             })
@@ -803,16 +938,22 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "account.add",
         json!({ "title": "Audit current", "type": "checking", "currency": "USD" }),
     );
+    world.made(
+        "account.add",
+        json!({ "title": "Audit loan", "type": "loan", "currency": "USD" }),
+    );
     world.ok(
         "follow.statement",
         json!({ "origin": { "ref": current, "label": "Audit current", "fills": current },
                 "records": [{ "external_id": "audit-current", "fields": {
-                    "title": "Audit current", "posted_on": "2026-06-14", "amount_minor": -700 } }] }),
+                    "title": "Audit current", "posted_on": "2026-06-14", "amount": "7.00", "flow": "out"} }] }),
     );
+    let goal = world.made("goal.add",json!({"id":world.vault.ids().next(),"parent_id":current,"title":"Family trip","currency":"USD","target": "240.00","starting": "5.00"}));
+    world.ok("goal.record",json!({"id":goal,"entry_id":world.vault.ids().next(),"amount": "15.00", "flow": "in","day":"2026-06-11"}));
     let match_hand = world.made(
         "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-15",
-                "amount_minor": -500, "title": "Audit match" }),
+                "amount": "5.00", "flow": "out", "title": "Audit match" }),
     );
     let match_statement = world
         .vault
@@ -850,13 +991,13 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     }
     for index in 0..55 {
         let note = world.made(
-            "note.create",
+            "note.add",
             json!({ "title": format!("Audit tied {index:02}"), "body": format!("[[{named}]]") }),
         );
         world.ok("link.add", json!({ "a": someone, "b": note }));
         world.made(
-            "container.create",
-            json!({ "kind": "folder", "id": format!("ff000000-0000-7000-8000-{index:012x}"), "title": format!("Audit shelf {index:02}"), "parent": shelf }),
+            "container.add",
+            json!({ "kind": "folder", "id": format!("ff000000-0000-7000-8000-{index:012x}"), "title": format!("Audit shelf {index:02}"), "parent_id": shelf }),
         );
         world.ok(
             "task_list.section_add",
@@ -868,7 +1009,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .map(|offset| id_at(&world, "person", offset))
         .collect();
     let catch_up = world.made(
-        "touch.log",
+        "touch.add",
         json!({ "people": participants, "kind": "Met up", "starts": "2026-06-14T10:00:00Z" }),
     );
     assert!(!catch_up.is_empty());
@@ -877,22 +1018,22 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     let trashed_txn = world.made(
         "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-20",
-                "amount_minor": -17, "title": "Audit trashed transaction" }),
+                "amount": "0.17", "flow": "out", "title": "Audit trashed transaction" }),
     );
     world.ok("entity.trash", json!({ "id": trashed_txn }));
     let trashed_reading = world.made(
-        "reading.add",
+        "measurement.add",
         json!({ "metric": "weight_kg", "at": "2026-06-20T08:00:00.000Z", "value": 61.0 }),
     );
     world.ok("entity.trash", json!({ "id": trashed_reading }));
     let trashed_shelf = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Audit trashed shelf" }),
     );
     for index in 0..55 {
         world.made(
-            "container.create",
-            json!({ "kind": "folder", "title": format!("Audit trashed {index:02}"), "parent": trashed_shelf }),
+            "container.add",
+            json!({ "kind": "folder", "title": format!("Audit trashed {index:02}"), "parent_id": trashed_shelf }),
         );
     }
     world.ok("entity.trash", json!({ "id": trashed_shelf }));
@@ -1020,7 +1161,28 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         )
         .expect("seed a camera roll source the phone no longer holds");
     drop(fixture_db);
+    seed_detail_rows(&world);
+    seed_health_rows(&world);
+    world.ok(
+        "task.add",
+        json!({ "title": "Plan today for tomorrow", "scheduled_on": "2026-06-15", "due": "2026-06-16" }),
+    );
     assert!(!timed_event.is_empty());
+    world.ok("tag.add", json!({ "ids": bills, "label": "bill" }));
+    let selected = [id_at(&world, "photo", 1), id_at(&world, "photo", 2)];
+    for (index, person) in participants.iter().enumerate() {
+        world.ok(
+            "edge.add",
+            json!({ "from": selected[index % 2], "rel": "depicts", "to": person }),
+        );
+    }
+    let tagged_note = id_for(&world, "note");
+    for index in 0..55 {
+        world.ok(
+            "tag.add",
+            json!({ "ids": [tagged_note, locker_item], "label": format!("Audit label {index:02}") }),
+        );
+    }
     let reader = world.reader();
     let path = world.vault.path();
     let connection = Connection::open_with_flags(
@@ -1044,6 +1206,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             .unwrap_or_else(|error| panic!("reference {}: {error}", decl.name));
         let read = centraid_domain::read::read(*decl, cell_values);
         let rows = walk_rows(&reader, &read, &args, &reference);
+        if matches!(
+            decl.name,
+            "photos.selection_people" | "reminders.open_bills"
+        ) {
+            assert_eq!(rows.len(), 55, "{} fixture membership", decl.name);
+        }
         if rows.is_empty() {
             empty_reads.push(decl.name);
         }
@@ -1093,35 +1261,137 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "health.workouts_in_range",
                 "health.readings_by_metric",
                 "health.latest_reading",
+                "locker.item_tags",
                 "money.txn_activity",
                 "money.txn_activity_filtered",
                 "money.txn_by_category",
                 "money.category_amounts",
+                "money.report_category",
                 "notes.list",
                 "notes.newest_own",
                 "notes.list_by_title",
                 "notes.in_notebook",
+                "notes.assets",
+                "notes.tags",
+                "notes.note_tags",
                 "notes.about_kind",
                 "people.roster",
                 "people.derived_contacts",
+                "people.birthdays",
                 "people.recent_touches",
                 "people.touch_by_id",
                 "people.contact_points",
                 "people.list_members",
                 "people.picks",
                 "people.with_notes",
+                "photos.selection_people",
                 "photos.library",
                 "photos.library_grid",
+                "photos.library_window",
                 "photos.by_taken",
                 "photos.taken_between",
+                "reminder_filters.by_date",
+                "reminder_filters.by_priority",
+                "reminder_filters.by_name",
+                "reminders.open_bills",
                 "reminders.open_undated",
                 "reminders.inbox",
                 "reminders.in_list",
                 "reminders.sections",
                 "shared.trashed_with",
+                "widgets.saved",
+                "widgets.choices",
             ],
         "expected the known high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
+}
+
+#[test]
+fn library_windows_seek_from_the_nearer_end_only_with_a_current_count() {
+    use centraid_domain::read::door::run_on;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    };
+
+    let world = World::new("photo-windows");
+    world.made("note.add", json!({"title":"With an attachment"}));
+    let mut db = Connection::open(world.vault.path()).expect("fixture");
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         INSERT INTO blob(hash,size) VALUES(zeroblob(32),1);
+         WITH RECURSIVE photos(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM photos WHERE n<4000)
+         INSERT INTO entity(id,kind,title,created_at,updated_at)
+           SELECT CAST(printf('%016d',n) AS BLOB),'photo','Tied',1,1 FROM photos;
+         INSERT INTO photo(id,blob,media_type,form,taken_at,effective_at)
+           SELECT id,zeroblob(32),'image/jpeg','photo',1,1 FROM entity WHERE kind='photo';",
+    )
+    .expect("tied photos");
+    let reader = world.reader();
+    let tally = || {
+        let stamp = reader
+            .run(&photos::STAMP, &Args::new())
+            .expect("stamp")
+            .rows
+            .remove(0);
+        let count = reader
+            .run(&photos::LIBRARY_COUNT, &Args::new())
+            .expect("count")
+            .rows
+            .remove(0);
+        (stamp, count)
+    };
+    let old = tally();
+    db.execute_batch(
+        "UPDATE entity SET parent_id=(SELECT id FROM note LIMIT 1), parent_kind='note'
+           WHERE id=CAST('0000000000000002' AS BLOB);
+         UPDATE entity SET archived_at=1 WHERE id=CAST('0000000000000003' AS BLOB);",
+    )
+    .expect("hide an attachment and an archived photo");
+    let rows = run_on(&db, &photos::LIBRARY_GRID, &Args::new()).expect("top");
+    world.ok("entity.trash", json!({"id": rows.rows[0].id}));
+    let current = tally();
+    let (ids, _) = walk_ids(&reader, &photos::LIBRARY_GRID, Args::new(), 3997, |p| {
+        p.id.clone()
+    });
+    let width = photos::LIBRARY_WINDOW.decl.bound;
+    let steps = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&steps);
+    db.progress_handler(
+        100,
+        Some(move || {
+            counter.fetch_add(1, Relaxed);
+            false
+        }),
+    )
+    .expect("count work");
+    let window = |start: usize, hint| {
+        steps.store(0, Relaxed);
+        let page = run_on(
+            &db,
+            &photos::LIBRARY_WINDOW,
+            &photos::window_args(start, hint),
+        )
+        .expect("window");
+        assert_eq!(
+            page.rows
+                .into_iter()
+                .map(|tile| tile.id)
+                .collect::<Vec<_>>(),
+            ids[start..(start + width).min(ids.len())]
+        );
+        steps.load(Relaxed)
+    };
+    let tail = ids.len() - width;
+    for start in [0, ids.len() / 2, tail, ids.len() - 1, ids.len()] {
+        window(start, Some(&current));
+        window(start, Some(&old));
+    }
+    let mut other = old.clone();
+    other.0.writes = current.0.writes;
+    other.0.owner.clone_from(&ids[0]);
+    window(tail, Some(&other));
+    assert!(window(tail, Some(&current)) * 2 < window(tail, None));
 }
 
 #[test]
@@ -1160,6 +1430,26 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     );
     assert_eq!(photo_rows.len(), shape.photos);
     assert!(photo_pages > 1);
+
+    let window = photos::LIBRARY_WINDOW.decl.bound;
+    for offset in [
+        0,
+        1,
+        window / 2,
+        window,
+        photo_rows.len() / 2,
+        photo_rows.len() - 1,
+        photo_rows.len(),
+    ] {
+        let start = offset.min(photo_rows.len());
+        let page = reader
+            .run(&photos::LIBRARY_WINDOW, &photos::window_args(start, None))
+            .expect("window at known rank");
+        assert_eq!(
+            page.rows.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+            photo_rows[start..(start + window).min(photo_rows.len())]
+        );
+    }
 
     // This corpus gives every photo the same timestamp. The id breaks every tie.
     let at = photo_rows.len() / 2;

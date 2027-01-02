@@ -11,6 +11,7 @@ import android.provider.OpenableColumns
 import android.provider.ContactsContract
 import android.provider.CalendarContract
 import org.centraid.android.kit.PhoneOrigins
+import org.centraid.android.kit.effectAttempt
 import org.centraid.design.KitWords
 import centraid.core.v1.ShellCalendarKnown
 import centraid.core.v1.ShellStoreRead
@@ -72,29 +73,37 @@ internal object FollowReaders {
         ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE,
     )
 
-    suspend fun files(context: Context, core: CentraidCore, read: ShellStoreRead, refs: List<String>): String = withContext(Dispatchers.IO) {
-        require(read.folder_cursors.size <= 1) { "Core must select one current-vault folder cursor per read" }
-        require(read.ask_permission || refs.isEmpty() || read.folder_cursors.isNotEmpty()) {
-            "Core did not select a current-vault folder cursor"
-        }
-        // While asking, `refs` is the folder just picked: it is read beside the one core selected.
-        val cursors = if (read.ask_permission) {
-            read.folder_cursors + refs.filterNot { picked -> read.folder_cursors.any { it.ref == picked } }
-                .map { ShellFolderCursor(ref = it) }
+    suspend fun files(
+        context: Context,
+        core: CentraidCore,
+        read: ShellStoreRead,
+        refs: List<String>,
+        previousRef: String? = null,
+    ): String = withContext(Dispatchers.IO) {
+        val cursor = if (read.ask_permission) {
+            val picked = refs.single()
+            require(read.folder_cursors.isEmpty() && picked !in read.folder_refs)
+            ShellFolderCursor(ref = picked)
         } else {
-            read.folder_cursors
+            require(previousRef == null)
+            read.folder_cursors.single().also { require(it.ref in refs) }
         }
-        val snapshots = JSONArray()
-        for (cursor in cursors) {
-            val ref = cursor.ref
-            require(read.ask_permission || ref in refs) { "Core selected a folder outside this vault's active refs" }
-            val tree = FollowFolderGrants.resolve(core, ref) ?: error("the folder grant is unavailable")
-            snapshots.put(fileSnapshot(context, core, tree, cursor))
-        }
-        JSONObject().put("snapshots", snapshots).toString()
+        val ref = cursor.ref
+        val tree = FollowFolderGrants.resolve(core, ref) ?: error("the folder grant is unavailable")
+        fun shared() = context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
+        require(shared()) { "the folder is no longer shared" }
+        val snapshot = fileSnapshot(context, core, tree, cursor, previousRef)
+        require(shared()) { "the folder was disconnected during the read" }
+        JSONObject().put("snapshots", JSONArray().put(snapshot)).toString()
     }
 
-    private suspend fun fileSnapshot(context: Context, core: CentraidCore, tree: Uri, request: ShellFolderCursor): JSONObject {
+    private suspend fun fileSnapshot(
+        context: Context,
+        core: CentraidCore,
+        tree: Uri,
+        request: ShellFolderCursor,
+        previousRef: String?,
+    ): JSONObject {
         val walkKey = listOf(request.ref, tree.toString(), request.walk_id.ifEmpty { "initial" }).joinToString("\u0000")
         val walk = try {
             currentCoroutineContext().ensureActive()
@@ -105,17 +114,11 @@ internal object FollowReaders {
             folderWalkCache.remove(walkKey)
             throw failure
         }
-        val savedCursor = decodeFileCursor(request.cursor)
-        val responseCursor = when (request.phase) {
-            ShellFolderReadPhase.SHELL_FOLDER_READ_PHASE_PROVE_GONE -> request.cursor
-            else -> encodeFileCursor(
-                if (savedCursor.fingerprint == walk.fingerprint) savedCursor
-                else FileImportCursor(fingerprint = walk.fingerprint),
-            )
-        }
         if (!walk.complete) {
             folderWalkCache.remove(walkKey)
-            return fileSnapshotEnvelope(request, walk, JSONArray(), responseCursor, hasMore = false, walkComplete = false)
+            return fileSnapshotEnvelope(
+                request, walk, JSONArray(), request.cursor, hasMore = false, walkComplete = false, previousRef = previousRef,
+            )
         }
 
         return when (request.phase) {
@@ -133,47 +136,42 @@ internal object FollowReaders {
                 )
             }
             else -> {
-                val page = importFilePage(context, core, tree, request, walk, savedCursor)
-                val hasMore = page.optBoolean("has_more")
-                val walkComplete = page.optBoolean("walk_complete")
-                if (!hasMore && walkComplete) {
-                    val finalWalk = walkFolder(context, tree)
-                    folderWalkCache.remove(walkKey)
-                    if (!finalWalk.complete || finalWalk.fingerprint != walk.fingerprint) {
-                        page.put("walk_complete", false)
-                        page.put("walk_fingerprint", finalWalk.fingerprint)
-                    }
-                } else if (!walkComplete) {
-                    folderWalkCache.remove(walkKey)
-                }
-                page
+                val page = importFilePage(context, core, tree, walk, FileFollowPaging.resume(walk, request.cursor))
+                if (!page.hasMore || !page.walkComplete) folderWalkCache.remove(walkKey)
+                val verified = if (!page.hasMore && page.walkComplete) walkFolder(context, tree) else null
+                fileSnapshotEnvelope(
+                    request, walk, page.records, page.cursor, page.hasMore, page.walkComplete,
+                    verified = verified, previousRef = previousRef,
+                )
             }
         }
     }
+
+    private data class FileImportPage(
+        val records: JSONArray,
+        val cursor: String,
+        val hasMore: Boolean,
+        val walkComplete: Boolean,
+    )
 
     private suspend fun importFilePage(
         context: Context,
         core: CentraidCore,
         tree: Uri,
-        request: ShellFolderCursor,
         walk: FolderWalk,
-        saved: FileImportCursor,
-    ): JSONObject {
-        val current = if (saved.fingerprint == walk.fingerprint) saved else FileImportCursor(fingerprint = walk.fingerprint)
-        val rowsById = walk.files.associateBy(FolderEntry::externalId)
+        current: FileImportCursor,
+    ): FileImportPage {
         val retryingDeferred = current.retryDeferred
-        val candidates = if (retryingDeferred) {
-            current.deferred.mapNotNull(rowsById::get)
-        } else {
-            walk.files.filter { it.externalId > current.after }
-        }
-        val remainingDeferred = if (retryingDeferred) mutableListOf() else current.deferred.toMutableList()
+        val candidates = if (retryingDeferred) current.deferred else current.next until walk.files.size
+        // A page can run out of bytes partway through a retry. Keep every unvisited file owed.
+        val remainingDeferred = current.deferred.toMutableList()
         val records = JSONArray()
-        var cursorAfter = current.after
+        var next = current.next
         var spentBytes = 0L
         var stagedCount = 0
         var blockedByCursorBudget = false
-        for (entry in candidates) {
+        for (index in candidates) {
+            val entry = walk.files[index]
             if (stagedCount >= MAX_FOLLOW_FILES_PER_PAGE) {
                 break
             }
@@ -182,11 +180,11 @@ internal object FollowReaders {
                 break
             }
             if (entry.size > available) {
-                if (!rememberDeferred(remainingDeferred, entry.externalId)) {
+                if (!rememberDeferred(remainingDeferred, index)) {
                     blockedByCursorBudget = true
                     break
                 }
-                cursorAfter = entry.externalId
+                if (!retryingDeferred) next = index + 1
                 continue
             }
 
@@ -225,20 +223,20 @@ internal object FollowReaders {
             }
             val handle = staged?.first?.let { (it as? Stage.Outcome.Staged)?.handle }
             if (handle == null) {
-                if (!rememberDeferred(remainingDeferred, entry.externalId)) {
+                if (!rememberDeferred(remainingDeferred, index)) {
                     blockedByCursorBudget = true
                     break
                 }
-                cursorAfter = entry.externalId
+                if (!retryingDeferred) next = index + 1
                 continue
             }
             val actualBytes = handle.byte_size
             if (actualBytes > available) {
-                if (!rememberDeferred(remainingDeferred, entry.externalId)) {
+                if (!rememberDeferred(remainingDeferred, index)) {
                     blockedByCursorBudget = true
                     break
                 }
-                cursorAfter = entry.externalId
+                if (!retryingDeferred) next = index + 1
                 continue
             }
             val fields = JSONObject()
@@ -254,40 +252,35 @@ internal object FollowReaders {
                 .put("fields", fields))
             spentBytes += actualBytes
             stagedCount++
-            cursorAfter = entry.externalId
+            if (retryingDeferred) remainingDeferred.remove(index) else next = index + 1
         }
 
-        val hasUnvisited = if (retryingDeferred) false else walk.files.any { it.externalId > cursorAfter }
+        val hasUnvisited = next < walk.files.size
         val deferredComplete = remainingDeferred.isEmpty() && !blockedByCursorBudget
-        val hasMore = !retryingDeferred && hasUnvisited && cursorAfter > current.after
-        val next = FileImportCursor(
-            fingerprint = walk.fingerprint,
-            after = cursorAfter,
+        val advanced = next > current.next || remainingDeferred.size < current.deferred.size
+        val hasMore = hasUnvisited && advanced
+        val updated = FileImportCursor(
+            next = next,
             deferred = remainingDeferred,
             retryDeferred = !hasMore && !deferredComplete,
         )
-        val encoded = encodeFileCursor(next)
-        return fileSnapshotEnvelope(
-            request,
-            walk,
-            records,
-            encoded,
+        val encoded = FileFollowPaging.checkpoint(walk, updated)
+        return FileImportPage(
+            records = records,
+            cursor = encoded,
             hasMore = hasMore,
             walkComplete = deferredComplete,
         )
     }
 
-    private fun rememberDeferred(deferred: MutableList<String>, id: String): Boolean {
+    private fun rememberDeferred(deferred: MutableList<Int>, id: Int): Boolean {
         if (id in deferred) return true
         if (deferred.size >= FileFollowPaging.MAX_DEFERRED_IDS) return false
         deferred += id
-        val fits = FileFollowPaging.encode(FileImportCursor(fingerprint = "x", deferred = deferred))
-            .toByteArray(Charsets.UTF_8).size <= FileFollowPaging.MAX_CURSOR_BYTES
-        if (!fits) deferred.removeAt(deferred.lastIndex)
-        return fits
+        return true
     }
 
-    private fun fileSnapshotEnvelope(
+    internal fun fileSnapshotEnvelope(
         request: ShellFolderCursor,
         walk: FolderWalk,
         records: JSONArray,
@@ -295,15 +288,30 @@ internal object FollowReaders {
         hasMore: Boolean,
         walkComplete: Boolean,
         gone: JSONArray = JSONArray(),
-    ): JSONObject = JSONObject()
-        .put("origin", JSONObject().put("ref", request.ref).put("label", walk.label).put("cursor", cursor))
-        .put("records", records)
-        .put("complete", false)
-        .put("has_more", hasMore)
-        .put("walk_complete", walkComplete)
-        .put("walk_fingerprint", walk.fingerprint)
-        .put("walk_id", request.walk_id)
-        .put("gone", gone)
+        verified: FolderWalk? = null,
+        previousRef: String? = null,
+    ): JSONObject {
+        val stable = verified == null || (verified.complete && verified.fingerprint == walk.fingerprint)
+        val complete = walk.complete && walkComplete && stable
+        val proof = request.phase == ShellFolderReadPhase.SHELL_FOLDER_READ_PHASE_PROVE_GONE
+        val origin = JSONObject().put("ref", request.ref).put("label", walk.label)
+            .put("cursor", if (stable) cursor else "")
+        val snapshot = JSONObject()
+            .put("origin", origin)
+            .put("records", records)
+            .put("complete", !proof && !hasMore && complete && verified != null)
+        if (request.phase == ShellFolderReadPhase.SHELL_FOLDER_READ_PHASE_UNSPECIFIED) {
+            if (previousRef != null) origin.put("previous_ref", previousRef)
+            if (hasMore && stable && cursor.isNotEmpty() && cursor != request.cursor) snapshot.put("has_more", true)
+            return snapshot
+        }
+        return snapshot
+            .put("has_more", hasMore)
+            .put("walk_complete", complete)
+            .put("walk_fingerprint", verified?.fingerprint ?: walk.fingerprint)
+            .put("walk_id", request.walk_id)
+            .put("gone", gone)
+    }
 
     private fun walkFolder(context: Context, tree: Uri): FolderWalk {
         val resolver = context.contentResolver
@@ -334,10 +342,6 @@ internal object FollowReaders {
             }
         }
     }
-
-    private fun decodeFileCursor(encoded: String): FileImportCursor = FileFollowPaging.decode(encoded)
-
-    private fun encodeFileCursor(cursor: FileImportCursor): String = FileFollowPaging.encode(cursor)
 
     private class FilePageBudgetExceeded : IllegalStateException("files page exceeded its byte budget")
 
@@ -656,10 +660,14 @@ internal object FollowReaders {
 
     internal fun calendar(context: Context, read: ShellStoreRead, zone: ZoneId, query: PhoneStoreQuery): String {
         val today = LocalDate.now(zone)
-        val sinceDay = today.minusDays(read.days_back.toLong())
-        val throughDay = today.plusDays(read.days_on.toLong())
+        val sinceDay = read.calendar_window?.let { LocalDate.parse(it.first_day) } ?: today.minusDays(read.days_back.toLong())
+        val throughDay = read.calendar_window?.let { LocalDate.parse(it.last_day) } ?: today.plusDays(read.days_on.toLong())
+        require(!throughDay.isBefore(sinceDay))
         val start = sinceDay.atStartOfDay(zone).toInstant().toEpochMilli()
         val end = throughDay.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        // Android stores all-day dates at UTC midnight, even west of the date line.
+        val earliest = minOf(start, sinceDay.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()).toString()
+        val latest = maxOf(end, throughDay.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()).toString()
         val since = sinceDay.atStartOfDay().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
         val fromIso = Instant.ofEpochMilli(start).toString()
         val toIso = Instant.ofEpochMilli(end).toString()
@@ -689,12 +697,14 @@ internal object FollowReaders {
                 if (PhoneBirthdays.isBirthdays(accountType, syncId)) continue
                 val paletteColor = if (calendars.isNull(5)) null else paletteColorOfArgb(calendars.getInt(5))
                 val originRef = "calendar:" + PhoneOrigins.calendarKey(accountType, accountName, null, calendarId)
-                val recurring = "${CalendarContract.Events.RRULE} IS NOT NULL"
+                val recurring = "${CalendarContract.Events.RRULE} IS NOT NULL AND " +
+                    "(${CalendarContract.Events.LAST_DATE} IS NULL OR ${CalendarContract.Events.LAST_DATE} >= ?)"
                 val exceptionRow = "(${CalendarContract.Events.ORIGINAL_ID} IS NOT NULL OR ${CalendarContract.Events.ORIGINAL_SYNC_ID} IS NOT NULL)"
-                val window = "${CalendarContract.Events.DTSTART} >= ? AND ${CalendarContract.Events.DTSTART} < ?"
+                val window = "${CalendarContract.Events.DTSTART} < ? AND " +
+                    "(${CalendarContract.Events.DTSTART} >= ? OR ${CalendarContract.Events.DTEND} > ? OR ($recurring))"
                 val origWindow = "${CalendarContract.Events.ORIGINAL_INSTANCE_TIME} >= ? AND ${CalendarContract.Events.ORIGINAL_INSTANCE_TIME} < ?"
-                val selection = "${CalendarContract.Events.CALENDAR_ID} = ? AND ($window OR $recurring OR ($exceptionRow AND $origWindow)) AND ${CalendarContract.Events.DELETED} = 0"
-                val args = arrayOf(calendarId.toString(), start.toString(), end.toString(), start.toString(), end.toString())
+                val selection = "${CalendarContract.Events.CALENDAR_ID} = ? AND ($window OR ($exceptionRow AND $origWindow)) AND ${CalendarContract.Events.DELETED} = 0"
+                val args = arrayOf(calendarId.toString(), latest, earliest, earliest, earliest, earliest, latest)
                 val masters = mutableListOf<CalendarEventRow>()
                 val byOriginalId = linkedMapOf<Long, MutableList<CalendarEventRow>>()
                 val byOriginalSyncId = linkedMapOf<String, MutableList<CalendarEventRow>>()
@@ -1451,20 +1461,74 @@ internal object PhoneBirthdays {
 
 private const val CalendarContractSyncId: String = "_sync_id"
 
+internal class PendingFolderGrant {
+    private var rollback: (suspend () -> Unit)? = null
+    val active: Boolean get() = rollback != null
+
+    fun track(ref: String, connected: List<String>, release: suspend (String) -> Unit) {
+        if (ref !in connected) rollback = { release(ref) }
+    }
+
+    fun accept() {
+        rollback = null
+    }
+
+    suspend fun discard() {
+        val release = rollback ?: return
+        rollback = null
+        release()
+    }
+}
+
 internal object FollowFolderGrants {
+    data class Selection(val ref: String, val previousRef: String? = null)
+
     private fun key(ref: String) = "grant.$ref"
     private const val URI_OWNERS_FILE = "grant.android.uri-owners.v1"
     private val ownershipLock = Mutex()
 
     private fun ownershipIndex(context: Context) = UriGrantOwnershipIndex(File(context.filesDir, URI_OWNERS_FILE))
 
-    suspend fun create(context: Context, core: CentraidCore, uri: Uri): String? {
-        val ref = "folder-${java.util.UUID.randomUUID()}"
+    // A disconnect drops the URI and its permission. Only this vault can look up
+    // its former opaque source ID when the user explicitly picks that tree again.
+    internal fun historyKey(tree: Uri): String {
+        val hash = MessageDigest.getInstance("SHA-256").digest(tree.toString().toByteArray()).toByteString().hex()
+        return "grant.android.previous.$hash"
+    }
+
+    internal fun selection(active: Set<String>, owners: Set<String>, previous: String?): Selection {
+        owners.firstOrNull { it in active }?.let { return Selection(it) }
+        val prior = previous?.takeIf { it.startsWith("folder-") && '/' !in it && it !in active }
+        // A delayed release must never be able to revoke the new grant.
+        return Selection("folder-${java.util.UUID.randomUUID()}", prior)
+    }
+
+    suspend fun create(
+        context: Context,
+        core: CentraidCore,
+        uri: Uri,
+        activeRefs: List<String>,
+        current: suspend () -> Boolean,
+    ): Selection? {
         return ownershipLock.withLock {
+            // The picker or a previous grant change may have suspended this request.
+            if (!current()) return@withLock null
             val uriKey = uri.toString()
             val index = ownershipIndex(context)
             val existing = index.load()
+            val previous = stored(core, historyKey(uri))
+            val picked = selection(activeRefs.toSet(), existing[uriKey].orEmpty(), previous)
+            val ref = picked.ref
+            if (!current()) return@withLock null
+            val connected = ref in activeRefs
+            if (connected && resolve(core, ref) != uri) return@withLock null
             val owners = index.addOwner(existing, uriKey, ref)
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                return@withLock null
+            }
+            if (connected) return@withLock picked
             try {
                 index.save(owners)
             } catch (_: Exception) {
@@ -1474,8 +1538,12 @@ internal object FollowFolderGrants {
                 return@withLock null
             }
 
-            val result = core.call(Envelope(request = Request(device = DeviceRequest(put = DevicePut(key = key(ref), value_ = uri.toString())))))
-            val stored = devicePutAcknowledged(result)
+            val put = DevicePut(key = key(ref), value_ = uri.toString())
+            val stored = try {
+                devicePutAcknowledged(core.call(Envelope(request = Request(device = DeviceRequest(put = put)))))
+            } catch (_: Exception) {
+                false
+            }
             if (!stored) {
                 val rollback = index.withoutOwner(owners, uriKey, ref)
                 val rolledBack = runCatching { index.save(rollback.owners) }.isSuccess
@@ -1484,37 +1552,52 @@ internal object FollowFolderGrants {
                 }
                 return@withLock null
             }
-            ref
+            picked
         }
+    }
+
+    private suspend fun stored(core: CentraidCore, key: String): String? {
+        val result = core.call(Envelope(request = Request(device = DeviceRequest(get_ = DeviceGet(key)))))
+        val device = (result as? org.centraid.core.CoreOutcome.Answered)?.value?.response?.device ?: return null
+        return device.value_.takeIf { device.found && it.isNotBlank() }
     }
 
     suspend fun resolve(core: CentraidCore, ref: String): Uri? {
         if (!ref.startsWith("folder-") || ref.contains('/')) return null
-        val result = core.call(Envelope(request = Request(device = DeviceRequest(get_ = DeviceGet(key(ref))))))
-        val device = (result as? org.centraid.core.CoreOutcome.Answered)?.value?.response?.device ?: return null
-        if (!device.found || device.value_.isBlank()) return null
-        return runCatching { Uri.parse(device.value_) }.getOrNull()
+        val value = stored(core, key(ref)) ?: return null
+        return runCatching { Uri.parse(value) }.getOrNull()
     }
 
-    suspend fun release(context: Context, core: CentraidCore, ref: String): Boolean {
+    suspend fun release(context: Context, core: CentraidCore, ref: String, remember: Boolean = true): Boolean {
         if (!ref.startsWith("folder-") || ref.contains('/')) return false
         return ownershipLock.withLock {
             val index = ownershipIndex(context)
             val owners = index.load()
             val ownedUri = owners.entries.firstOrNull { ref in it.value }?.key
-            val uri = resolve(core, ref) ?: ownedUri?.let(Uri::parse)
+            val local = if (remember) resolve(core, ref) else null
+            val uri = local ?: ownedUri?.let(Uri::parse)
             if (uri == null) return@withLock true // A completed release can safely be replayed.
 
-            val deleted = core.call(Envelope(request = Request(device = DeviceRequest(delete = DeviceDelete(key(ref))))))
-            if (deleted !is org.centraid.core.CoreOutcome.Answered) return@withLock false
+            // Never derive the history of this vault from the app-wide owner index.
+            // A failed hint must not prevent the actual release.
+            if (local != null) {
+                val history = DevicePut(key = historyKey(local), value_ = ref)
+                core.call(Envelope(request = Request(device = DeviceRequest(put = history))))
+            }
+            val deleted = effectAttempt {
+                core.call(Envelope(request = Request(device = DeviceRequest(delete = DeviceDelete(key(ref))))))
+            }.getOrNull() is org.centraid.core.CoreOutcome.Answered
+            // A rejected pick has no live origin. Release its OS access even if
+            // the original vault has already closed and cannot erase the URI.
+            if (!deleted && remember) return@withLock false
 
             val uriKey = uri.toString()
             val released = index.withoutOwner(owners, uriKey, ref)
             if (ownedUri != null && runCatching { index.save(released.owners) }.isFailure) return@withLock false
-            if (!released.revokeUri) return@withLock true
+            if (!released.revokeUri) return@withLock deleted
             try {
                 context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                true
+                deleted
             } catch (_: Exception) {
                 false
             }

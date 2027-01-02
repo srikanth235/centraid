@@ -1,5 +1,5 @@
 //! Uniform 16-byte binary identifiers (`BLOB CHECK (length(...) = 16)`) for SQLite storage,
-//! converted to and from standard UUID strings (and the 36 seeded `kind:slug` names) at the
+//! converted to and from standard UUID strings (and the 37 seeded `kind:slug` names) at the
 //! wire, JSON, and FFI boundaries.
 
 use std::sync::OnceLock;
@@ -8,7 +8,7 @@ use rusqlite::types::{Type, ValueRef};
 
 use crate::error::{Result, VaultError};
 
-/// The 36 seeded entity IDs written by `contracts/migrations/001_baseline.sql`.
+/// The 37 seeded entity IDs written by `contracts/migrations/001_baseline.sql`.
 pub const SEEDED_IDS: &[&str] = &[
     "category:income",
     "category:housing",
@@ -33,6 +33,7 @@ pub const SEEDED_IDS: &[&str] = &[
     "category:health.care",
     "category:fun.subscriptions",
     "category:fun.entertainment",
+    "category:fees.interest",
     "workout_kind:run",
     "workout_kind:walk",
     "workout_kind:cycle",
@@ -97,6 +98,11 @@ fn parse_uuid_36(s: &str) -> Option<[u8; 16]> {
         i += 2;
     }
     Some(out)
+}
+
+#[must_use]
+pub fn parse_uuid_bytes(s: &str) -> Option<[u8; 16]> {
+    parse_uuid_36(s)
 }
 
 /// Parse a string identifier into its 16-byte binary storage form, or `None` when empty.
@@ -309,15 +315,33 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("occurrence", "series_id" | "place_id")
             | ("task", "id" | "series_id" | "section_id")
             | ("task_section", "id" | "list_id")
+            | ("widget", "id")
+            | ("task_filter", "id")
+            | ("task_filter_pick", "filter_id" | "pick_id")
             | ("activity", "id" | "type_id" | "place_id")
             | ("measurement", "person_id" | "origin_id")
             | ("note_asset", "id" | "note_id")
             | ("photo", "id" | "edited_from" | "place_id")
+            | ("goal", "id")
+            | ("goal_entry", "entry_id" | "goal_id")
             | ("txn", "id" | "account_id")
             | ("transfer", "outflow_id" | "inflow_id")
             | ("txn_split", "txn_id" | "category_id")
             | ("txn_match_dismissal", "hand_id" | "statement_id")
+            | (
+                "money_repeat",
+                "id" | "account_id" | "to_account_id" | "source_id"
+            )
+            | ("money_repeat_term", "repeat_id" | "category_id")
+            | ("money_repeat_day", "repeat_id" | "txn_id" | "other_id")
             | ("budget", "category_id")
+            | ("calendar_alert", "calendar_id")
+            | ("birthday_alert_off" | "birthday_snooze", "person_id")
+            | ("account", "loan_paying_id")
+            | (
+                "loan_payment",
+                "loan_id" | "outflow_id" | "inflow_id" | "interest_id"
+            )
             | ("checkpoint", "account_id")
             | ("rule", "id" | "category_id")
             | ("message", "thread_id")
@@ -346,6 +370,9 @@ mod tests {
         let bytes = parse_id_bytes(u).expect("valid uuid");
         assert_eq!(bytes.len(), 16);
         assert_eq!(format_id_bytes(&bytes).expect("formats"), u);
+        assert_eq!(parse_uuid_bytes(u), Some(bytes));
+        assert_eq!(parse_uuid_bytes("Cubbon Park"), None);
+        assert_eq!(parse_uuid_bytes("category:food"), None);
     }
 
     #[test]

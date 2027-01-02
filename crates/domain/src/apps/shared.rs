@@ -16,34 +16,38 @@ pub const TRASHED: Read<Trashed> = read(
         name: "shared.trashed",
         shape: Shape::Aggregate,
         sql: concat!(
-            "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, ",
+            "SELECT t.id, t.kind, ",
+            super::trash_title_sql!(),
+            " AS title, t.deleted_at, t.purge_at, t.n, ",
+            super::money::protected_account!(),
+            " AS protected_account, coalesce(p.form = 'video', 0) AS is_video, ",
             went_sql!(),
-            " FROM entity t WHERE t.id = :id AND t.deleted_at IS NOT NULL"
+            " FROM entity t LEFT JOIN photo p ON p.id = t.id \
+              WHERE t.id = :id AND t.deleted_at IS NOT NULL"
         ),
         params: &[param("id", ParamTy::Id)],
-        reads: &["entity"],
-        across: &[],
+        reads: &["entity", "note"],
+        across: &["txn", "photo"],
         bound: 1,
         cursor: &[],
     },
     Trashed::of,
 );
 
-/// How many items one app's trash lists. An app keeps at most three kinds there.
+/// Count the app's trashed items, including those grouped under a holder.
+/// Empty Trash removes the contents too, even when their account must stay.
 pub const TRASH_COUNT: Read<i64> = read(
     ReadDecl {
         name: "shared.trash_count",
         shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS count FROM entity INDEXED BY entity_trashed \
-              WHERE deleted_at IS NOT NULL AND trashed_by IS NULL \
-                AND kind IN (:first, :second, :third)",
+        sql: centraid_vault::commands::entity::TRASH_COUNT_SQL,
         params: &[
             param("first", ParamTy::Text),
             param("second", ParamTy::Text),
             param("third", ParamTy::Text),
         ],
         reads: &["entity"],
-        across: &[],
+        across: &["reading"],
         bound: 1,
         cursor: &[],
     },
@@ -104,7 +108,7 @@ pub const TRASHED_WITH: Read<WentWith> = read(
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TrashedState {
     pub body: String,
-    pub done_at: Option<String>,
+    pub starts: Option<String>,
     pub currency: Option<String>,
     pub account_id: Option<String>,
     pub at: Option<String>,
@@ -115,7 +119,7 @@ impl TrashedState {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             body: row.get::<_, Option<String>>("body")?.unwrap_or_default(),
-            done_at: opt_instant(row, "done_at")?,
+            starts: opt_instant(row, "starts")?,
             currency: row.get("currency")?,
             account_id: opt_id(row, "account_id")?,
             at: opt_instant(row, "at")?,
@@ -128,7 +132,7 @@ pub const TRASHED_STATE: Read<TrashedState> = read(
     ReadDecl {
         name: "shared.trashed_state",
         shape: Shape::BoundedChild,
-        sql: "SELECT note.body, activity.starts AS done_at, account.currency, txn.account_id, \
+        sql: "SELECT note.body, activity.starts, account.currency, txn.account_id, \
                      reading.at, place.address \
               FROM entity \
               LEFT JOIN note ON note.id = entity.id \
@@ -192,15 +196,14 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "tag",
+        centraid_vault::model::Kind::Tag,
         "shared",
         "tag",
         "tags",
         Trash::Purged("a tag is purged outright; the items that wore it keep everything else"),
-    )
-    .sits_in(&["tag"]),
+    ),
     KindDecl::new(
-        "thread",
+        centraid_vault::model::Kind::Thread,
         "shared",
         "chat",
         "chats",

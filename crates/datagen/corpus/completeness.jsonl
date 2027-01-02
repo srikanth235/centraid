@@ -1,0 +1,798 @@
+{"family": "read_events_month_day", "group": "A", "register": "terse", "text": "events {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "terse", "text": "calendar {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "terse", "text": "schedule on {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "terse", "text": "{date} agenda"}
+{"family": "read_events_month_day", "group": "A", "register": "terse", "text": "plans for {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "plain", "text": "What is on my calendar for {date}?"}
+{"family": "read_events_month_day", "group": "A", "register": "plain", "text": "Show my events on {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "plain", "text": "Do I have anything booked on {date}?"}
+{"family": "read_events_month_day", "group": "A", "register": "plain", "text": "List whatever is scheduled for {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "plain", "text": "Check my schedule on {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "plain", "text": "What appointments fall on {date}?"}
+{"family": "read_events_month_day", "group": "A", "register": "plain", "text": "Pull up my plans on {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "conversational", "text": "Trying to plan around travel, what do I have going on {date}?"}
+{"family": "read_events_month_day", "group": "A", "register": "conversational", "text": "Before I say yes to dinner, check whether my calendar shows anything on {date}."}
+{"family": "read_events_month_day", "group": "A", "register": "conversational", "text": "Someone floated {date} for a meetup, so tell me what is already booked."}
+{"family": "read_events_month_day", "group": "A", "register": "conversational", "text": "I lost track of {date}, read back all events sitting there."}
+{"family": "read_events_month_day", "group": "A", "register": "conversational", "text": "Looking ahead in my diary, does {date} have any meetings yet?"}
+{"family": "read_events_month_day", "group": "A", "register": "conversational", "text": "Wait, I think I promised something on {date} — check my events."}
+{"family": "read_events_month_day", "group": "A", "register": "conversational", "text": "Just double-checking my bookings for {date} before locking tickets."}
+{"family": "read_events_month_day", "group": "A", "register": "indirect", "text": "curious how busy {date} looks"}
+{"family": "read_events_month_day", "group": "A", "register": "indirect", "text": "need to see my lineup for {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "indirect", "text": "checking whether {date} is crowded"}
+{"family": "read_events_month_day", "group": "A", "register": "indirect", "text": "wondering what landed on {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "indirect", "text": "want a rundown of {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "indirect", "text": "trying to verify my calendar entries on {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "implicit", "text": "anything {date}?"}
+{"family": "read_events_month_day", "group": "A", "register": "implicit", "text": "bookings: {date}"}
+{"family": "read_events_month_day", "group": "A", "register": "implicit", "text": "{date} open or busy?"}
+{"family": "read_events_month_day", "group": "A", "register": "regional", "text": "any plans fixed for {date}, mate?"}
+{"family": "read_events_month_day", "group": "A", "register": "regional", "text": "check what's on my diary for {date}, kindly"}
+{"family": "read_events_month_day", "group": "B1", "register": "terse", "text": "lineup {date}"}
+{"family": "read_events_month_day", "group": "B1", "register": "plain", "text": "Which events are set for {date}?"}
+{"family": "read_events_month_day", "group": "B1", "register": "conversational", "text": "I'm staring at {date} on a wall calendar and wondering what I booked."}
+{"family": "read_events_month_day", "group": "B1", "register": "indirect", "text": "hoping to inspect whatever is penciled in for {date}"}
+{"family": "read_events_month_day", "group": "B1", "register": "implicit", "text": "diary check {date}"}
+{"family": "read_events_month_day", "group": "B1", "register": "regional", "text": "what's cooking on {date} for me, y'all?"}
+{"family": "read_events_month_day", "group": "B2", "register": "terse", "text": "{date} cal"}
+{"family": "read_events_month_day", "group": "B2", "register": "plain", "text": "Display my agenda for {date}"}
+{"family": "read_events_month_day", "group": "B2", "register": "conversational", "text": "A friend asked if I'm around on {date}, let me see my commitments."}
+{"family": "read_events_month_day", "group": "B2", "register": "indirect", "text": "keen to review my schedule sitting on {date}"}
+{"family": "read_events_month_day", "group": "B2", "register": "implicit", "text": "on {date}?"}
+{"family": "read_events_month_day", "group": "B2", "register": "regional", "text": "show the {date} engagements yaar"}
+{"family": "read_events_month", "group": "A", "register": "terse", "text": "{month} events"}
+{"family": "read_events_month", "group": "A", "register": "terse", "text": "calendar {month}"}
+{"family": "read_events_month", "group": "A", "register": "terse", "text": "schedule for {month}"}
+{"family": "read_events_month", "group": "A", "register": "terse", "text": "agenda in {month}"}
+{"family": "read_events_month", "group": "A", "register": "terse", "text": "{month} bookings"}
+{"family": "read_events_month", "group": "A", "register": "plain", "text": "What events do I have in {month}?"}
+{"family": "read_events_month", "group": "A", "register": "plain", "text": "Show everything scheduled in {month}"}
+{"family": "read_events_month", "group": "A", "register": "plain", "text": "List my appointments for {month}"}
+{"family": "read_events_month", "group": "A", "register": "plain", "text": "Check my calendar for {month}"}
+{"family": "read_events_month", "group": "A", "register": "plain", "text": "What is planned during {month}?"}
+{"family": "read_events_month", "group": "A", "register": "plain", "text": "Bring up all events falling in {month}"}
+{"family": "read_events_month", "group": "A", "register": "plain", "text": "Any bookings across {month}?"}
+{"family": "read_events_month", "group": "A", "register": "conversational", "text": "Sketching out my travel budget, what sits on the calendar for {month}?"}
+{"family": "read_events_month", "group": "A", "register": "conversational", "text": "Before I commit to a workshop, give me every event lined up in {month}."}
+{"family": "read_events_month", "group": "A", "register": "conversational", "text": "{month} always sneaks up fast, remind me what I scheduled there."}
+{"family": "read_events_month", "group": "A", "register": "conversational", "text": "Trying to map out {month} properly, list my commitments for me."}
+{"family": "read_events_month", "group": "A", "register": "conversational", "text": "My partner asked how packed {month} looks, pull up the calendar."}
+{"family": "read_events_month", "group": "A", "register": "conversational", "text": "I want a bird's-eye view of {month} so I don't double-book."}
+{"family": "read_events_month", "group": "A", "register": "conversational", "text": "Give me the full slate of plans I already saved for {month}."}
+{"family": "read_events_month", "group": "A", "register": "indirect", "text": "curious how full {month} is on my calendar"}
+{"family": "read_events_month", "group": "A", "register": "indirect", "text": "need a monthly sweep of {month} events"}
+{"family": "read_events_month", "group": "A", "register": "indirect", "text": "looking over my {month} commitments"}
+{"family": "read_events_month", "group": "A", "register": "indirect", "text": "want to see what fills up {month}"}
+{"family": "read_events_month", "group": "A", "register": "indirect", "text": "checking my whole {month} lineup"}
+{"family": "read_events_month", "group": "A", "register": "indirect", "text": "wondering which appointments fall inside {month}"}
+{"family": "read_events_month", "group": "A", "register": "implicit", "text": "whole {month} schedule"}
+{"family": "read_events_month", "group": "A", "register": "implicit", "text": "plans: {month}"}
+{"family": "read_events_month", "group": "A", "register": "implicit", "text": "{month} packed?"}
+{"family": "read_events_month", "group": "A", "register": "regional", "text": "what's lined up for {month} then, cheers"}
+{"family": "read_events_month", "group": "A", "register": "regional", "text": "kindly list all engagements in {month}"}
+{"family": "read_events_month", "group": "B1", "register": "terse", "text": "{month} slate"}
+{"family": "read_events_month", "group": "B1", "register": "plain", "text": "Tell me what is booked throughout {month}"}
+{"family": "read_events_month", "group": "B1", "register": "conversational", "text": "Starting to block time off for {month}, let me inspect what's already down."}
+{"family": "read_events_month", "group": "B1", "register": "indirect", "text": "interested in every calendar item set in {month}"}
+{"family": "read_events_month", "group": "B1", "register": "implicit", "text": "diary for {month}"}
+{"family": "read_events_month", "group": "B1", "register": "regional", "text": "pull up {month}'s diary for us, mate"}
+{"family": "read_events_month", "group": "B2", "register": "terse", "text": "cal {month}"}
+{"family": "read_events_month", "group": "B2", "register": "plain", "text": "Read off my events during {month}"}
+{"family": "read_events_month", "group": "B2", "register": "conversational", "text": "I can't remember if {month} is quiet or chaotic, check my calendar."}
+{"family": "read_events_month", "group": "B2", "register": "indirect", "text": "hoping to check my {month} calendar overview"}
+{"family": "read_events_month", "group": "B2", "register": "implicit", "text": "in {month}?"}
+{"family": "read_events_month", "group": "B2", "register": "regional", "text": "show all {month} programmes please"}
+{"family": "read_events_bare_wd", "group": "A", "register": "terse", "text": "{wd} events"}
+{"family": "read_events_bare_wd", "group": "A", "register": "terse", "text": "schedule {wd}"}
+{"family": "read_events_bare_wd", "group": "A", "register": "terse", "text": "{wd} agenda"}
+{"family": "read_events_bare_wd", "group": "A", "register": "terse", "text": "calendar on {wd}"}
+{"family": "read_events_bare_wd", "group": "A", "register": "terse", "text": "plans {wd}"}
+{"family": "read_events_bare_wd", "group": "A", "register": "plain", "text": "What do I have on {wd}?"}
+{"family": "read_events_bare_wd", "group": "A", "register": "plain", "text": "Show my events for {wd}"}
+{"family": "read_events_bare_wd", "group": "A", "register": "plain", "text": "Is anything booked on {wd}?"}
+{"family": "read_events_bare_wd", "group": "A", "register": "plain", "text": "Check my schedule for {wd}"}
+{"family": "read_events_bare_wd", "group": "A", "register": "plain", "text": "List my appointments on {wd}"}
+{"family": "read_events_bare_wd", "group": "A", "register": "plain", "text": "What is planned for {wd}?"}
+{"family": "read_events_bare_wd", "group": "A", "register": "plain", "text": "Pull up {wd}'s calendar entries"}
+{"family": "read_events_bare_wd", "group": "A", "register": "conversational", "text": "Thinking about taking {wd} light, what's currently sitting on my calendar?"}
+{"family": "read_events_bare_wd", "group": "A", "register": "conversational", "text": "Before I offer {wd} for a dentist slot, check my commitments."}
+{"family": "read_events_bare_wd", "group": "A", "register": "conversational", "text": "I can't keep track of the week, tell me what happens on {wd}."}
+{"family": "read_events_bare_wd", "group": "A", "register": "conversational", "text": "Let me see if {wd} stays clear or has meetings already."}
+{"family": "read_events_bare_wd", "group": "A", "register": "conversational", "text": "Quick glance at {wd}, did I agree to meet anyone?"}
+{"family": "read_events_bare_wd", "group": "A", "register": "conversational", "text": "Someone suggested catching up on {wd} — read off my schedule."}
+{"family": "read_events_bare_wd", "group": "A", "register": "conversational", "text": "Help me double-check every event booked for {wd}."}
+{"family": "read_events_bare_wd", "group": "A", "register": "indirect", "text": "curious what {wd} holds for me"}
+{"family": "read_events_bare_wd", "group": "A", "register": "indirect", "text": "need a snapshot of {wd}'s plans"}
+{"family": "read_events_bare_wd", "group": "A", "register": "indirect", "text": "looking to verify my {wd} diary"}
+{"family": "read_events_bare_wd", "group": "A", "register": "indirect", "text": "want to peek at what landed on {wd}"}
+{"family": "read_events_bare_wd", "group": "A", "register": "indirect", "text": "checking how busy {wd} looks"}
+{"family": "read_events_bare_wd", "group": "A", "register": "indirect", "text": "wondering what is scheduled for {wd}"}
+{"family": "read_events_bare_wd", "group": "A", "register": "implicit", "text": "anything {wd}?"}
+{"family": "read_events_bare_wd", "group": "A", "register": "implicit", "text": "free on {wd}?"}
+{"family": "read_events_bare_wd", "group": "A", "register": "implicit", "text": "{wd} lineup?"}
+{"family": "read_events_bare_wd", "group": "A", "register": "regional", "text": "what's on for {wd}, mate?"}
+{"family": "read_events_bare_wd", "group": "A", "register": "regional", "text": "tell me the {wd} plan kindly"}
+{"family": "read_events_bare_wd", "group": "B1", "register": "terse", "text": "{wd} bookings"}
+{"family": "read_events_bare_wd", "group": "B1", "register": "plain", "text": "Read out what's scheduled on {wd}"}
+{"family": "read_events_bare_wd", "group": "B1", "register": "conversational", "text": "Before I book a haircut on {wd}, show whatever is already penciled in."}
+{"family": "read_events_bare_wd", "group": "B1", "register": "indirect", "text": "hoping to check my commitments on {wd}"}
+{"family": "read_events_bare_wd", "group": "B1", "register": "implicit", "text": "diary: {wd}"}
+{"family": "read_events_bare_wd", "group": "B1", "register": "regional", "text": "check {wd}'s calendar for us, y'all"}
+{"family": "read_events_bare_wd", "group": "B2", "register": "terse", "text": "cal {wd}"}
+{"family": "read_events_bare_wd", "group": "B2", "register": "plain", "text": "Show the calendar lineup for {wd}"}
+{"family": "read_events_bare_wd", "group": "B2", "register": "conversational", "text": "My head is blank on {wd}, pull up any events saved there."}
+{"family": "read_events_bare_wd", "group": "B2", "register": "indirect", "text": "trying to see what sits on {wd}"}
+{"family": "read_events_bare_wd", "group": "B2", "register": "implicit", "text": "on {wd}?"}
+{"family": "read_events_bare_wd", "group": "B2", "register": "regional", "text": "what plans on {wd} yaar?"}
+{"family": "read_events_part_of_day", "group": "A", "register": "terse", "text": "{pod} events"}
+{"family": "read_events_part_of_day", "group": "A", "register": "terse", "text": "schedule {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "terse", "text": "plans {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "terse", "text": "{pod} agenda"}
+{"family": "read_events_part_of_day", "group": "A", "register": "terse", "text": "calendar {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "plain", "text": "What do I have {pod}?"}
+{"family": "read_events_part_of_day", "group": "A", "register": "plain", "text": "Show my events for {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "plain", "text": "Is anything booked {pod}?"}
+{"family": "read_events_part_of_day", "group": "A", "register": "plain", "text": "Check my calendar {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "plain", "text": "List appointments set for {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "plain", "text": "Am I booked up {pod}?"}
+{"family": "read_events_part_of_day", "group": "A", "register": "plain", "text": "Pull up what is scheduled {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "conversational", "text": "Debating whether to rest or go out, what is lined up {pod}?"}
+{"family": "read_events_part_of_day", "group": "A", "register": "conversational", "text": "Before I promise to drive over, tell me if I have plans {pod}."}
+{"family": "read_events_part_of_day", "group": "A", "register": "conversational", "text": "My memory is fuzzy right now — check what's happening {pod}."}
+{"family": "read_events_part_of_day", "group": "A", "register": "conversational", "text": "Trying to squeeze in an errand, show my bookings {pod}."}
+{"family": "read_events_part_of_day", "group": "A", "register": "conversational", "text": "Does anything clash {pod} on my calendar?"}
+{"family": "read_events_part_of_day", "group": "A", "register": "conversational", "text": "Read off every event falling during {pod}."}
+{"family": "read_events_part_of_day", "group": "A", "register": "conversational", "text": "Just want to know what I signed up for {pod}."}
+{"family": "read_events_part_of_day", "group": "A", "register": "indirect", "text": "curious how busy {pod} looks"}
+{"family": "read_events_part_of_day", "group": "A", "register": "indirect", "text": "need a rundown of {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "indirect", "text": "wondering what sits on {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "indirect", "text": "checking whether {pod} stays open"}
+{"family": "read_events_part_of_day", "group": "A", "register": "indirect", "text": "want to peek at my {pod} plans"}
+{"family": "read_events_part_of_day", "group": "A", "register": "indirect", "text": "looking for bookings saved for {pod}"}
+{"family": "read_events_part_of_day", "group": "A", "register": "implicit", "text": "anything {pod}?"}
+{"family": "read_events_part_of_day", "group": "A", "register": "implicit", "text": "free {pod}?"}
+{"family": "read_events_part_of_day", "group": "A", "register": "implicit", "text": "{pod} lineup"}
+{"family": "read_events_part_of_day", "group": "A", "register": "regional", "text": "any plans {pod}, cheers"}
+{"family": "read_events_part_of_day", "group": "A", "register": "regional", "text": "kindly tell me my {pod} schedule"}
+{"family": "read_events_part_of_day", "group": "B1", "register": "terse", "text": "diary {pod}"}
+{"family": "read_events_part_of_day", "group": "B1", "register": "plain", "text": "Display events scheduled for {pod}"}
+{"family": "read_events_part_of_day", "group": "B1", "register": "conversational", "text": "Got invited out for {pod}, let me check what I already put down."}
+{"family": "read_events_part_of_day", "group": "B1", "register": "indirect", "text": "hoping to inspect my calendar during {pod}"}
+{"family": "read_events_part_of_day", "group": "B1", "register": "implicit", "text": "cal {pod}?"}
+{"family": "read_events_part_of_day", "group": "B1", "register": "regional", "text": "what's cooking {pod}, mate?"}
+{"family": "read_events_part_of_day", "group": "B2", "register": "terse", "text": "{pod} slots"}
+{"family": "read_events_part_of_day", "group": "B2", "register": "plain", "text": "What appointments fall during {pod}?"}
+{"family": "read_events_part_of_day", "group": "B2", "register": "conversational", "text": "Not sure if I'm tied up {pod}, pull up the calendar entries."}
+{"family": "read_events_part_of_day", "group": "B2", "register": "indirect", "text": "keen to double-check whatever is booked {pod}"}
+{"family": "read_events_part_of_day", "group": "B2", "register": "implicit", "text": "booked {pod}?"}
+{"family": "read_events_part_of_day", "group": "B2", "register": "regional", "text": "show {pod} engagements please"}
+{"family": "read_events_rel_extended", "group": "A", "register": "terse", "text": "saved events {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "terse", "text": "calendar {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "terse", "text": "{when} agenda"}
+{"family": "read_events_rel_extended", "group": "A", "register": "terse", "text": "schedule {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "terse", "text": "{when} bookings"}
+{"family": "read_events_rel_extended", "group": "A", "register": "plain", "text": "What is on my calendar for {when}?"}
+{"family": "read_events_rel_extended", "group": "A", "register": "plain", "text": "Show all events for {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "plain", "text": "List my appointments for {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "plain", "text": "Check my schedule for {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "plain", "text": "Any plans recorded for {when}?"}
+{"family": "read_events_rel_extended", "group": "A", "register": "plain", "text": "What events fall in {when}?"}
+{"family": "read_events_rel_extended", "group": "A", "register": "plain", "text": "Bring up my plans for {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "conversational", "text": "Trying to get my bearings, what sits on the calendar for {when}?"}
+{"family": "read_events_rel_extended", "group": "A", "register": "conversational", "text": "Help me review every commitment attached to {when}."}
+{"family": "read_events_rel_extended", "group": "A", "register": "conversational", "text": "I want a full sweep of my events covering {when}."}
+{"family": "read_events_rel_extended", "group": "A", "register": "conversational", "text": "Before shifting things around, show what I booked for {when}."}
+{"family": "read_events_rel_extended", "group": "A", "register": "conversational", "text": "Read back the diary entries covering {when}."}
+{"family": "read_events_rel_extended", "group": "A", "register": "conversational", "text": "Need to trace my calendar entries for {when} right now."}
+{"family": "read_events_rel_extended", "group": "A", "register": "conversational", "text": "Let me look over every event saved for {when}."}
+{"family": "read_events_rel_extended", "group": "A", "register": "indirect", "text": "curious how busy {when} looks"}
+{"family": "read_events_rel_extended", "group": "A", "register": "indirect", "text": "want a summary of my schedule for {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "indirect", "text": "checking what landed in {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "indirect", "text": "looking for events tagged under {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "indirect", "text": "wondering what fills {when} on my diary"}
+{"family": "read_events_rel_extended", "group": "A", "register": "indirect", "text": "need a quick look at {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "implicit", "text": "anything {when}?"}
+{"family": "read_events_rel_extended", "group": "A", "register": "implicit", "text": "diary: {when}"}
+{"family": "read_events_rel_extended", "group": "A", "register": "implicit", "text": "{when} lineup"}
+{"family": "read_events_rel_extended", "group": "A", "register": "regional", "text": "give us the {when} schedule, cheers"}
+{"family": "read_events_rel_extended", "group": "A", "register": "regional", "text": "kindly pull my events for {when}"}
+{"family": "read_events_rel_extended", "group": "B1", "register": "terse", "text": "{when} cal"}
+{"family": "read_events_rel_extended", "group": "B1", "register": "plain", "text": "Pull my calendar items covering {when}"}
+{"family": "read_events_rel_extended", "group": "B1", "register": "conversational", "text": "Putting together a recap and need every appointment from {when}."}
+{"family": "read_events_rel_extended", "group": "B1", "register": "indirect", "text": "hoping to check what events cover {when}"}
+{"family": "read_events_rel_extended", "group": "B1", "register": "implicit", "text": "diary slot {when}"}
+{"family": "read_events_rel_extended", "group": "B1", "register": "regional", "text": "show what's on for {when}, y'all"}
+{"family": "read_events_rel_extended", "group": "B2", "register": "terse", "text": "{when} plans"}
+{"family": "read_events_rel_extended", "group": "B2", "register": "plain", "text": "Display the events scheduled across {when}"}
+{"family": "read_events_rel_extended", "group": "B2", "register": "conversational", "text": "Double-checking my diary stretch covering {when}, read everything out."}
+{"family": "read_events_rel_extended", "group": "B2", "register": "indirect", "text": "keen to review my commitments spanning {when}"}
+{"family": "read_events_rel_extended", "group": "B2", "register": "implicit", "text": "booked {when}?"}
+{"family": "read_events_rel_extended", "group": "B2", "register": "regional", "text": "check engagements for {when} yaar"}
+{"family": "read_events_day_n", "group": "A", "register": "terse", "text": "events {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "terse", "text": "calendar on {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "terse", "text": "{ord} agenda"}
+{"family": "read_events_day_n", "group": "A", "register": "terse", "text": "schedule for {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "terse", "text": "plans on {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "plain", "text": "What do I have on {ord}?"}
+{"family": "read_events_day_n", "group": "A", "register": "plain", "text": "Show my events on {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "plain", "text": "List whatever is scheduled for {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "plain", "text": "Check my calendar for {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "plain", "text": "Is anything booked on {ord}?"}
+{"family": "read_events_day_n", "group": "A", "register": "plain", "text": "Pull up appointments for {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "plain", "text": "What plans sit on {ord}?"}
+{"family": "read_events_day_n", "group": "A", "register": "conversational", "text": "Someone tossed out {ord} as an option, check my calendar first."}
+{"family": "read_events_day_n", "group": "A", "register": "conversational", "text": "Trying to remember what I agreed to for {ord}, show the events."}
+{"family": "read_events_day_n", "group": "A", "register": "conversational", "text": "Before blocking {ord} for errands, read off anything already booked."}
+{"family": "read_events_day_n", "group": "A", "register": "conversational", "text": "Look up my diary for {ord} so I don't clash with anything."}
+{"family": "read_events_day_n", "group": "A", "register": "conversational", "text": "My head skipped over {ord}, what appointments are listed?"}
+{"family": "read_events_day_n", "group": "A", "register": "conversational", "text": "Quick glance at {ord} please, did I pencil anything in?"}
+{"family": "read_events_day_n", "group": "A", "register": "conversational", "text": "Tell me whether {ord} already holds any meetings."}
+{"family": "read_events_day_n", "group": "A", "register": "indirect", "text": "curious how {ord} looks on my diary"}
+{"family": "read_events_day_n", "group": "A", "register": "indirect", "text": "need a snapshot of {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "indirect", "text": "wondering what landed on {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "indirect", "text": "checking whether {ord} stays open"}
+{"family": "read_events_day_n", "group": "A", "register": "indirect", "text": "want to see my lineup for {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "indirect", "text": "looking up commitments on {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "implicit", "text": "anything {ord}?"}
+{"family": "read_events_day_n", "group": "A", "register": "implicit", "text": "{ord} free?"}
+{"family": "read_events_day_n", "group": "A", "register": "implicit", "text": "bookings {ord}"}
+{"family": "read_events_day_n", "group": "A", "register": "regional", "text": "any plans fixed on {ord}, mate?"}
+{"family": "read_events_day_n", "group": "A", "register": "regional", "text": "kindly check {ord} on my calendar"}
+{"family": "read_events_day_n", "group": "B1", "register": "terse", "text": "cal {ord}"}
+{"family": "read_events_day_n", "group": "B1", "register": "plain", "text": "Read out my schedule on {ord}"}
+{"family": "read_events_day_n", "group": "B1", "register": "conversational", "text": "My cousin mentioned visiting on {ord}, let me verify my diary."}
+{"family": "read_events_day_n", "group": "B1", "register": "indirect", "text": "hoping to see whatever falls on {ord}"}
+{"family": "read_events_day_n", "group": "B1", "register": "implicit", "text": "diary: {ord}"}
+{"family": "read_events_day_n", "group": "B1", "register": "regional", "text": "what's on {ord} for us, y'all?"}
+{"family": "read_events_day_n", "group": "B2", "register": "terse", "text": "{ord} slots"}
+{"family": "read_events_day_n", "group": "B2", "register": "plain", "text": "Display bookings saved on {ord}"}
+{"family": "read_events_day_n", "group": "B2", "register": "conversational", "text": "Before finalizing the pickup on {ord}, tell me what's on the calendar."}
+{"family": "read_events_day_n", "group": "B2", "register": "indirect", "text": "keen to inspect my schedule for {ord}"}
+{"family": "read_events_day_n", "group": "B2", "register": "implicit", "text": "on {ord}?"}
+{"family": "read_events_day_n", "group": "B2", "register": "regional", "text": "show {ord} diary please yaar"}
+{"family": "read_txn_latest", "group": "A", "register": "terse", "text": "latest payment"}
+{"family": "read_txn_latest", "group": "A", "register": "terse", "text": "last transaction"}
+{"family": "read_txn_latest", "group": "A", "register": "terse", "text": "last {n} payments"}
+{"family": "read_txn_latest", "group": "A", "register": "terse", "text": "latest {n} transactions"}
+{"family": "read_txn_latest", "group": "A", "register": "terse", "text": "newest {n} charges"}
+{"family": "read_txn_latest", "group": "A", "register": "plain", "text": "Show my most recent payment"}
+{"family": "read_txn_latest", "group": "A", "register": "plain", "text": "What was my last transaction?"}
+{"family": "read_txn_latest", "group": "A", "register": "plain", "text": "List the latest {n} payments"}
+{"family": "read_txn_latest", "group": "A", "register": "plain", "text": "Pull up my last {n} transactions"}
+{"family": "read_txn_latest", "group": "A", "register": "plain", "text": "Show the {n} most recent charges"}
+{"family": "read_txn_latest", "group": "A", "register": "plain", "text": "What is the newest charge on my ledger?"}
+{"family": "read_txn_latest", "group": "A", "register": "plain", "text": "Give me my last {n} ledger entries"}
+{"family": "read_txn_latest", "group": "A", "register": "conversational", "text": "I think something just cleared, show my latest transaction."}
+{"family": "read_txn_latest", "group": "A", "register": "conversational", "text": "Just got a bank alert and want to see the last {n} payments."}
+{"family": "read_txn_latest", "group": "A", "register": "conversational", "text": "Checking if the tap actually went through — pull up my last payment."}
+{"family": "read_txn_latest", "group": "A", "register": "conversational", "text": "Read back the {n} newest transactions so I can match my receipts."}
+{"family": "read_txn_latest", "group": "A", "register": "conversational", "text": "My app froze at checkout, tell me the very last charge logged."}
+{"family": "read_txn_latest", "group": "A", "register": "conversational", "text": "Before balancing my wallet, list the latest {n} entries posted."}
+{"family": "read_txn_latest", "group": "A", "register": "conversational", "text": "Can't remember what just posted, show my newest payment."}
+{"family": "read_txn_latest", "group": "A", "register": "indirect", "text": "curious about my most recent charge"}
+{"family": "read_txn_latest", "group": "A", "register": "indirect", "text": "need a peek at the last {n} charges"}
+{"family": "read_txn_latest", "group": "A", "register": "indirect", "text": "checking what posted most recently"}
+{"family": "read_txn_latest", "group": "A", "register": "indirect", "text": "want to review the newest {n} payments"}
+{"family": "read_txn_latest", "group": "A", "register": "indirect", "text": "wondering which payment cleared last"}
+{"family": "read_txn_latest", "group": "A", "register": "indirect", "text": "looking for my top {n} latest transactions"}
+{"family": "read_txn_latest", "group": "A", "register": "implicit", "text": "last charge?"}
+{"family": "read_txn_latest", "group": "A", "register": "implicit", "text": "recent {n} txns"}
+{"family": "read_txn_latest", "group": "A", "register": "implicit", "text": "newest entry"}
+{"family": "read_txn_latest", "group": "A", "register": "regional", "text": "show my last {n} payments, mate"}
+{"family": "read_txn_latest", "group": "A", "register": "regional", "text": "kindly fetch the latest transaction"}
+{"family": "read_txn_latest", "group": "B1", "register": "terse", "text": "recent {n} payments"}
+{"family": "read_txn_latest", "group": "B1", "register": "plain", "text": "Fetch the newest transaction recorded"}
+{"family": "read_txn_latest", "group": "B1", "register": "conversational", "text": "Saw my card buzz a second ago, pull the latest {n} transactions."}
+{"family": "read_txn_latest", "group": "B1", "register": "indirect", "text": "hoping to confirm my very last payment"}
+{"family": "read_txn_latest", "group": "B1", "register": "implicit", "text": "latest txn"}
+{"family": "read_txn_latest", "group": "B1", "register": "regional", "text": "give me the last {n} charges real quick, y'all"}
+{"family": "read_txn_latest", "group": "B2", "register": "terse", "text": "newest charge"}
+{"family": "read_txn_latest", "group": "B2", "register": "plain", "text": "Display the last {n} transactions logged"}
+{"family": "read_txn_latest", "group": "B2", "register": "conversational", "text": "Want to double-check a receipt, show whatever payment hit last."}
+{"family": "read_txn_latest", "group": "B2", "register": "indirect", "text": "keen to look through my latest {n} entries"}
+{"family": "read_txn_latest", "group": "B2", "register": "implicit", "text": "{n} latest payments"}
+{"family": "read_txn_latest", "group": "B2", "register": "regional", "text": "tell me my last payment yaar"}
+{"family": "read_unfiltered_people", "group": "A", "register": "terse", "text": "all contacts"}
+{"family": "read_unfiltered_people", "group": "A", "register": "terse", "text": "list people"}
+{"family": "read_unfiltered_people", "group": "A", "register": "terse", "text": "contact count"}
+{"family": "read_unfiltered_people", "group": "A", "register": "terse", "text": "every contact"}
+{"family": "read_unfiltered_people", "group": "A", "register": "terse", "text": "people count"}
+{"family": "read_unfiltered_people", "group": "A", "register": "plain", "text": "Show all my contacts"}
+{"family": "read_unfiltered_people", "group": "A", "register": "plain", "text": "How many people are in my contacts?"}
+{"family": "read_unfiltered_people", "group": "A", "register": "plain", "text": "List everyone saved in my vault"}
+{"family": "read_unfiltered_people", "group": "A", "register": "plain", "text": "Count all my saved contacts"}
+{"family": "read_unfiltered_people", "group": "A", "register": "plain", "text": "Give me the full list of people"}
+{"family": "read_unfiltered_people", "group": "A", "register": "plain", "text": "What is the total number of contacts?"}
+{"family": "read_unfiltered_people", "group": "A", "register": "plain", "text": "Display every person I have saved"}
+{"family": "read_unfiltered_people", "group": "A", "register": "conversational", "text": "Spring-cleaning my address book, pull up every contact I have."}
+{"family": "read_unfiltered_people", "group": "A", "register": "conversational", "text": "Just wondering how big my address book got, count all contacts."}
+{"family": "read_unfiltered_people", "group": "A", "register": "conversational", "text": "Show me the entire directory of people stored here."}
+{"family": "read_unfiltered_people", "group": "A", "register": "conversational", "text": "I never tallied them before — how many contacts do I have total?"}
+{"family": "read_unfiltered_people", "group": "A", "register": "conversational", "text": "Before tidying duplicates, list all people in the vault."}
+{"family": "read_unfiltered_people", "group": "A", "register": "conversational", "text": "Give me the headcount for all saved contacts."}
+{"family": "read_unfiltered_people", "group": "A", "register": "conversational", "text": "Pull open my full contacts roster so I can skim everyone."}
+{"family": "read_unfiltered_people", "group": "A", "register": "indirect", "text": "curious how many people are saved"}
+{"family": "read_unfiltered_people", "group": "A", "register": "indirect", "text": "want the complete contacts directory"}
+{"family": "read_unfiltered_people", "group": "A", "register": "indirect", "text": "checking my total contact count"}
+{"family": "read_unfiltered_people", "group": "A", "register": "indirect", "text": "need to browse every person entry"}
+{"family": "read_unfiltered_people", "group": "A", "register": "indirect", "text": "wondering how many contacts live here"}
+{"family": "read_unfiltered_people", "group": "A", "register": "indirect", "text": "looking through the whole people list"}
+{"family": "read_unfiltered_people", "group": "A", "register": "implicit", "text": "whole address book"}
+{"family": "read_unfiltered_people", "group": "A", "register": "implicit", "text": "total contacts?"}
+{"family": "read_unfiltered_people", "group": "A", "register": "implicit", "text": "everyone saved"}
+{"family": "read_unfiltered_people", "group": "A", "register": "regional", "text": "how many folks saved, mate?"}
+{"family": "read_unfiltered_people", "group": "A", "register": "regional", "text": "kindly display the full contacts list"}
+{"family": "read_unfiltered_people", "group": "B1", "register": "terse", "text": "contacts dump"}
+{"family": "read_unfiltered_people", "group": "B1", "register": "plain", "text": "Tell me the number of people stored"}
+{"family": "read_unfiltered_people", "group": "B1", "register": "conversational", "text": "Thinking of exporting my phonebook, show everyone saved first."}
+{"family": "read_unfiltered_people", "group": "B1", "register": "indirect", "text": "hoping to tally all contact entries"}
+{"family": "read_unfiltered_people", "group": "B1", "register": "implicit", "text": "contacts total"}
+{"family": "read_unfiltered_people", "group": "B1", "register": "regional", "text": "show all folks on file, y'all"}
+{"family": "read_unfiltered_people", "group": "B2", "register": "terse", "text": "people tally"}
+{"family": "read_unfiltered_people", "group": "B2", "register": "plain", "text": "Fetch every contact record I keep"}
+{"family": "read_unfiltered_people", "group": "B2", "register": "conversational", "text": "I lost track of my roster size, count how many contacts exist."}
+{"family": "read_unfiltered_people", "group": "B2", "register": "indirect", "text": "keen to view my entire address book"}
+{"family": "read_unfiltered_people", "group": "B2", "register": "implicit", "text": "all folks"}
+{"family": "read_unfiltered_people", "group": "B2", "register": "regional", "text": "list all my contacts yaar"}
+{"family": "read_unfiltered_events", "group": "A", "register": "terse", "text": "all events"}
+{"family": "read_unfiltered_events", "group": "A", "register": "terse", "text": "event count"}
+{"family": "read_unfiltered_events", "group": "A", "register": "terse", "text": "every event"}
+{"family": "read_unfiltered_events", "group": "A", "register": "terse", "text": "list events"}
+{"family": "read_unfiltered_events", "group": "A", "register": "terse", "text": "total events"}
+{"family": "read_unfiltered_events", "group": "A", "register": "plain", "text": "Show all my events"}
+{"family": "read_unfiltered_events", "group": "A", "register": "plain", "text": "How many events are saved?"}
+{"family": "read_unfiltered_events", "group": "A", "register": "plain", "text": "List every calendar entry I have"}
+{"family": "read_unfiltered_events", "group": "A", "register": "plain", "text": "Count all events in my vault"}
+{"family": "read_unfiltered_events", "group": "A", "register": "plain", "text": "Display the full list of events"}
+{"family": "read_unfiltered_events", "group": "A", "register": "plain", "text": "What is the total number of events?"}
+{"family": "read_unfiltered_events", "group": "A", "register": "plain", "text": "Bring up every event stored here"}
+{"family": "read_unfiltered_events", "group": "A", "register": "conversational", "text": "Auditing my entire diary, pull up every event record."}
+{"family": "read_unfiltered_events", "group": "A", "register": "conversational", "text": "Just curious about the size of my diary, count all events."}
+{"family": "read_unfiltered_events", "group": "A", "register": "conversational", "text": "I want the unfiltered list of calendar entries stored."}
+{"family": "read_unfiltered_events", "group": "A", "register": "conversational", "text": "How many appointments in total sit inside my vault?"}
+{"family": "read_unfiltered_events", "group": "A", "register": "conversational", "text": "Show every single event without filtering by date."}
+{"family": "read_unfiltered_events", "group": "A", "register": "conversational", "text": "Give me a quick headcount of all calendar events."}
+{"family": "read_unfiltered_events", "group": "A", "register": "conversational", "text": "Open the complete set of saved events so I can scan them."}
+{"family": "read_unfiltered_events", "group": "A", "register": "indirect", "text": "curious how many events I logged"}
+{"family": "read_unfiltered_events", "group": "A", "register": "indirect", "text": "need the entire events catalogue"}
+{"family": "read_unfiltered_events", "group": "A", "register": "indirect", "text": "checking the total count of appointments"}
+{"family": "read_unfiltered_events", "group": "A", "register": "indirect", "text": "want to browse every stored event"}
+{"family": "read_unfiltered_events", "group": "A", "register": "indirect", "text": "wondering how many diary records exist"}
+{"family": "read_unfiltered_events", "group": "A", "register": "indirect", "text": "looking for my full events table"}
+{"family": "read_unfiltered_events", "group": "A", "register": "implicit", "text": "whole calendar dump"}
+{"family": "read_unfiltered_events", "group": "A", "register": "implicit", "text": "events total?"}
+{"family": "read_unfiltered_events", "group": "A", "register": "implicit", "text": "everything on file calendar"}
+{"family": "read_unfiltered_events", "group": "A", "register": "regional", "text": "how many events on file, mate?"}
+{"family": "read_unfiltered_events", "group": "A", "register": "regional", "text": "kindly show every saved event"}
+{"family": "read_unfiltered_events", "group": "B1", "register": "terse", "text": "events tally"}
+{"family": "read_unfiltered_events", "group": "B1", "register": "plain", "text": "Tell me the count of saved events"}
+{"family": "read_unfiltered_events", "group": "B1", "register": "conversational", "text": "Checking my backup completeness, pull every event entry I own."}
+{"family": "read_unfiltered_events", "group": "B1", "register": "indirect", "text": "hoping to inspect the full event list"}
+{"family": "read_unfiltered_events", "group": "B1", "register": "implicit", "text": "all diary items"}
+{"family": "read_unfiltered_events", "group": "B1", "register": "regional", "text": "count all events for us, y'all"}
+{"family": "read_unfiltered_events", "group": "B2", "register": "terse", "text": "events dump"}
+{"family": "read_unfiltered_events", "group": "B2", "register": "plain", "text": "Fetch all calendar events stored"}
+{"family": "read_unfiltered_events", "group": "B2", "register": "conversational", "text": "Before clearing old clutter, count how many events are stored."}
+{"family": "read_unfiltered_events", "group": "B2", "register": "indirect", "text": "keen to see every appointment in storage"}
+{"family": "read_unfiltered_events", "group": "B2", "register": "implicit", "text": "count events"}
+{"family": "read_unfiltered_events", "group": "B2", "register": "regional", "text": "list every single event yaar"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "all transactions"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "transaction count"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "list payments"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "every transaction"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "ledger count"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "Show all my transactions"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "How many transactions are saved?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "List every entry in my ledger"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "Count all my payments"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "Display the full transaction log"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "What is the total number of transactions?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "Bring up every payment record stored"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Reviewing the whole ledger from scratch, show all transactions."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Just wondering how busy my ledger is, count every transaction."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Give me the unfiltered dump of ledger records."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "How many transaction rows live inside the vault altogether?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Pull up every payment entry without narrowing dates."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Before reconciling my sheets, tell me the total transaction count."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "I want to skim the entire transactions list right now."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "curious how many ledger entries exist"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "need my complete transactions history"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "checking total payments logged"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "want to browse every payment record"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "wondering what count my ledger hits"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "looking for the full list of charges"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "implicit", "text": "full ledger"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "implicit", "text": "txns total?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "implicit", "text": "all charges"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "regional", "text": "how many txns saved, mate?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "regional", "text": "kindly display every transaction"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "terse", "text": "txns tally"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "plain", "text": "Tell me the count of stored transactions"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "conversational", "text": "Making sure nothing dropped on import, pull all ledger entries."}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "indirect", "text": "hoping to tally every transaction on file"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "implicit", "text": "ledger dump"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "regional", "text": "give us all transactions, cheers"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "terse", "text": "payments tally"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "plain", "text": "Fetch every payment stored in the ledger"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "conversational", "text": "Checking my archive size — count how many ledger rows exist."}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "indirect", "text": "keen to inspect all transaction records"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "implicit", "text": "count txns"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "regional", "text": "show all payment entries yaar"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "terse", "text": "all budgets"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "terse", "text": "budget count"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "terse", "text": "every budget"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "terse", "text": "list budgets"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "terse", "text": "total budgets"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "plain", "text": "Show all my budgets"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "plain", "text": "How many budgets do I have?"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "plain", "text": "List every budget cap I set"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "plain", "text": "Count all saved budgets"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "plain", "text": "Display the full list of budgets"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "plain", "text": "What is the total number of budgets?"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "plain", "text": "Pull up every budget entry stored"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "conversational", "text": "Reviewing my money setup from scratch, show all budgets."}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "conversational", "text": "Just wondering how many budget limits exist altogether."}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "conversational", "text": "Give me the complete list of budget records in my vault."}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "conversational", "text": "Before adjusting caps, let me read every saved budget."}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "conversational", "text": "How many budgets total did I configure here?"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "conversational", "text": "Show all budget rows with no filters applied."}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "conversational", "text": "I want a quick headcount of my saved budgets."}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "indirect", "text": "curious how many budgets are active on file"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "indirect", "text": "need to view every budget record"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "indirect", "text": "checking my total budget count"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "indirect", "text": "want the complete budget catalogue"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "indirect", "text": "wondering how many budget entries live here"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "indirect", "text": "looking through every budget limit"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "implicit", "text": "full budgets list"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "implicit", "text": "budgets total?"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "implicit", "text": "all caps saved"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "regional", "text": "how many budgets saved, mate?"}
+{"family": "read_unfiltered_budgets", "group": "A", "register": "regional", "text": "kindly fetch every budget record"}
+{"family": "read_unfiltered_budgets", "group": "B1", "register": "terse", "text": "budgets tally"}
+{"family": "read_unfiltered_budgets", "group": "B1", "register": "plain", "text": "Tell me the count of stored budgets"}
+{"family": "read_unfiltered_budgets", "group": "B1", "register": "conversational", "text": "Doing a quick sanity check on my caps, list every budget."}
+{"family": "read_unfiltered_budgets", "group": "B1", "register": "indirect", "text": "hoping to inspect all budget records"}
+{"family": "read_unfiltered_budgets", "group": "B1", "register": "implicit", "text": "budgets dump"}
+{"family": "read_unfiltered_budgets", "group": "B1", "register": "regional", "text": "show all my budgets, y'all"}
+{"family": "read_unfiltered_budgets", "group": "B2", "register": "terse", "text": "count budgets"}
+{"family": "read_unfiltered_budgets", "group": "B2", "register": "plain", "text": "Fetch all budget entries I saved"}
+{"family": "read_unfiltered_budgets", "group": "B2", "register": "conversational", "text": "Not sure how many caps are in the vault, count them all."}
+{"family": "read_unfiltered_budgets", "group": "B2", "register": "indirect", "text": "keen to see my entire budgets table"}
+{"family": "read_unfiltered_budgets", "group": "B2", "register": "implicit", "text": "all budget rows"}
+{"family": "read_unfiltered_budgets", "group": "B2", "register": "regional", "text": "list every budget yaar"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "terse", "text": "all documents"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "terse", "text": "document count"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "terse", "text": "every doc"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "terse", "text": "list documents"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "terse", "text": "total docs"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "plain", "text": "Show all my documents"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "plain", "text": "How many documents are saved?"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "plain", "text": "List every document in my vault"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "plain", "text": "Count all saved files and documents"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "plain", "text": "Display the full list of docs"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "plain", "text": "What is the total number of documents?"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "plain", "text": "Bring up every document stored here"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "conversational", "text": "Checking my paperwork cabinet, show every document I own."}
+{"family": "read_unfiltered_documents", "group": "A", "register": "conversational", "text": "Just wondering how big my doc library is, count all docs."}
+{"family": "read_unfiltered_documents", "group": "A", "register": "conversational", "text": "I want an unfiltered list of all stored documents."}
+{"family": "read_unfiltered_documents", "group": "A", "register": "conversational", "text": "How many document records altogether sit inside my vault?"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "conversational", "text": "Before organizing paperwork, pull up all docs."}
+{"family": "read_unfiltered_documents", "group": "A", "register": "conversational", "text": "Give me a quick headcount of every document saved."}
+{"family": "read_unfiltered_documents", "group": "A", "register": "conversational", "text": "Open my entire document index so I can browse it."}
+{"family": "read_unfiltered_documents", "group": "A", "register": "indirect", "text": "curious how many docs are on file"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "indirect", "text": "need my complete documents library"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "indirect", "text": "checking the total doc count"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "indirect", "text": "want to see every stored document"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "indirect", "text": "wondering how many paperwork records exist"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "indirect", "text": "looking through the full documents table"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "implicit", "text": "full doc index"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "implicit", "text": "docs total?"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "implicit", "text": "all paperwork"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "regional", "text": "how many docs stored, cheers?"}
+{"family": "read_unfiltered_documents", "group": "A", "register": "regional", "text": "kindly display every document on file"}
+{"family": "read_unfiltered_documents", "group": "B1", "register": "terse", "text": "docs tally"}
+{"family": "read_unfiltered_documents", "group": "B1", "register": "plain", "text": "Tell me the count of stored documents"}
+{"family": "read_unfiltered_documents", "group": "B1", "register": "conversational", "text": "Verifying my paperwork backup, pull every document entry."}
+{"family": "read_unfiltered_documents", "group": "B1", "register": "indirect", "text": "hoping to tally all documents saved"}
+{"family": "read_unfiltered_documents", "group": "B1", "register": "implicit", "text": "documents dump"}
+{"family": "read_unfiltered_documents", "group": "B1", "register": "regional", "text": "show all my docs, y'all"}
+{"family": "read_unfiltered_documents", "group": "B2", "register": "terse", "text": "count docs"}
+{"family": "read_unfiltered_documents", "group": "B2", "register": "plain", "text": "Fetch all document records I keep"}
+{"family": "read_unfiltered_documents", "group": "B2", "register": "conversational", "text": "Before tidying up my paperwork, count how many docs exist."}
+{"family": "read_unfiltered_documents", "group": "B2", "register": "indirect", "text": "keen to inspect every document record"}
+{"family": "read_unfiltered_documents", "group": "B2", "register": "implicit", "text": "all doc rows"}
+{"family": "read_unfiltered_documents", "group": "B2", "register": "regional", "text": "list all documents yaar"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "terse", "text": "all health logs"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "terse", "text": "health log count"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "terse", "text": "every daily figure"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "terse", "text": "list health figures"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "terse", "text": "total health entries"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "plain", "text": "Show all my daily health figures"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "plain", "text": "How many health log entries are saved?"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "plain", "text": "List every daily figure in my vault"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "plain", "text": "Count all saved health measurements"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "plain", "text": "Display the full list of health logs"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "plain", "text": "What is the total number of daily figures?"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "plain", "text": "Bring up every health figure stored here"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "conversational", "text": "Checking whether my metrics synced in, show all daily figures."}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "conversational", "text": "Just wondering how dense my health logs are, count them all."}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "conversational", "text": "Give me the unfiltered dump of daily health entries."}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "conversational", "text": "How many daily figure rows live in my vault altogether?"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "conversational", "text": "Show every health log row without narrowing metrics or dates."}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "conversational", "text": "Give me a quick headcount of all health figures stored."}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "conversational", "text": "Open the entire daily figures table so I can skim it."}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "indirect", "text": "curious how many health logs exist"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "indirect", "text": "need all stored daily health figures"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "indirect", "text": "checking my total health entry count"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "indirect", "text": "want to browse every daily figure"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "indirect", "text": "wondering how many health records are stored"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "indirect", "text": "looking for the full health figures log"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "implicit", "text": "full health dump"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "implicit", "text": "health figures total?"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "implicit", "text": "all daily stats"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "regional", "text": "how many health entries logged, mate?"}
+{"family": "read_unfiltered_daily_figures", "group": "A", "register": "regional", "text": "kindly list all daily health figures"}
+{"family": "read_unfiltered_daily_figures", "group": "B1", "register": "terse", "text": "health tally"}
+{"family": "read_unfiltered_daily_figures", "group": "B1", "register": "plain", "text": "Tell me the count of stored health logs"}
+{"family": "read_unfiltered_daily_figures", "group": "B1", "register": "conversational", "text": "Making sure my tracker wrote entries, pull all daily figures."}
+{"family": "read_unfiltered_daily_figures", "group": "B1", "register": "indirect", "text": "hoping to tally every daily health figure"}
+{"family": "read_unfiltered_daily_figures", "group": "B1", "register": "implicit", "text": "daily figures dump"}
+{"family": "read_unfiltered_daily_figures", "group": "B1", "register": "regional", "text": "show all health logs, y'all"}
+{"family": "read_unfiltered_daily_figures", "group": "B2", "register": "terse", "text": "count health logs"}
+{"family": "read_unfiltered_daily_figures", "group": "B2", "register": "plain", "text": "Fetch every daily health figure recorded"}
+{"family": "read_unfiltered_daily_figures", "group": "B2", "register": "conversational", "text": "Checking my health table size — count every daily figure."}
+{"family": "read_unfiltered_daily_figures", "group": "B2", "register": "indirect", "text": "keen to inspect all health log records"}
+{"family": "read_unfiltered_daily_figures", "group": "B2", "register": "implicit", "text": "all figure rows"}
+{"family": "read_unfiltered_daily_figures", "group": "B2", "register": "regional", "text": "show every daily health entry yaar"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "terse", "text": "{topic} in {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "terse", "text": "note {nt} {topic}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "terse", "text": "check {topic} {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "terse", "text": "{nt}: {topic}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "terse", "text": "find {topic} note {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "plain", "text": "What does my {nt} note say for {topic}?"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "plain", "text": "Check {topic} inside my {nt} note"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "plain", "text": "Find the {topic} detail in {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "plain", "text": "Pull out what I jotted for {topic} in {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "plain", "text": "Look up {topic} from my saved note {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "plain", "text": "What did I write about {topic} in {nt}?"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "plain", "text": "Show the {topic} line in my {nt} checklist"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "conversational", "text": "I'm halfway through this and forgot {topic}, check my {nt} note."}
+{"family": "read_note_fact_lookup", "group": "A", "register": "conversational", "text": "Rather than scrolling the whole memo, grab the {topic} bit from {nt}."}
+{"family": "read_note_fact_lookup", "group": "A", "register": "conversational", "text": "Saved the instructions under {nt} earlier — what does it list for {topic}?"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "conversational", "text": "Double-checking my notes right now, read back {topic} from {nt}."}
+{"family": "read_note_fact_lookup", "group": "A", "register": "conversational", "text": "I know I wrote {topic} inside {nt}, just pull that part up."}
+{"family": "read_note_fact_lookup", "group": "A", "register": "conversational", "text": "Hands are messy while working, tell me the {topic} entry in {nt}."}
+{"family": "read_note_fact_lookup", "group": "A", "register": "conversational", "text": "Did my {nt} note mention anything specific about {topic}?"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "indirect", "text": "curious what {nt} lists under {topic}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "indirect", "text": "need the {topic} info buried in {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "indirect", "text": "checking my own note {nt} for {topic}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "indirect", "text": "wondering what I saved for {topic} in {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "indirect", "text": "trying to recall {topic} from the {nt} note"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "indirect", "text": "looking for the {topic} snippet inside {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "implicit", "text": "{nt} {topic}?"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "implicit", "text": "{topic} detail ({nt})"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "implicit", "text": "my {topic} jot in {nt}"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "regional", "text": "check what {nt} says on {topic}, cheers"}
+{"family": "read_note_fact_lookup", "group": "A", "register": "regional", "text": "kindly pull the {topic} point from {nt}"}
+{"family": "read_note_fact_lookup", "group": "B1", "register": "terse", "text": "peek {nt} {topic}"}
+{"family": "read_note_fact_lookup", "group": "B1", "register": "plain", "text": "Read my saved note {nt} for {topic}"}
+{"family": "read_note_fact_lookup", "group": "B1", "register": "conversational", "text": "I keep forgetting my own instructions, dig {topic} out of {nt}."}
+{"family": "read_note_fact_lookup", "group": "B1", "register": "indirect", "text": "hoping to find the {topic} answer in {nt}"}
+{"family": "read_note_fact_lookup", "group": "B1", "register": "implicit", "text": "line for {topic}, {nt}"}
+{"family": "read_note_fact_lookup", "group": "B1", "register": "regional", "text": "tell me the {topic} note in {nt}, y'all"}
+{"family": "read_note_fact_lookup", "group": "B2", "register": "terse", "text": "{topic} -> {nt}"}
+{"family": "read_note_fact_lookup", "group": "B2", "register": "plain", "text": "Search my {nt} note for {topic}"}
+{"family": "read_note_fact_lookup", "group": "B2", "register": "conversational", "text": "I definitely scribbled {topic} somewhere in {nt}, read it out."}
+{"family": "read_note_fact_lookup", "group": "B2", "register": "indirect", "text": "keen to verify what {nt} recorded for {topic}"}
+{"family": "read_note_fact_lookup", "group": "B2", "register": "implicit", "text": "{topic} from {nt}"}
+{"family": "read_note_fact_lookup", "group": "B2", "register": "regional", "text": "dig out {topic} in {nt} yaar"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "terse", "text": "note {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "terse", "text": "pull {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "terse", "text": "show memo {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "terse", "text": "my {nt} note"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "terse", "text": "read {nt} memo"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "plain", "text": "Find my saved note on {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "plain", "text": "Pull up the note titled {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "plain", "text": "Show whatever I wrote in {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "plain", "text": "Look up my note about {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "plain", "text": "Open the {nt} memo I saved"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "plain", "text": "Search my notes for {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "plain", "text": "Display the saved {nt} note"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "conversational", "text": "I scribbled down details under {nt} a while back, pull that note."}
+{"family": "read_note_topic_lookup", "group": "A", "register": "conversational", "text": "Need to refresh my memory — read out my {nt} note."}
+{"family": "read_note_topic_lookup", "group": "A", "register": "conversational", "text": "Don't make me hunt through notebooks, fetch {nt} for me."}
+{"family": "read_note_topic_lookup", "group": "A", "register": "conversational", "text": "Let me take a quick peek at the memo I called {nt}."}
+{"family": "read_note_topic_lookup", "group": "A", "register": "conversational", "text": "Check if I saved a note covering {nt} and bring it up."}
+{"family": "read_note_topic_lookup", "group": "A", "register": "conversational", "text": "I think my ideas are sitting in {nt}, open that note."}
+{"family": "read_note_topic_lookup", "group": "A", "register": "conversational", "text": "Grab my {nt} jottings from the notes app so I can skim them."}
+{"family": "read_note_topic_lookup", "group": "A", "register": "indirect", "text": "curious where my {nt} note went"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "indirect", "text": "need to revisit what I saved in {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "indirect", "text": "looking to read back my {nt} memo"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "indirect", "text": "want to glance at my {nt} note"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "indirect", "text": "checking my saved notes for {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "indirect", "text": "wondering what is inside the {nt} note"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "implicit", "text": "where's {nt} note?"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "implicit", "text": "{nt} jottings"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "implicit", "text": "memo: {nt}"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "regional", "text": "bring up my {nt} note, mate"}
+{"family": "read_note_topic_lookup", "group": "A", "register": "regional", "text": "kindly open the note for {nt}"}
+{"family": "read_note_topic_lookup", "group": "B1", "register": "terse", "text": "fetch {nt}"}
+{"family": "read_note_topic_lookup", "group": "B1", "register": "plain", "text": "Locate the note called {nt}"}
+{"family": "read_note_topic_lookup", "group": "B1", "register": "conversational", "text": "Trying to finish a checklist, open the {nt} note I made."}
+{"family": "read_note_topic_lookup", "group": "B1", "register": "indirect", "text": "hoping to pull my {nt} note up"}
+{"family": "read_note_topic_lookup", "group": "B1", "register": "implicit", "text": "saved note {nt}"}
+{"family": "read_note_topic_lookup", "group": "B1", "register": "regional", "text": "show us that {nt} note, y'all"}
+{"family": "read_note_topic_lookup", "group": "B2", "register": "terse", "text": "notes: {nt}"}
+{"family": "read_note_topic_lookup", "group": "B2", "register": "plain", "text": "Retrieve my saved memo {nt}"}
+{"family": "read_note_topic_lookup", "group": "B2", "register": "conversational", "text": "I know I kept a note on {nt}, surface it so I can read it."}
+{"family": "read_note_topic_lookup", "group": "B2", "register": "indirect", "text": "keen to skim through my {nt} memo"}
+{"family": "read_note_topic_lookup", "group": "B2", "register": "implicit", "text": "{nt} memo?"}
+{"family": "read_note_topic_lookup", "group": "B2", "register": "regional", "text": "pull that {nt} memo yaar"}
+{"family": "event_propose_location", "group": "A", "register": "terse", "text": "{ev} at {loc} {when} {time}"}
+{"family": "event_propose_location", "group": "A", "register": "terse", "text": "book {ev}, {loc}, {when} {time}"}
+{"family": "event_propose_location", "group": "A", "register": "terse", "text": "add {ev} {when} {time} @ {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "terse", "text": "calendar {ev} {loc} {when} {time}"}
+{"family": "event_propose_location", "group": "A", "register": "terse", "text": "schedule {ev} {when} {time} at {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "plain", "text": "Add {ev} at {loc} on {when} at {time}"}
+{"family": "event_propose_location", "group": "A", "register": "plain", "text": "Schedule {ev} for {when} at {time} at {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "plain", "text": "Put {ev} on my calendar {when} at {time}, venue {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "plain", "text": "Book {ev} {when} at {time} over at {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "plain", "text": "Create an event for {ev} at {loc}, {when} at {time}"}
+{"family": "event_propose_location", "group": "A", "register": "plain", "text": "Block {ev} on {when} at {time} in {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "plain", "text": "Save {ev} for {when} {time}, location {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "conversational", "text": "We picked {loc} as the spot, so put {ev} down for {when} at {time}."}
+{"family": "event_propose_location", "group": "A", "register": "conversational", "text": "Just confirmed the booking — add {ev} {when} at {time} at {loc}."}
+{"family": "event_propose_location", "group": "A", "register": "conversational", "text": "Before I forget the address, save {ev} for {when} at {time} over at {loc}."}
+{"family": "event_propose_location", "group": "A", "register": "conversational", "text": "Lock in {ev} on my calendar for {when} at {time}, meeting at {loc}."}
+{"family": "event_propose_location", "group": "A", "register": "conversational", "text": "Got a slot at {loc}, so schedule {ev} there {when} at {time}."}
+{"family": "event_propose_location", "group": "A", "register": "conversational", "text": "Can you add {ev} {when} at {time} with location set to {loc}?"}
+{"family": "event_propose_location", "group": "A", "register": "conversational", "text": "So I remember where to head, log {ev} at {loc} for {when} at {time}."}
+{"family": "event_propose_location", "group": "A", "register": "indirect", "text": "need {ev} penciled in {when} at {time} at {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "indirect", "text": "want {ev} saved for {when} {time}, spot {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "indirect", "text": "hoping to block {ev} {when} at {time} in {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "indirect", "text": "trying to get {ev} onto the diary for {when} {time} at {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "indirect", "text": "looking to put {ev} at {loc} on {when} {time}"}
+{"family": "event_propose_location", "group": "A", "register": "indirect", "text": "better record {ev} at {loc} for {when} at {time}"}
+{"family": "event_propose_location", "group": "A", "register": "implicit", "text": "{ev} — {when} {time}, {loc}"}
+{"family": "event_propose_location", "group": "A", "register": "implicit", "text": "cal: {ev}, {loc}, {when} {time}"}
+{"family": "event_propose_location", "group": "A", "register": "implicit", "text": "{when} {time} {ev} ({loc})"}
+{"family": "event_propose_location", "group": "A", "register": "regional", "text": "pop {ev} into the diary {when} at {time}, venue {loc}, mate"}
+{"family": "event_propose_location", "group": "A", "register": "regional", "text": "kindly book {ev} at {loc} for {when} at {time}"}
+{"family": "event_propose_location", "group": "B1", "register": "terse", "text": "log {ev} {loc} {when} {time}"}
+{"family": "event_propose_location", "group": "B1", "register": "plain", "text": "Add an event called {ev} at {loc} for {when} at {time}"}
+{"family": "event_propose_location", "group": "B1", "register": "conversational", "text": "We moved the venue to {loc}, go ahead and save {ev} for {when} at {time}."}
+{"family": "event_propose_location", "group": "B1", "register": "indirect", "text": "meaning to log {ev} {when} at {time}, held at {loc}"}
+{"family": "event_propose_location", "group": "B1", "register": "implicit", "text": "diary: {ev} @ {loc} ({when} {time})"}
+{"family": "event_propose_location", "group": "B1", "register": "regional", "text": "throw {ev} on my calendar {when} {time} at {loc}, y'all"}
+{"family": "event_propose_location", "group": "B2", "register": "terse", "text": "{ev} {when} {time} venue {loc}"}
+{"family": "event_propose_location", "group": "B2", "register": "plain", "text": "Set up {ev} on {when} at {time} with location {loc}"}
+{"family": "event_propose_location", "group": "B2", "register": "conversational", "text": "Heading over to {loc} {when} at {time}, put {ev} onto my calendar."}
+{"family": "event_propose_location", "group": "B2", "register": "indirect", "text": "keen to schedule {ev} at {loc} on {when} at {time}"}
+{"family": "event_propose_location", "group": "B2", "register": "implicit", "text": "{loc} | {ev} | {when} {time}"}
+{"family": "event_propose_location", "group": "B2", "register": "regional", "text": "fix {ev} at {loc} on {when} {time} yaar"}
+{"family": "event_propose_range", "group": "A", "register": "terse", "text": "{ev} {when} {start_t}-{end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "terse", "text": "block {ev} {when} {start_t} to {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "terse", "text": "add {ev} {when} {start_t}–{end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "terse", "text": "book {ev} {when} from {start_t} till {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "terse", "text": "cal {ev} {when} {start_t} until {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "plain", "text": "Schedule {ev} {when} from {start_t} to {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "plain", "text": "Add {ev} on {when}, {start_t} until {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "plain", "text": "Block off {when} from {start_t} to {end_t} for {ev}"}
+{"family": "event_propose_range", "group": "A", "register": "plain", "text": "Put {ev} on my calendar {when} between {start_t} and {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "plain", "text": "Book {ev} on {when} starting {start_t} ending {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "plain", "text": "Create {ev} for {when} from {start_t} through {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "plain", "text": "Save {ev} {when} lasting from {start_t} to {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "conversational", "text": "Got a firm block for {ev} — put it down {when} from {start_t} to {end_t}."}
+{"family": "event_propose_range", "group": "A", "register": "conversational", "text": "So nobody schedules over me, reserve {when} {start_t} to {end_t} for {ev}."}
+{"family": "event_propose_range", "group": "A", "register": "conversational", "text": "It runs longer than usual, book {ev} {when} from {start_t} until {end_t}."}
+{"family": "event_propose_range", "group": "A", "register": "conversational", "text": "Can you hold {start_t} through {end_t} on {when} for {ev}?"}
+{"family": "event_propose_range", "group": "A", "register": "conversational", "text": "Mark my calendar busy {when} between {start_t} and {end_t} with {ev}."}
+{"family": "event_propose_range", "group": "A", "register": "conversational", "text": "Adding the full window so I see travel clearly: {ev} {when} {start_t} to {end_t}."}
+{"family": "event_propose_range", "group": "A", "register": "conversational", "text": "Lock {ev} in on {when}, starting at {start_t} and wrapping at {end_t}."}
+{"family": "event_propose_range", "group": "A", "register": "indirect", "text": "need {ev} penciled in {when} from {start_t} to {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "indirect", "text": "want to keep {when} {start_t}–{end_t} reserved for {ev}"}
+{"family": "event_propose_range", "group": "A", "register": "indirect", "text": "hoping to block {start_t} until {end_t} on {when} for {ev}"}
+{"family": "event_propose_range", "group": "A", "register": "indirect", "text": "looking to set {ev} across {when} {start_t} to {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "indirect", "text": "trying to capture the whole slot for {ev} {when}, {start_t} to {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "indirect", "text": "better log {ev} {when} between {start_t} and {end_t}"}
+{"family": "event_propose_range", "group": "A", "register": "implicit", "text": "{when} {start_t}-{end_t}: {ev}"}
+{"family": "event_propose_range", "group": "A", "register": "implicit", "text": "hold {start_t} till {end_t} {when}, {ev}"}
+{"family": "event_propose_range", "group": "A", "register": "implicit", "text": "{ev} ({when}, {start_t}–{end_t})"}
+{"family": "event_propose_range", "group": "A", "register": "regional", "text": "stick {ev} down {when} from {start_t} till {end_t}, cheers"}
+{"family": "event_propose_range", "group": "A", "register": "regional", "text": "kindly block {ev} on {when} between {start_t} and {end_t}"}
+{"family": "event_propose_range", "group": "B1", "register": "terse", "text": "hold {ev} {when} {start_t}-{end_t}"}
+{"family": "event_propose_range", "group": "B1", "register": "plain", "text": "Reserve {when} from {start_t} until {end_t} for {ev}"}
+{"family": "event_propose_range", "group": "B1", "register": "conversational", "text": "Keeping that afternoon tight — enter {ev} {when} from {start_t} through {end_t}."}
+{"family": "event_propose_range", "group": "B1", "register": "indirect", "text": "meaning to save the {start_t}–{end_t} slot on {when} for {ev}"}
+{"family": "event_propose_range", "group": "B1", "register": "implicit", "text": "slot: {ev} {when} {start_t} to {end_t}"}
+{"family": "event_propose_range", "group": "B1", "register": "regional", "text": "put {ev} on {when} {start_t} to {end_t} for me, y'all"}
+{"family": "event_propose_range", "group": "B2", "register": "terse", "text": "{ev} window {when} {start_t}-{end_t}"}
+{"family": "event_propose_range", "group": "B2", "register": "plain", "text": "Add a calendar block for {ev} {when}, {start_t} to {end_t}"}
+{"family": "event_propose_range", "group": "B2", "register": "conversational", "text": "This session takes a fixed stretch, book {ev} {when} from {start_t} till {end_t}."}
+{"family": "event_propose_range", "group": "B2", "register": "indirect", "text": "keen to reserve {start_t} to {end_t} {when} for {ev}"}
+{"family": "event_propose_range", "group": "B2", "register": "implicit", "text": "{ev} | {when} | {start_t}-{end_t}"}
+{"family": "event_propose_range", "group": "B2", "register": "regional", "text": "book {ev} {when} {start_t} till {end_t} yaar"}
+{"family": "event_propose_exact_date", "group": "A", "register": "terse", "text": "{ev} {date} {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "terse", "text": "add {ev} on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "terse", "text": "book {ev} {date}, {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "terse", "text": "cal {ev} {date} {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "terse", "text": "schedule {ev} {date} {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "plain", "text": "Add {ev} to my calendar on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "plain", "text": "Book {ev} for {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "plain", "text": "Put {ev} on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "plain", "text": "Schedule {ev} on {date} starting at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "plain", "text": "Create an event for {ev} on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "plain", "text": "Save {ev} for {date}, {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "plain", "text": "Block {ev} on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "conversational", "text": "Got the confirmation email just now — add {ev} on {date} at {time}."}
+{"family": "event_propose_exact_date", "group": "A", "register": "conversational", "text": "Before that date slips past me, put {ev} down for {date} at {time}."}
+{"family": "event_propose_exact_date", "group": "A", "register": "conversational", "text": "Lock in {ev} on my diary for {date} at {time}."}
+{"family": "event_propose_exact_date", "group": "A", "register": "conversational", "text": "Can you schedule {ev} for {date} at {time}?"}
+{"family": "event_propose_exact_date", "group": "A", "register": "conversational", "text": "I picked that slot on the phone, save {ev} on {date} at {time}."}
+{"family": "event_propose_exact_date", "group": "A", "register": "conversational", "text": "Let's keep {date} at {time} open on my calendar for {ev}."}
+{"family": "event_propose_exact_date", "group": "A", "register": "conversational", "text": "Drop {ev} onto my schedule for {date} at {time} so I get a heads-up."}
+{"family": "event_propose_exact_date", "group": "A", "register": "indirect", "text": "need {ev} entered for {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "indirect", "text": "want to pencil in {ev} on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "indirect", "text": "hoping to reserve {date} {time} for {ev}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "indirect", "text": "looking to add {ev} onto {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "indirect", "text": "trying to get {ev} booked on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "indirect", "text": "better note down {ev} for {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "implicit", "text": "diary: {ev}, {date} {time}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "implicit", "text": "{date} at {time}: {ev}"}
+{"family": "event_propose_exact_date", "group": "A", "register": "implicit", "text": "{ev} ({date} {time})"}
+{"family": "event_propose_exact_date", "group": "A", "register": "regional", "text": "pop {ev} onto {date} at {time}, mate"}
+{"family": "event_propose_exact_date", "group": "A", "register": "regional", "text": "kindly save {ev} on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "B1", "register": "terse", "text": "fix {ev} {date} {time}"}
+{"family": "event_propose_exact_date", "group": "B1", "register": "plain", "text": "Reserve {date} at {time} for {ev}"}
+{"family": "event_propose_exact_date", "group": "B1", "register": "conversational", "text": "Just agreed on the exact slot, log {ev} for {date} at {time}."}
+{"family": "event_propose_exact_date", "group": "B1", "register": "indirect", "text": "meaning to book {ev} on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "B1", "register": "implicit", "text": "cal entry: {ev} {date} {time}"}
+{"family": "event_propose_exact_date", "group": "B1", "register": "regional", "text": "throw {ev} down for {date} at {time}, y'all"}
+{"family": "event_propose_exact_date", "group": "B2", "register": "terse", "text": "log {ev} {date}, {time}"}
+{"family": "event_propose_exact_date", "group": "B2", "register": "plain", "text": "Record an event for {ev} on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "B2", "register": "conversational", "text": "Writing this down before the call ends, add {ev} on {date} at {time}."}
+{"family": "event_propose_exact_date", "group": "B2", "register": "indirect", "text": "keen to lock in {ev} on {date} at {time}"}
+{"family": "event_propose_exact_date", "group": "B2", "register": "implicit", "text": "{ev} | {date} | {time}"}
+{"family": "event_propose_exact_date", "group": "B2", "register": "regional", "text": "schedule {ev} on {date} {time} yaar"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "terse", "text": "{t} {date} {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "terse", "text": "remind {t} {date} {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "terse", "text": "task {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "terse", "text": "todo {t} {date}, {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "terse", "text": "due {date} {time}: {t}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "plain", "text": "Remind me to {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "plain", "text": "Add a task to {t} for {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "plain", "text": "Set a reminder to {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "plain", "text": "Put {t} on my to-do list due {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "plain", "text": "Create a task to {t} due {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "plain", "text": "Save a reminder for {t} on {date}, {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "plain", "text": "Schedule a task to {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "conversational", "text": "Knowing me I'll forget completely, remind me to {t} on {date} at {time}."}
+{"family": "task_add_exact_date_time", "group": "A", "register": "conversational", "text": "Add a deadline so I handle it — {t} on {date} at {time}."}
+{"family": "task_add_exact_date_time", "group": "A", "register": "conversational", "text": "Can you remind me to {t} on {date} at {time}?"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "conversational", "text": "Give me a nudge to {t} on {date} at {time} please."}
+{"family": "task_add_exact_date_time", "group": "A", "register": "conversational", "text": "Don't let me miss this, save {t} as a task for {date} at {time}."}
+{"family": "task_add_exact_date_time", "group": "A", "register": "conversational", "text": "I want {t} waiting on my list for {date} at {time}."}
+{"family": "task_add_exact_date_time", "group": "A", "register": "conversational", "text": "Before it slips my mind, queue {t} for {date} at {time}."}
+{"family": "task_add_exact_date_time", "group": "A", "register": "indirect", "text": "need to remember to {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "indirect", "text": "better flag {t} for {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "indirect", "text": "want a task down to {t} due {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "indirect", "text": "trying not to forget to {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "indirect", "text": "hoping to knock out {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "indirect", "text": "looking to put {t} due {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "implicit", "text": "nudge: {t} ({date} {time})"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "implicit", "text": "list: {t}, due {date} {time}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "implicit", "text": "{date} {time} — {t}"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "regional", "text": "stick {t} on my list for {date} at {time}, mate"}
+{"family": "task_add_exact_date_time", "group": "A", "register": "regional", "text": "kindly remind me to {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "B1", "register": "terse", "text": "add task {t} {date} {time}"}
+{"family": "task_add_exact_date_time", "group": "B1", "register": "plain", "text": "Record a reminder to {t} due {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "B1", "register": "conversational", "text": "I promised I'd get to it on time — remind me to {t} on {date} at {time}."}
+{"family": "task_add_exact_date_time", "group": "B1", "register": "indirect", "text": "meaning to log a task for {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "B1", "register": "implicit", "text": "reminder: {t} {date}, {time}"}
+{"family": "task_add_exact_date_time", "group": "B1", "register": "regional", "text": "drop {t} on my todo for {date} at {time}, y'all"}
+{"family": "task_add_exact_date_time", "group": "B2", "register": "terse", "text": "flag {t} {date} {time}"}
+{"family": "task_add_exact_date_time", "group": "B2", "register": "plain", "text": "Enter a to-do item to {t} on {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "B2", "register": "conversational", "text": "Set a strict slot so I actually do it: {t} on {date} at {time}."}
+{"family": "task_add_exact_date_time", "group": "B2", "register": "indirect", "text": "keen to track {t} as a task due {date} at {time}"}
+{"family": "task_add_exact_date_time", "group": "B2", "register": "implicit", "text": "{t} | due {date} {time}"}
+{"family": "task_add_exact_date_time", "group": "B2", "register": "regional", "text": "keep reminder for {t} on {date} {time} yaar"}

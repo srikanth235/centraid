@@ -37,6 +37,135 @@ fn account_in(w: &World, title: &str, kind: &str, currency: &str) -> String {
         .to_owned()
 }
 
+#[test]
+fn opening_debt_carries_its_day_and_a_guarded_correction_can_be_undone() {
+    let w = world("opening_debt");
+    for kind in ["credit_card", "loan"] {
+        let id = w.ok(
+            "account.add",
+            json!({"title":kind,"type":kind,"currency":"USD",
+            "opening_owed":true,"opening": "120.00","opening_on":"2026-01-31"}),
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let balance = || read(&w, |db| money::balance_on(db, &id, "2026-02-10"));
+        assert_eq!(balance(), Some(-12000));
+        hand(&w, &id, "2026-01-31", -999, "Already counted");
+        hand(&w, &id, "2026-02-01", 250, "Paid");
+        assert_eq!(balance(), Some(-11750));
+        let input = json!({"id":id,"opening": "200.00","opening_owed":true,"opening_on":"2026-01-31","expected_rev":0});
+        let updated = w.ok("account.edit", input.clone());
+        assert_eq!(updated["rev"], 1);
+        assert_eq!(balance(), Some(-19750));
+        assert!(!w.refused("account.edit", input).is_empty());
+        let seq = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&id]);
+        w.ok("history.restore_version", json!({"id":id,"seq":seq}));
+        assert_eq!(balance(), Some(-11750));
+    }
+}
+
+#[test]
+fn an_account_edit_validates_and_undoes_the_name_type_and_opening_as_one_change() {
+    let w = world("combined_opening");
+    let id = account(&w, "Cash");
+    let title = || w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]);
+    let balance = || read(&w, |db| money::balance_on(db, &id, "2026-02-28"));
+    for fields in [
+        json!({"opening_on":"2026-01-01"}),
+        json!({"opening_owed":false}),
+        json!({"opening": "0.01","opening_on":"2026-02-30"}),
+        json!({"opening": "0.01","opening_on":"2026-01-01","opening_owed":true}),
+    ] {
+        let mut input = fields;
+        input["id"] = json!(id);
+        input["title"] = json!("Refused");
+        assert!(!w.refused("account.edit", input).is_empty());
+        assert_eq!(title(), "Cash");
+    }
+
+    let mut edit = json!({
+        "id":id, "expected_rev":0, "title":"Visa", "type":"credit_card",
+        "opening": "8.00", "opening_owed":true, "opening_on":"2026-01-01"
+    });
+    let done = w.ok("account.edit", edit.clone());
+    assert_eq!(done["rev"], 1);
+    assert_eq!(
+        done["replaced"],
+        json!({
+            "title":"Cash", "type":"checking", "opening": "0.00", "opening_on":null
+        })
+    );
+    assert_eq!(title(), "Visa");
+    assert_eq!(balance(), Some(-800));
+
+    edit["expected_rev"] = json!(1);
+    let same = w.ok("account.edit", edit);
+    assert_eq!(same["changed"], false);
+    assert_eq!(same["rev"], 1);
+    let mut back = done["replaced"].clone();
+    back["id"] = json!(id);
+    back["expected_rev"] = json!(1);
+    assert_eq!(w.ok("account.edit", back)["rev"], 2);
+    assert_eq!(title(), "Cash");
+    assert_eq!(balance(), Some(0));
+    assert_eq!(
+        w.one::<Option<String>>("SELECT opening_on FROM account WHERE id = ?1", &[&id]),
+        None
+    );
+}
+
+#[test]
+fn undo_of_currency_and_opening_restores_the_original_units_even_when_the_numbers_match() {
+    let w = world("opening_units");
+    let id = account_in(&w, "Wallet", "cash", "JPY");
+    let opening = || w.one::<i64>("SELECT opening_minor FROM account WHERE id=?1", &[&id]);
+    let currency = || w.one::<String>("SELECT currency FROM account WHERE id=?1", &[&id]);
+    let mut patch = json!({"id":id, "opening": "100", "opening_on":"2026-01-01"});
+    w.ok("account.edit", patch.clone());
+    patch["currency"] = json!("USD");
+    patch["opening"] = json!("1.01");
+    assert!(
+        w.refused("account.edit", patch.clone())
+            .contains("currency")
+    );
+    assert_eq!(currency(), "JPY");
+    patch["opening"] = json!("1.00");
+    w.ok("account.edit", patch);
+    assert_eq!(currency(), "USD");
+    assert_eq!(opening(), 100);
+    let seq = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&id]);
+    w.ok("history.restore_version", json!({"id":id,"seq":seq}));
+    assert_eq!(currency(), "JPY");
+    assert_eq!(opening(), 100);
+}
+
+#[test]
+fn zero_on_a_day_and_no_starting_balance_are_distinct() {
+    let w = world("zero_opening");
+    let id = account(&w, "Savings");
+    hand(&w, &id, "2026-02-01", 100, "Before");
+    let end = || read(&w, |db| money::balance_on(db, &id, "2026-02-28"));
+    assert_eq!(end(), Some(100));
+    let dated = json!({"id":id,"opening": "0.00","opening_on":"2026-02-10"});
+    w.ok("account.edit", dated.clone());
+    assert_eq!(end(), Some(0));
+    assert_eq!(w.ok("account.edit", dated)["changed"], false);
+    assert!(
+        !w.refused(
+            "account.edit",
+            json!({"id":id,"opening": "0.85","opening_owed":true,"opening_on":"2026-02-10"})
+        )
+        .is_empty()
+    );
+    assert!(!w.refused("account.add",json!({"title":"Bad loan","type":"loan","opening": "-0.01","opening_owed":true,"opening_on":"2026-02-10"})).is_empty());
+    w.ok(
+        "account.edit",
+        json!({"id":id,"opening": "0.00","opening_on":null}),
+    );
+    assert_eq!(end(), Some(100));
+}
+
 fn category(w: &World, title: &str, parent_id: Option<&str>) -> String {
     let mut input = json!({ "title": title });
     if let Some(parent_id) = parent_id {
@@ -50,10 +179,10 @@ fn category(w: &World, title: &str, parent_id: Option<&str>) -> String {
 
 fn rule_current(w: &World, id: &str) -> Value {
     w.vault().read(|db| Ok(db.query_row(
-        "SELECT match_mode, match_text, min_minor, max_minor, category_id, display_name, position, account_id FROM rule WHERE id = ?",
+        "SELECT match_mode, match_text, min_minor, max_minor, category_id, display_name, position, account_id, amount_currency FROM rule WHERE id = ?",
         [centraid_vault::id::parse_id_bytes(id)?], |r| Ok(json!({
             "match_mode": r.get::<_,String>(0)?, "match_text": r.get::<_,String>(1)?,
-            "min_minor": r.get::<_,Option<i64>>(2)?, "max_minor": r.get::<_,Option<i64>>(3)?,
+            "min": r.get::<_,Option<i64>>(2)?.map(|v| centraid_vault::commands::money::decimal(v, &r.get::<_, String>(8).unwrap())), "max": r.get::<_,Option<i64>>(3)?.map(|v| centraid_vault::commands::money::decimal(v, &r.get::<_, String>(8).unwrap())),
             "category_id": centraid_vault::id::get_id(r,4)?, "display_name": r.get::<_,Option<String>>(5)?,
             "position": r.get::<_,f64>(6)?, "account_id": centraid_vault::id::get_opt_id(r,7)?
         })))?)).expect("the current rule state")
@@ -61,9 +190,11 @@ fn rule_current(w: &World, id: &str) -> Value {
 
 /// A hand line: the id.
 fn hand(w: &World, account: &str, day: &str, amount: i64, title: &str) -> String {
+    let code = w.one::<String>("SELECT currency FROM account WHERE id=?1", &[account]);
     w.ok(
         "txn.add",
-        json!({ "account_id": account, "posted_on": day, "amount_minor": amount, "title": title }),
+        json!({ "account_id": account, "posted_on": day, "amount": money::magnitude(amount, &code),
+                "flow": money::flow(amount), "title": title }),
     )["id"]
         .as_str()
         .expect("an id")
@@ -72,13 +203,14 @@ fn hand(w: &World, account: &str, day: &str, amount: i64, title: &str) -> String
 
 /// Statement lines `(external id, day, amount, the bank's words)` followed into an account.
 fn import(w: &World, account: &str, lines: &[(&str, &str, i64, &str)]) -> Value {
+    let code = w.one::<String>("SELECT currency FROM account WHERE id=?1", &[account]);
     let records: Vec<Value> = lines
         .iter()
         .map(|(external, day, amount, words)| {
             json!({
                 "external_id": external,
                 "fields": {
-                    "title": words, "posted_on": day, "amount_minor": amount,
+                    "title": words, "posted_on": day, "amount": money::magnitude(*amount, &code), "flow": money::flow(*amount),
                     "line": { "memo": "m", "imported_from": "csv" },
                 }
             })
@@ -227,36 +359,30 @@ fn an_opening_balance_needs_its_day_and_the_currency_may_change_before_the_first
     assert!(
         w.refused(
             "account.add",
-            json!({ "title": "A", "type": "checking", "opening_minor": 500 })
+            json!({ "title": "A", "type": "checking", "opening": "5.00"})
         )
         .contains("needs the day")
     );
     let id = w.ok(
         "account.add",
         json!({ "title": "A", "type": "checking", "currency": "USD",
-                "opening_minor": 500, "opening_on": "2026-01-01" }),
+                "opening": "5.00", "opening_on": "2026-01-01" }),
     )["id"]
         .as_str()
         .expect("an id")
         .to_owned();
     assert!(
-        w.refused(
-            "account.set_opening",
-            json!({ "id": id, "opening_minor": 5 })
-        )
-        .contains("needs the day")
+        w.refused("account.edit", json!({ "id": id, "opening": "0.05"}))
+            .contains("needs the day")
+    );
+    w.ok("account.edit", json!({ "id": id, "opening": "0.00"}));
+    w.ok(
+        "account.edit",
+        json!({ "id": id, "opening": "7.25", "opening_on": "2026-01-02" }),
     );
     w.ok(
-        "account.set_opening",
-        json!({ "id": id, "opening_minor": 0 }),
-    );
-    w.ok(
-        "account.set_opening",
-        json!({ "id": id, "opening_minor": 725, "opening_on": "2026-01-02" }),
-    );
-    w.ok(
-        "account.set_opening",
-        json!({ "id": id, "opening_minor": 0, "opening_on": null }),
+        "account.edit",
+        json!({ "id": id, "opening": "0.00", "opening_on": null }),
     );
     assert_eq!(
         w.one::<Option<String>>("SELECT opening_on FROM account WHERE id = ?1", &[&id]),
@@ -276,32 +402,32 @@ fn changing_an_accounts_currency_rescales_every_figure_kept_in_it_and_refuses_a_
     let id = account_in(&w, "Wallet", "checking", "JPY");
     w.ok(
         "rule.add",
-        json!({"match":"contains", "text":"dinner","min":200, "max":400,
+        json!({"match_mode":"contains", "match_text":"dinner","min": "200", "max": "400",
         "account_id":id, "category_id":"category:food.dining"}),
     );
     w.ok(
-        "account.set_opening",
-        json!({ "id": id, "opening_minor": 5_000, "opening_on": "2026-01-01" }),
+        "account.edit",
+        json!({ "id": id, "opening": "5000", "opening_on": "2026-01-01" }),
     );
     let lunch = hand(&w, &id, "2026-03-01", -1_200, "Lunch");
     let rent = hand(&w, &id, "2026-03-02", -80_000, "Rent");
     w.ok(
         "txn.split",
-        json!({ "id": rent, "parts": [
-            { "category_id": "category:food.groceries", "amount_minor": -50_000 },
-            { "category_id": "category:health.care", "amount_minor": -30_000 } ] }),
+        json!({ "id": rent, "splits": [
+            { "category_id": "category:food.groceries", "amount": "50000", "flow": "out"},
+            { "category_id": "category:health.care", "amount": "30000", "flow": "out"} ] }),
     );
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": id, "day": "2026-02-01", "balance_minor": 5_000 }),
+        "checkpoint.add",
+        json!({ "account_id": id, "day": "2026-02-01", "balance": "5000"}),
     );
     w.ok(
         "txn.edit",
-        json!({ "id": lunch, "original_amount_minor": -9, "original_currency": "EUR" }),
+        json!({ "id": lunch, "original_amount": "0.09", "original_currency": "EUR" }),
     );
     w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 1_234 }),
+        json!({ "month": "2026-03", "category_id": "category:food", "amount": "12.34"}),
     );
     let figures = |w: &World| {
         w.one::<String>(
@@ -361,9 +487,9 @@ fn changing_an_accounts_currency_rescales_every_figure_kept_in_it_and_refuses_a_
     w.ok("account.edit", json!({ "id": id, "currency": "USD" }));
     w.ok(
         "txn.split",
-        json!({ "id": rent, "parts": [
-            { "category_id": "category:food.groceries", "amount_minor": -7_999_950 },
-            { "category_id": "category:health.care", "amount_minor": -50 } ] }),
+        json!({ "id": rent, "splits": [
+            { "category_id": "category:food.groceries", "amount": "79999.50", "flow": "out"},
+            { "category_id": "category:health.care", "amount": "0.50", "flow": "out"} ] }),
     );
     let held = figures(&w);
     assert!(
@@ -383,7 +509,7 @@ fn the_balance_on_a_day_is_derived_at_read_time_and_a_checkpoint_is_a_stated_row
     let id = w.ok(
         "account.add",
         json!({ "title": "A", "type": "checking", "currency": "USD",
-                "opening_minor": 5_000, "opening_on": "2026-01-01" }),
+                "opening": "50.00", "opening_on": "2026-01-01" }),
     )["id"]
         .as_str()
         .expect("an id")
@@ -394,7 +520,7 @@ fn the_balance_on_a_day_is_derived_at_read_time_and_a_checkpoint_is_a_stated_row
     hand(&w, &id, "2026-02-01", 1_000, "Pay");
     w.ok(
         "txn.add",
-        json!({ "account_id": id, "posted_on": "2026-02-02", "amount_minor": -999,
+        json!({ "account_id": id, "posted_on": "2026-02-02", "amount": "9.99", "flow": "out",
                 "title": "Pending", "status": "pending" }),
     );
     let gone = hand(&w, &id, "2026-02-03", -50, "Mistake");
@@ -417,15 +543,15 @@ fn the_balance_on_a_day_is_derived_at_read_time_and_a_checkpoint_is_a_stated_row
     // A checkpoint is what the bank stated, with what the lines say beside it.
     assert!(
         w.refused(
-            "checkpoint.record",
-            json!({ "account_id": id, "day": "2026-02-30", "balance_minor": 1 })
+            "checkpoint.add",
+            json!({ "account_id": id, "day": "2026-02-30", "balance": "0.01"})
         )
         .contains("real date")
     );
     for (day, stated) in [("2026-01-02", 4_700), ("2026-02-28", 5_000)] {
         w.ok(
-            "checkpoint.record",
-            json!({ "account_id": id, "day": day, "balance_minor": stated }),
+            "checkpoint.add",
+            json!({ "account_id": id, "day": day, "balance": centraid_vault::commands::money::decimal(stated, "USD")}),
         );
     }
     let gaps = read(&w, |c| money::checkpoint_gaps(c, &id));
@@ -438,8 +564,8 @@ fn the_balance_on_a_day_is_derived_at_read_time_and_a_checkpoint_is_a_stated_row
     // Stating a day again is the same row, and the latest word stands.
     assert_eq!(
         w.ok(
-            "checkpoint.record",
-            json!({ "account_id": id, "day": "2026-02-28", "balance_minor": 5_000 })
+            "checkpoint.add",
+            json!({ "account_id": id, "day": "2026-02-28", "balance": "50.00"})
         )["written"],
         false
     );
@@ -544,7 +670,7 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
     let wallet = account_in(&w, "Wallet", "cash", "USD");
     let id = w.ok(
         "txn.add",
-        json!({ "account_id": wallet, "posted_on": "2026-03-05", "amount_minor": -1_200,
+        json!({ "account_id": wallet, "posted_on": "2026-03-05", "amount": "12.00", "flow": "out",
                 "title": "Lunch", "memo": "with Sam", "category_id": "category:food.dining" }),
     )["id"]
         .as_str()
@@ -573,7 +699,7 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
     // A hand line is edited: day, amount, memo, name; one part follows the amount it was the whole of.
     let edited = w.ok(
         "txn.edit",
-        json!({ "id": id, "title": "Team lunch", "posted_on": "2026-03-06", "amount_minor": -1_500, "memo": null, "expected_rev": 0 }),
+        json!({ "id": id, "title": "Team lunch", "posted_on": "2026-03-06", "amount": "15.00", "flow": "out", "memo": null, "expected_rev": 0 }),
     );
     assert_eq!(edited["changed"], true);
     assert_eq!(
@@ -592,7 +718,10 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
         [("category:food.dining".to_owned(), -1_500)]
     );
     assert_eq!(
-        w.ok("txn.edit", json!({ "id": id, "amount_minor": -1_500 }))["changed"],
+        w.ok(
+            "txn.edit",
+            json!({ "id": id, "amount": "15.00", "flow": "out"})
+        )["changed"],
         false
     );
     assert_eq!(
@@ -605,16 +734,13 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
             .contains("real date")
     );
     assert!(
-        w.refused(
-            "txn.edit",
-            json!({ "id": id, "original_amount_minor": 1_000 })
-        )
-        .contains("needs both")
+        w.refused("txn.edit", json!({ "id": id, "original_amount": "10.00"}))
+            .contains("needs both")
     );
     // What a foreign purchase was charged is a pair.
     w.ok(
         "txn.edit",
-        json!({ "id": id, "original_amount_minor": -1_100, "original_currency": "EUR" }),
+        json!({ "id": id, "original_amount": "11.00", "original_currency": "EUR" }),
     );
     assert_eq!(
         w.one::<String>(
@@ -653,7 +779,7 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
     assert!(
         w.refused(
             "txn.add",
-            json!({ "account_id": "nobody", "posted_on": "2026-03-05", "amount_minor": 1 })
+            json!({ "account_id": "nobody", "posted_on": "2026-03-05", "amount": "0.01", "flow": "in"})
         )
         .contains("That account is no longer here.")
     );
@@ -665,7 +791,7 @@ fn a_line_a_csv_brought_in_once_is_an_arrival_and_a_hand_line() {
     let id = account(&w, "Everyday");
     let line = w.ok(
         "txn.add",
-        json!({ "account_id": id, "posted_on": "2026-03-05", "amount_minor": -700,
+        json!({ "account_id": id, "posted_on": "2026-03-05", "amount": "7.00", "flow": "out",
                 "title": "Old bank", "arrived_via": "csv", "arrived_label": "/home/me/export.csv" }),
     )["id"]
         .as_str()
@@ -685,11 +811,14 @@ fn a_line_a_csv_brought_in_once_is_an_arrival_and_a_hand_line() {
         w.one::<String>("SELECT entered FROM txn WHERE id = ?1", &[&line]),
         "hand"
     );
-    w.ok("txn.edit", json!({ "id": line, "amount_minor": -800 }));
+    w.ok(
+        "txn.edit",
+        json!({ "id": line, "amount": "8.00", "flow": "out"}),
+    );
     // A way in that does not bring in a line is refused.
     let outcome = w.run(
         "txn.add",
-        json!({ "account_id": id, "posted_on": "2026-03-05", "amount_minor": -1,
+        json!({ "account_id": id, "posted_on": "2026-03-05", "amount": "0.01", "flow": "out",
                 "arrived_via": "vcard", "arrived_label": "x.vcf" }),
     );
     assert_eq!(outcome.status, centraid_vault::CommandStatus::Failed);
@@ -756,7 +885,7 @@ fn a_statement_is_followed_line_by_line_and_a_reimport_writes_nothing() {
         json!({
             "origin": { "ref": "another-ref", "label": "Everyday", "fills": id },
             "records": [{ "external_id": GROCER.0, "fields": {
-                "title": GROCER.3, "posted_on": GROCER.1, "amount_minor": GROCER.2 } }],
+                "title": GROCER.3, "posted_on": GROCER.1, "amount": centraid_vault::commands::money::magnitude(GROCER.2, "USD"), "flow": centraid_vault::commands::money::flow(GROCER.2)} }],
         }),
     );
     assert_eq!(other["added"], 0);
@@ -781,7 +910,7 @@ fn a_statement_line_edit_survives_a_re_import_and_the_banks_figure_is_read_besid
     );
     w.ok(
         "txn.edit",
-        json!({ "id": grocer, "memo": "weekly shop", "amount_minor": -5_000 }),
+        json!({ "id": grocer, "memo": "weekly shop", "amount": "50.00", "flow": "out"}),
     );
     w.ok(
         "entity.retitle",
@@ -793,7 +922,7 @@ fn a_statement_line_edit_survives_a_re_import_and_the_banks_figure_is_read_besid
             json!({
                 "origin": { "ref": id, "label": "Everyday", "fills": id },
                 "records": [{ "external_id": GROCER.0, "fields": {
-                    "title": "WHOLE FOODS MARKET", "posted_on": day, "amount_minor": amount } }],
+                    "title": "WHOLE FOODS MARKET", "posted_on": day, "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount)} }],
             }),
         )
     };
@@ -829,7 +958,7 @@ fn a_statement_line_edit_survives_a_re_import_and_the_banks_figure_is_read_besid
             said[0].stated.clone(),
             said[0].held.clone()
         ),
-        ("amount_minor", json!(-9_999), json!(-5_000)),
+        ("amount", json!("99.99"), json!("50.00")),
         "the statement's figure is readable"
     );
     // The same statement again writes nothing.
@@ -839,7 +968,10 @@ fn a_statement_line_edit_survives_a_re_import_and_the_banks_figure_is_read_besid
         (Some(0), Some(1))
     );
     // Restoring the figure to the statement's clears the difference.
-    w.ok("txn.edit", json!({ "id": grocer, "amount_minor": -9_999 }));
+    w.ok(
+        "txn.edit",
+        json!({ "id": grocer, "amount": "99.99", "flow": "out"}),
+    );
     assert!(read(&w).is_empty());
     // The bank's own change reaches a line the member left alone, and its parts still add up.
     restate("2026-03-09", -9_000);
@@ -856,8 +988,11 @@ fn a_statement_line_edit_survives_a_re_import_and_the_banks_figure_is_read_besid
         json!({ "id": grocer, "other_id": half }),
     );
     assert!(
-        w.refused("txn.edit", json!({ "id": grocer, "amount_minor": 1 }))
-            .contains("unlink the transfer first")
+        w.refused(
+            "txn.edit",
+            json!({ "id": grocer, "amount": "0.01", "flow": "in"})
+        )
+        .contains("unlink the transfer first")
     );
     // The line's origin never turns back into a hand line.
     let error = w
@@ -884,8 +1019,8 @@ fn a_pending_line_the_bank_posts_later_and_a_foreign_purchase_are_the_banks_word
         json!({
             "origin": { "ref": id, "label": "Everyday", "fills": id },
             "records": [{ "external_id": "ofx:1", "fields": {
-                "title": "CAFE ROMA", "posted_on": "2026-03-02", "amount_minor": -1_100,
-                "status": status, "original_amount_minor": -1_000, "original_currency": "EUR" } }],
+                "title": "CAFE ROMA", "posted_on": "2026-03-02", "amount": "11.00", "flow": "out",
+                "status": status, "original_amount": "10.00", "original_currency": "EUR" } }],
         })
     };
     w.ok("follow.statement", record("pending"));
@@ -918,7 +1053,7 @@ fn a_rule_names_and_files_a_line_when_it_is_added_and_a_correction_survives_a_re
     let id = account(&w, "Everyday");
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "blue coffee", "category_id": "category:food.dining",
+        json!({ "match_mode": "contains", "match_text": "blue coffee", "category_id": "category:food.dining",
                 "display_name": "Blue Coffee" }),
     );
     import(&w, &id, &[COFFEE]);
@@ -961,7 +1096,7 @@ fn a_statement_that_seems_to_be_a_hand_line_only_proposes_the_match_and_confirm_
     let id = account(&w, "Everyday");
     let by_hand = w.ok(
         "txn.add",
-        json!({ "account_id": id, "posted_on": "2026-03-01", "amount_minor": -4_250,
+        json!({ "account_id": id, "posted_on": "2026-03-01", "amount": "42.50", "flow": "out",
                 "title": "Whole Foods", "memo": "party food", "category_id": "category:food.groceries" }),
     )["id"]
         .as_str()
@@ -1193,9 +1328,9 @@ fn a_line_in_a_transfer_or_a_split_that_would_change_amount_is_not_confirmed_sil
     let split = hand(&w, &id, "2026-03-01", -1_000, "Mixed");
     w.ok(
         "txn.split",
-        json!({ "id": split, "parts": [
-            { "category_id": "category:food.groceries", "amount_minor": -600 },
-            { "category_id": "category:shopping.general", "amount_minor": -400 } ] }),
+        json!({ "id": split, "splits": [
+            { "category_id": "category:food.groceries", "amount": "6.00", "flow": "out"},
+            { "category_id": "category:shopping.general", "amount": "4.00", "flow": "out"} ] }),
     );
     import(&w, &id, &[("csv:s", "2026-03-01", -1_100, "MIXED SHOP")]);
     let statement = stated(&w, "csv:s");
@@ -1248,10 +1383,10 @@ fn a_line_has_one_part_several_or_none_and_the_parts_add_up_to_the_amount() {
         parts(&w, &line),
         [("category:food.groceries".to_owned(), -1_000)]
     );
-    let three = json!({ "id": line, "parts": [
-        { "category_id": "category:food.groceries", "amount_minor": -600, "memo": "food" },
-        { "category_id": "category:shopping.general", "amount_minor": -300 },
-        { "category_id": "category:health.care", "amount_minor": -100 } ] });
+    let three = json!({ "id": line, "splits": [
+        { "category_id": "category:food.groceries", "amount": "6.00", "flow": "out", "memo": "food" },
+        { "category_id": "category:shopping.general", "amount": "3.00", "flow": "out"},
+        { "category_id": "category:health.care", "amount": "1.00", "flow": "out"} ] });
     let done = w.ok("txn.split", three.clone());
     assert_eq!(done["changed"], true);
     assert_eq!(parts(&w, &line).len(), 3);
@@ -1260,30 +1395,33 @@ fn a_line_has_one_part_several_or_none_and_the_parts_add_up_to_the_amount() {
     assert!(
         w.refused(
             "txn.split",
-            json!({ "id": line, "parts": [
-                { "category_id": "category:food.groceries", "amount_minor": -600 },
-                { "category_id": "category:health.care", "amount_minor": -100 } ] })
+            json!({ "id": line, "splits": [
+                { "category_id": "category:food.groceries", "amount": "6.00", "flow": "out"},
+                { "category_id": "category:health.care", "amount": "1.00", "flow": "out"} ] })
         )
         .contains("add up")
     );
     assert!(
         w.refused(
             "txn.split",
-            json!({ "id": line, "parts": [
-                { "category_id": "category:nope", "amount_minor": -1_000 } ] })
+            json!({ "id": line, "splits": [
+                { "category_id": "category:nope", "amount": "10.00", "flow": "out"} ] })
         )
         .contains("That category is no longer here.")
     );
     // A split line's amount is edited only with the new parts.
     assert!(
-        w.refused("txn.edit", json!({ "id": line, "amount_minor": -2_000 }))
-            .contains("say how the new amount is split")
+        w.refused(
+            "txn.edit",
+            json!({ "id": line, "amount": "20.00", "flow": "out"})
+        )
+        .contains("say how the new amount is split")
     );
     w.ok(
         "txn.edit",
-        json!({ "id": line, "amount_minor": -2_000, "splits": [
-            { "category_id": "category:food.groceries", "amount_minor": -1_500 },
-            { "category_id": "category:health.care", "amount_minor": -500 } ] }),
+        json!({ "id": line, "amount": "20.00", "flow": "out", "splits": [
+            { "category_id": "category:food.groceries", "amount": "15.00", "flow": "out"},
+            { "category_id": "category:health.care", "amount": "5.00", "flow": "out"} ] }),
     );
     // Filing the whole line under one category folds the parts; none clears them.
     w.ok(
@@ -1323,9 +1461,9 @@ fn every_path_that_writes_a_line_or_its_parts_is_held_to_the_sum_by_the_commit_g
     let line = hand(&w, &id, "2026-03-01", -1_000, "Costco");
     w.ok(
         "txn.split",
-        json!({ "id": line, "parts": [
-            { "category_id": "category:food.groceries", "amount_minor": -600 },
-            { "category_id": "category:shopping.general", "amount_minor": -400 } ] }),
+        json!({ "id": line, "splits": [
+            { "category_id": "category:food.groceries", "amount": "6.00", "flow": "out"},
+            { "category_id": "category:shopping.general", "amount": "4.00", "flow": "out"} ] }),
     );
     let fresh = w.mint();
     let line_sql = common::sql_id(&line);
@@ -1409,9 +1547,9 @@ fn a_purged_category_refiles_its_parts_under_its_group_and_the_line_keeps_summin
     let split = hand(&w, &id, "2026-03-01", -1_000, "Mixed");
     w.ok(
         "txn.split",
-        json!({ "id": split, "parts": [
-            { "category_id": beans, "amount_minor": -600 },
-            { "category_id": "category:health.care", "amount_minor": -400 } ] }),
+        json!({ "id": split, "splits": [
+            { "category_id": beans, "amount": "6.00", "flow": "out"},
+            { "category_id": "category:health.care", "amount": "4.00", "flow": "out"} ] }),
     );
     let whole = hand(&w, &id, "2026-03-02", -300, "Only beans");
     w.ok(
@@ -1422,9 +1560,9 @@ fn a_purged_category_refiles_its_parts_under_its_group_and_the_line_keeps_summin
     let twice = hand(&w, &id, "2026-03-03", -500, "Twice");
     w.ok(
         "txn.split",
-        json!({ "id": twice, "parts": [
-            { "category_id": beans, "amount_minor": -200, "memo": "first" },
-            { "category_id": "category:food", "amount_minor": -300, "memo": "second" } ] }),
+        json!({ "id": twice, "splits": [
+            { "category_id": beans, "amount": "2.00", "flow": "out", "memo": "first" },
+            { "category_id": "category:food", "amount": "3.00", "flow": "out", "memo": "second" } ] }),
     );
     w.ok("entity.purge", json!({ "id": beans }));
     assert_eq!(parts(&w, &twice), [("category:food".to_owned(), -500)]);
@@ -1450,11 +1588,11 @@ fn an_ungrouped_category_purge_refuses_multi_part_lines_until_explicit_reassignm
         json!({
             "account_id": account,
             "posted_on": "2026-03-01",
-            "amount_minor": -500,
+            "amount": "5.00", "flow": "out",
             "title": "Mixed care",
             "splits": [
-                { "category_id": pets, "amount_minor": -200, "memo": "food" },
-                { "category_id": "category:health.care", "amount_minor": -300, "memo": "clinic" }
+                { "category_id": pets, "amount": "2.00", "flow": "out", "memo": "food" },
+                { "category_id": "category:health.care", "amount": "3.00", "flow": "out", "memo": "clinic" }
             ]
         }),
     )["id"]
@@ -1465,12 +1603,12 @@ fn an_ungrouped_category_purge_refuses_multi_part_lines_until_explicit_reassignm
     let repeated = w.ok(
         "txn.add",
         json!({
-            "account_id": account, "posted_on": "2026-03-02", "amount_minor": -500,
+            "account_id": account, "posted_on": "2026-03-02", "amount": "5.00", "flow": "out",
             "title": "Repeated category",
             "splits": [
-                { "category_id": pets, "amount_minor": -50, "memo": "small" },
-                { "category_id": pets, "amount_minor": -150, "memo": "large" },
-                { "category_id": "category:health.care", "amount_minor": -300, "memo": "clinic" }
+                { "category_id": pets, "amount": "0.50", "flow": "out", "memo": "small" },
+                { "category_id": pets, "amount": "1.50", "flow": "out", "memo": "large" },
+                { "category_id": "category:health.care", "amount": "3.00", "flow": "out", "memo": "clinic" }
             ]
         }),
     )["id"]
@@ -1480,13 +1618,13 @@ fn an_ungrouped_category_purge_refuses_multi_part_lines_until_explicit_reassignm
     w.ok(
         "budget.set",
         json!({
-            "month": "2026-03", "category_id": pets, "amount_minor": 20_000
+            "month": "2026-03", "category_id": pets, "amount": "200.00"
         }),
     );
     w.ok(
         "budget.set",
         json!({
-            "month": "2026-03", "category_id": "category:health.care", "amount_minor": 30_000
+            "month": "2026-03", "category_id": "category:health.care", "amount": "300.00"
         }),
     );
     let split_rows = |id: &str| {
@@ -1610,6 +1748,242 @@ fn an_ungrouped_category_purge_refuses_multi_part_lines_until_explicit_reassignm
 // 6. Transfers
 // ---------------------------------------------------------------------------------------------
 
+fn move_money(w: &World, from: &str, to: &str) -> Value {
+    json!({
+        "id":w.mint(),"other_id":w.mint(),"account_id":from,"to_account_id":to,
+        "amount": "25.00","posted_on":"2026-02-28","title":"Card payment","memo":"For February"
+    })
+}
+
+#[test]
+fn one_transfer_has_two_distinct_lines_and_replay_adds_nothing() {
+    let w = world("one_transfer");
+    let bank = account(&w, "Checking");
+    let savings = account(&w, "Savings");
+    let mut input = move_money(&w, &bank, &savings);
+    input["from_rev"] = json!(0);
+    input["to_rev"] = json!(0);
+    let made = w.ok("txn.transfer", input.clone());
+    assert_eq!(made["created_ids"], json!([input["id"], input["other_id"]]));
+    assert!(w.refused("txn.transfer", input).contains("already"));
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM txn WHERE entered='hand' AND memo='For February'",
+            &[]
+        ),
+        2
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM transfer WHERE made_together", &[]),
+        1
+    );
+    for (account, amount) in [(&bank, -2500), (&savings, 2500)] {
+        assert_eq!(
+            read(&w, |c| money::balance_on(c, account, "2026-02-28")),
+            Some(amount)
+        );
+    }
+    let targets =
+        json!([{"id":made["id"],"expected_rev":0},{"id":made["other_id"],"expected_rev":0}]);
+    w.ok("history.restore_many", json!({"trash_items":targets}));
+    for account in [&bank, &savings] {
+        assert_eq!(
+            read(&w, |c| money::balance_on(c, account, "2026-02-28")),
+            Some(0)
+        );
+    }
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE kind='txn' AND deleted_at IS NOT NULL",
+            &[]
+        ),
+        2
+    );
+}
+
+#[test]
+fn one_transfer_refuses_invalid_or_stale_sides_before_creating_either() {
+    let w = world("move_refusals");
+    let a = account(&w, "Bank");
+    let b = account(&w, "Cash");
+    let eur = account_in(&w, "Euros", "checking", "EUR");
+    let base = move_money(&w, &a, &b);
+    for (field, bad) in [
+        ("to_account_id", json!(a)),
+        ("to_account_id", json!(eur)),
+        ("account_id", json!(w.mint())),
+        ("to_amount", json!("24.99")),
+        ("posted_on", json!("2026-02-29")),
+        ("from_rev", json!(300)),
+        ("to_rev", json!(100)),
+        ("other_id", base["id"].clone()),
+        ("other_id", json!("not an id")),
+        ("amount", json!("-0.01")),
+        ("amount", json!("0.00")),
+        ("to_amount", json!("0.00")),
+        ("id", json!(b)),
+    ] {
+        let mut input = base.clone();
+        input[field] = bad;
+        assert!(!w.refused("txn.transfer", input).is_empty());
+        assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM txn", &[]), 0);
+    }
+    let mut good = move_money(&w, &a, &eur);
+    good["to_amount"] = json!("23.33");
+    w.ok("txn.transfer", good);
+    assert_eq!(
+        read(&w, |c| money::balance_on(c, &eur, "2026-03-01")),
+        Some(2333)
+    );
+    assert_eq!(
+        read(&w, |c| money::balance_on(c, &a, "2026-03-01")),
+        Some(-2500)
+    );
+}
+
+#[test]
+fn statements_confirm_the_two_sides_in_either_order_without_breaking_the_transfer() {
+    for inbound_first in [true, false] {
+        let w = world(if inbound_first {
+            "in_first"
+        } else {
+            "out_first"
+        });
+        let a = account(&w, "Bank");
+        let b = account_in(&w, "Euros", "checking", "EUR");
+        let mut input = move_money(&w, &a, &b);
+        input["to_amount"] = json!("23.00");
+        let made = w.ok("txn.transfer", input);
+        let mut sides = [
+            (&a, "id", "bank:out", -2500),
+            (&b, "other_id", "bank:in", 2300),
+        ];
+        if inbound_first {
+            sides.reverse();
+        }
+        for (account, key, ext, amount) in sides {
+            let hand = made[key].as_str().unwrap();
+            import(&w, account, &[(ext, "2026-03-01", amount, "Transfer")]);
+            let line = stated(&w, ext);
+            assert_ne!(line, hand);
+            let proposals = read(&w, |c| txn::proposed_matches(c, account));
+            assert_eq!(proposals.len(), 1);
+            assert_eq!(proposals[0].hand_id, hand);
+            assert_eq!(proposals[0].statement_id, line);
+            w.ok(
+                "txn.confirm_match",
+                json!({"hand_id":hand,"statement_id":line}),
+            );
+            assert_eq!(stated(&w, ext), hand);
+            assert_eq!(
+                w.one::<i64>(
+                    "SELECT COUNT(*) FROM transfer WHERE outflow_id=?1 AND inflow_id=?2",
+                    &[
+                        made["id"].as_str().unwrap(),
+                        made["other_id"].as_str().unwrap()
+                    ]
+                ),
+                1
+            );
+            import(&w, account, &[(ext, "2026-03-01", amount, "Transfer")]);
+            assert_eq!(
+                w.one::<i64>("SELECT COUNT(*) FROM txn WHERE account_id=?1", &[account]),
+                1
+            );
+        }
+        assert_eq!(
+            w.one::<i64>("SELECT COUNT(*) FROM txn WHERE entered='statement'", &[]),
+            2
+        );
+    }
+}
+
+#[test]
+fn a_transfer_never_hides_a_fee_or_accepts_a_zero_side() {
+    let w = world("transfer-magnitudes");
+    let a = account(&w, "Everyday");
+    let b = account(&w, "Savings");
+    let day = "2026-03-05";
+    let out = hand(&w, &a, day, -2000, "Sent");
+    let into = hand(&w, &b, day, 3000, "Received");
+    let zero_a = hand(&w, &a, day, 0, "Zero A");
+    let zero_b = hand(&w, &b, day, 0, "Zero B");
+    for (left, right) in [(&out, &zero_b), (&zero_a, &into), (&zero_a, &zero_b)] {
+        assert!(
+            w.refused("txn.link_transfer", json!({"id":left,"other_id":right}))
+                .contains("positive")
+        );
+    }
+    for (left, right) in [(&out, &into), (&into, &out)] {
+        let why = w.refused("txn.link_transfer", json!({"id":left,"other_id":right}));
+        assert!(
+            why.contains("equal amounts") && why.contains("separate expense"),
+            "{why}"
+        );
+    }
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM transfer", &[]), 0);
+    w.ok("txn.edit", json!({"id":into,"amount":"20"}));
+    let previous = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&into]);
+    w.ok("txn.link_transfer", json!({"id":into,"other_id":out}));
+    assert!(
+        w.refused("history.restore_version", json!({"id":into,"seq":previous}))
+            .contains("equal amounts")
+    );
+    for (id, expected) in [(&into, 2000), (&out, -2000)] {
+        for (amount, why) in [
+            ("0", "positive"),
+            ("30", "equal amounts"),
+            ("19.99", "equal amounts"),
+        ] {
+            assert!(
+                w.refused("txn.edit", json!({"id":id,"amount":amount}))
+                    .contains(why)
+            );
+            assert_eq!(
+                w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[id]),
+                expected
+            );
+        }
+    }
+    w.ok("entity.trash", json!({"id":into}));
+    assert!(
+        w.refused("txn.edit", json!({"id":out,"amount":"21"}))
+            .contains("equal amounts")
+    );
+    w.ok("entity.restore", json!({"id":into}));
+    w.ok("txn.edit", json!({"id":out,"memo":"From savings"}));
+    hand(&w, &a, day, -125, "Bank fee");
+    let spending = read(&w, |c| money::spending_in_month(c, "2026-03"));
+    assert_eq!(
+        spending.iter().map(|line| line.amount_minor).sum::<i64>(),
+        -125
+    );
+    w.ok("txn.unlink_transfer", json!({"id":out}));
+    w.ok("txn.edit", json!({"id":into,"amount":"30"}));
+}
+
+#[test]
+fn correcting_an_account_currency_keeps_matching_transfer_values_even_across_scales() {
+    let w = world("transfer-currency-correction");
+    let a = account(&w, "Everyday");
+    for currency in ["EUR", "JPY"] {
+        let other = account_in(&w, currency, "checking", currency);
+        let out = hand(&w, &a, "2026-03-05", -2000, "Sent");
+        let into = hand(&w, &other, "2026-03-05", 1500, "Received");
+        w.ok("txn.link_transfer", json!({"id":out,"other_id":into}));
+        for (id, code) in [(&a, currency), (&other, "USD")] {
+            let why = w.refused("account.edit", json!({"id":id,"currency":code}));
+            assert!(why.contains("different amounts"), "{why}");
+        }
+        w.ok("txn.edit", json!({"id":into,"amount":"20"}));
+        w.ok("account.edit", json!({"id":other,"currency":"USD"}));
+        assert_eq!(
+            w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[&into]),
+            2000
+        );
+    }
+}
+
 #[test]
 fn a_transfer_pairs_two_lines_of_two_accounts_in_one_currency_or_two_and_goes_with_either_line() {
     let w = world("transfers");
@@ -1661,14 +2035,20 @@ fn a_transfer_pairs_two_lines_of_two_accounts_in_one_currency_or_two_and_goes_wi
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM transfer", &[]), 2);
     // A half keeps its account and its direction while it is paired.
     assert!(
-        w.refused("txn.edit", json!({ "id": got, "amount_minor": -1 }))
-            .contains("keeps its direction")
+        w.refused(
+            "txn.edit",
+            json!({ "id": got, "amount": "0.01", "flow": "out"})
+        )
+        .contains("keeps its direction")
     );
     assert!(
         w.refused("txn.edit", json!({ "id": got, "account_id": usd }))
             .contains("stays in its account")
     );
-    w.ok("txn.edit", json!({ "id": got, "amount_minor": 9_300 }));
+    w.ok(
+        "txn.edit",
+        json!({ "id": got, "amount": "93.00", "flow": "in"}),
+    );
     // Neither half is spent: a movement of the member's own money is in no month's spending.
     assert!(
         read(&w, |c| money::spending_in_month(c, "2026-03"))
@@ -1741,56 +2121,73 @@ fn a_category_is_added_under_a_group() {
 }
 
 #[test]
-fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_no_copy_of_others() {
+fn budget_edits_resolve_only_a_unique_currency_and_write_no_copy_of_others() {
     let w = world("budgets");
     // Multi-currency budgets support explicit ISO currency codes independently of USD.
     let outcome = w.run(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 1, "currency": "eur" }),
+        json!({ "month": "2026-03", "category_id": "category:food", "amount": "0.01", "currency": "eur" }),
     );
     assert_eq!(outcome.status, centraid_vault::CommandStatus::Failed);
     assert_eq!(
         w.ok(
             "budget.set",
-            json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 45_000, "currency": "EUR" }),
+            json!({ "month": "2026-03", "category_id": "category:food", "amount": "450.00", "currency": "EUR" }),
         )["changed"],
         true
     );
-    let plan =
-        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 60_000 });
+    let only = w.ok(
+        "budget.set",
+        json!({ "month": "2026-03", "category_id": "category:food", "amount": "550.00" }),
+    );
+    assert_eq!(only["budget_undo"]["currency"], "EUR");
+    w.ok(
+        "history.restore_many",
+        json!({"budgets":[only["budget_undo"]]}),
+    );
+    let plan = json!({ "month": "2026-03", "category_id": "category:food", "currency":"USD", "amount": "600.00"});
     let revisions =
         |id: &str| w.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[id]);
     let before = revisions("category:food");
     assert_eq!(w.ok("budget.set", plan.clone())["changed"], true);
     assert_eq!(w.ok("budget.set", plan)["changed"], false);
+    for mut patch in [
+        json!({"carry":true}),
+        json!({"amount":"1.00"}),
+        json!({"amount":null}),
+    ] {
+        patch["month"] = json!("2026-03");
+        patch["category_id"] = json!("category:food");
+        assert!(w.refused("budget.set", patch).contains("currency"));
+    }
     w.ok(
         "budget.set",
-        json!({ "month": "2026-04", "category_id": "category:food", "amount_minor": 70_000 }),
+        json!({ "month": "2026-04", "category_id": "category:food", "amount": "700.00"}),
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "grocer", "category_id": "category:food" }),
+        json!({ "match_mode": "contains", "match_text": "grocer", "category_id": "category:food" }),
     );
     // A budget and a rule are outside their category's snapshot: no version of it was written.
     assert_eq!(revisions("category:food"), before);
     assert!(
         w.refused(
             "budget.set",
-            json!({ "month": "2026-13", "category_id": "category:food", "amount_minor": 1 })
+            json!({ "month": "2026-13", "category_id": "category:food", "amount": "0.01"})
         )
         .contains("real month")
     );
     assert!(
         w.refused(
-            "budget.set_carry",
+            "budget.set",
             json!({ "month": "2026-05", "category_id": "category:food", "carry": true })
         )
         .contains("Set an amount")
     );
     assert_eq!(
         w.ok(
-            "budget.set_carry",
-            json!({ "month": "2026-03", "category_id": "category:food", "carry": true })
+            "budget.set",
+            json!({ "month": "2026-03", "category_id": "category:food", "currency":"USD", "carry": true })
         )["changed"],
         true
     );
@@ -1813,7 +2210,7 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
     // Setting the amount again keeps the carry it had.
     w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 65_000 }),
+        json!({ "month": "2026-03", "category_id": "category:food", "currency":"USD", "amount": "650.00"}),
     );
     assert_eq!(
         w.one::<i64>(
@@ -1825,7 +2222,7 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
     assert_eq!(
         w.ok(
             "budget.set",
-            json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": null })
+            json!({ "month": "2026-03", "category_id": "category:food", "currency":"USD", "amount": null})
         )["changed"],
         true
     );
@@ -1833,7 +2230,7 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
     assert_eq!(
         w.ok(
             "budget.set",
-            json!({ "month": "2026-03", "category_id": "category:food", "currency": "EUR", "amount_minor": null })
+            json!({ "month": "2026-03", "category_id": "category:food", "currency": "EUR", "amount": null})
         )["changed"],
         true
     );
@@ -1841,19 +2238,58 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
 }
 
 #[test]
+fn a_carry_only_budget_edit_keeps_the_amount_and_undo_checks_both_fields() {
+    let w = world("budget_patch");
+    let mut plan = json!({ "month":"2026-03", "category_id":"category:food" });
+    assert_eq!(
+        w.run("budget.set", plan.clone()).status,
+        centraid_vault::CommandStatus::Failed
+    );
+    plan["amount"] = json!("62.00");
+    w.ok("budget.set", plan.clone());
+    let carry = json!({ "month":"2026-03", "category_id":"category:food", "carry":true });
+    let done = w.ok("budget.set", carry.clone());
+    assert_eq!(done["replaced"], json!({"carry":false}));
+    let undo = &done["budget_undo"];
+    assert_eq!(
+        undo["expected_current"],
+        json!({"amount": "62.00", "carry":true})
+    );
+    assert_eq!(undo["restore"], json!({"amount": "62.00", "carry":false}));
+    let same = w.ok("budget.set", carry.clone());
+    assert_eq!(same["changed"], false);
+    assert!(same["budget_undo"].is_null());
+    w.ok("history.restore_many", json!({"budgets":[undo]}));
+    assert_eq!(w.ok("budget.set", carry)["changed"], true);
+    plan["amount"] = json!("70.00");
+    w.ok("budget.set", plan.clone());
+    assert!(
+        w.refused("history.restore_many", json!({"budgets":[undo]}))
+            .contains("changed since")
+    );
+    plan["amount"] = Value::Null;
+    let deleted = w.ok("budget.set", plan);
+    assert_eq!(
+        deleted["budget_undo"]["restore"],
+        json!({"amount": "70.00", "carry":true})
+    );
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM budget", &[]), 0);
+}
+
+#[test]
 fn guarded_metadata_undo_restores_budget_and_checkpoint_only_when_the_written_state_is_current() {
     let w = world("guarded-metadata-undo");
     let first = w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 100 }),
+        json!({ "month": "2026-03", "category_id": "category:food", "amount": "1.00"}),
     );
     let receipt = w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 200 }),
+        json!({ "month": "2026-03", "category_id": "category:food", "amount": "2.00"}),
     )["budget_undo"]
         .clone();
-    assert_eq!(receipt["restore"]["amount_minor"], 100);
-    assert_eq!(receipt["expected_current"]["amount_minor"], 200);
+    assert_eq!(receipt["restore"]["amount"], "1.00");
+    assert_eq!(receipt["expected_current"]["amount"], "2.00");
     w.ok("history.restore_many", json!({ "budgets": [receipt] }));
     assert_eq!(
         w.one::<i64>(
@@ -1865,11 +2301,11 @@ fn guarded_metadata_undo_restores_budget_and_checkpoint_only_when_the_written_st
 
     let receipt = w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 300 }),
+        json!({ "month": "2026-03", "category_id": "category:food", "amount": "3.00"}),
     )["budget_undo"]
         .clone();
     w.ok(
-        "budget.set_carry",
+        "budget.set",
         json!({ "month": "2026-03", "category_id": "category:food", "carry": true }),
     );
     let candidate = w.ok("person.add", json!({ "title": "Undo candidate" }))["id"]
@@ -1903,12 +2339,12 @@ fn guarded_metadata_undo_restores_budget_and_checkpoint_only_when_the_written_st
 
     let account = account(&w, "Receipt checking");
     let checkpoint = w.ok(
-        "checkpoint.record",
-        json!({ "account_id": &account, "day": "2026-03-01", "balance_minor": 1000 }),
+        "checkpoint.add",
+        json!({ "account_id": &account, "day": "2026-03-01", "balance": "10.00"}),
     )["checkpoint_undo"]
         .clone();
-    assert_eq!(checkpoint["expected_balance_minor"], 1000);
-    assert_eq!(checkpoint["restore_balance_minor"], Value::Null);
+    assert_eq!(checkpoint["expected_balance"], "10.00");
+    assert_eq!(checkpoint["restore_balance"], Value::Null);
     w.ok(
         "history.restore_many",
         json!({ "checkpoints": [checkpoint] }),
@@ -1922,13 +2358,13 @@ fn guarded_metadata_undo_restores_budget_and_checkpoint_only_when_the_written_st
     );
 
     let checkpoint = w.ok(
-        "checkpoint.record",
-        json!({ "account_id": &account, "day": "2026-03-01", "balance_minor": 1000 }),
+        "checkpoint.add",
+        json!({ "account_id": &account, "day": "2026-03-01", "balance": "10.00"}),
     )["checkpoint_undo"]
         .clone();
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": &account, "day": "2026-03-01", "balance_minor": 2000 }),
+        "checkpoint.add",
+        json!({ "account_id": &account, "day": "2026-03-01", "balance": "20.00"}),
     );
     assert!(
         w.refused(
@@ -1955,7 +2391,7 @@ fn of_two_equally_specific_rules_the_earlier_one_decides() {
     let rule = |words: &str, category: &str, name: &str| {
         w.ok(
             "rule.add",
-            json!({ "match": "contains", "text": words, "category_id": category,
+            json!({ "match_mode": "contains", "match_text": words, "category_id": category,
                     "display_name": name }),
         )["id"]
             .as_str()
@@ -2016,11 +2452,11 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "coffee", "category_id": "category:food.dining" }),
+        json!({ "match_mode": "contains", "match_text": "coffee", "category_id": "category:food.dining" }),
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "coffee", "min": 5000,
+        json!({ "match_mode": "contains", "match_text": "coffee", "min": "50.00",
                 "category_id": "category:shopping.general", "display_name": "Roasters" }),
     );
     // The pattern is a JSON object the vault defines, with its version; the order is its position.
@@ -2084,9 +2520,9 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     let coffee = stated(&w, COFFEE.0);
     w.ok(
         "txn.split",
-        json!({ "id": coffee, "parts": [
-            { "category_id": "category:fees", "amount_minor": -150 },
-            { "category_id": "category:fun.entertainment", "amount_minor": -300 } ] }),
+        json!({ "id": coffee, "splits": [
+            { "category_id": "category:fees", "amount": "1.50", "flow": "out"},
+            { "category_id": "category:fun.entertainment", "amount": "3.00", "flow": "out"} ] }),
     );
     assert_eq!(
         w.ok("rule.apply", json!({ "overwrite": true }))["recategorised"],
@@ -2107,7 +2543,7 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     let first = w.strings("SELECT id FROM rule ORDER BY position", &[])[0].clone();
     w.ok(
         "rule.edit",
-        json!({ "id": first, "text": "espresso", "position": 9 }),
+        json!({ "id": first, "match_text": "espresso", "position": 9 }),
     );
     assert_eq!(
         w.one::<String>("SELECT match_text FROM rule WHERE id = ?1", &[&first]),
@@ -2120,7 +2556,7 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     assert!(
         w.refused(
             "rule.add",
-            json!({ "match": "is", "text": "x", "category_id": "category:fees" })
+            json!({ "match_mode": "is", "match_text": "x", "category_id": "category:fees" })
         )
         .contains("archived")
     );
@@ -2150,7 +2586,7 @@ fn spending_by_category_and_month_reads_the_one_table_and_leaves_out_what_is_not
         .expect("an id")
         .to_owned();
     let lines = |account: &str, day: &str, amount: i64, category: Option<&str>| {
-        let mut input = json!({ "account_id": account, "posted_on": day, "amount_minor": amount });
+        let mut input = json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount)});
         if let Some(category) = category {
             input["category_id"] = json!(category);
         }
@@ -2168,9 +2604,9 @@ fn spending_by_category_and_month_reads_the_one_table_and_leaves_out_what_is_not
     let split = lines(&usd, "2026-03-15", -1_000, None);
     w.ok(
         "txn.split",
-        json!({ "id": split, "parts": [
-            { "category_id": "category:food.groceries", "amount_minor": -700 },
-            { "category_id": "category:shopping.general", "amount_minor": -300 } ] }),
+        json!({ "id": split, "splits": [
+            { "category_id": "category:food.groceries", "amount": "7.00", "flow": "out"},
+            { "category_id": "category:shopping.general", "amount": "3.00", "flow": "out"} ] }),
     );
     let pending = lines(&usd, "2026-03-16", -555, Some("category:fees"));
     w.ok("txn.edit", json!({ "id": pending, "status": "pending" }));
@@ -2329,7 +2765,7 @@ fn a_line_is_found_by_its_name_memo_category_and_account_and_by_its_earlier_word
     let id = account(&w, "Vacation fund");
     let line = w.ok(
         "txn.add",
-        json!({ "account_id": id, "posted_on": "2026-03-01", "amount_minor": -1_000,
+        json!({ "account_id": id, "posted_on": "2026-03-01", "amount": "10.00", "flow": "out",
                 "title": "Quokka tours", "memo": "wombat entry", "category_id": "category:fun.entertainment" }),
     )["id"]
         .as_str()
@@ -2383,7 +2819,7 @@ fn a_hand_line_keeps_earlier_versions_and_a_confirmed_one_cannot_go_back_to_the_
     let line = hand(&w, &id, "2026-03-01", -4_000, "Dinner");
     w.ok(
         "txn.edit",
-        json!({ "id": line, "amount_minor": -4_250, "memo": "with tip" }),
+        json!({ "id": line, "amount": "42.50", "flow": "out", "memo": "with tip" }),
     );
     let versions = w.strings(
         "SELECT CAST(json_extract(state, '$.txn.amount_minor') AS TEXT) FROM revision WHERE entity_id = ?1 ORDER BY seq",
@@ -2439,9 +2875,9 @@ fn a_hand_line_keeps_earlier_versions_and_a_confirmed_one_cannot_go_back_to_the_
     w.ok("txn.edit", json!({ "id": line, "memo": "member memo" }));
     w.ok(
         "txn.split",
-        json!({ "id": line, "parts": [
-            { "category_id": "category:food.groceries", "amount_minor": -2_500 },
-            { "category_id": "category:shopping.general", "amount_minor": -2_000 }
+        json!({ "id": line, "splits": [
+            { "category_id": "category:food.groceries", "amount": "25.00", "flow": "out"},
+            { "category_id": "category:shopping.general", "amount": "20.00", "flow": "out"}
         ] }),
     );
     // A later memo edit has a prior version with the member's exact memo and split categories.
@@ -2640,10 +3076,10 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
     let id = w.ok(
         "rule.add",
         json!({
-            "match": "contains",
-            "text": "COFFEE",
-            "min": 100,
-            "max": 1000,
+            "match_mode": "contains",
+            "match_text": "COFFEE",
+            "min": "1.00",
+            "max": "10.00",
             "account_id": account_id,
             "category_id": category_id,
             "display_name": "Cafe"
@@ -2658,7 +3094,7 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
         "rule.edit",
         json!({
             "id": id,
-            "text": "COFFEE SHOP",
+            "match_text": "COFFEE SHOP",
             "expected_current": opened,
         }),
     );
@@ -2668,8 +3104,8 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
         "the inverse guard names the exact state written by this edit"
     );
     assert_ne!(current["match_text"], opened["match_text"]);
-    assert_eq!(current["min_minor"], 100);
-    assert_eq!(current["max_minor"], 1000);
+    assert_eq!(current["min"], "1.00");
+    assert_eq!(current["max"], "10.00");
     assert_eq!(current["account_id"], account_id);
     let stamp = w.one::<i64>("SELECT created_at FROM rule WHERE id=?1", &[&id]);
     let other_category = category(&w, "Travel", None);
@@ -2735,7 +3171,10 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
         }),
     );
     assert!(rule_current(&w, &id)["display_name"].is_null());
-    w.ok("rule.edit", json!({ "id": id, "text": "COFFEE HOUSE" }));
+    w.ok(
+        "rule.edit",
+        json!({ "id": id, "match_text": "COFFEE HOUSE" }),
+    );
     assert!(
         rule_current(&w, &id)["display_name"].is_null(),
         "an omitted nullable field stays cleared"
@@ -2744,7 +3183,7 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
     let before_undo = rule_current(&w, &id);
     let forward = w.ok(
         "rule.edit",
-        json!({ "id": id, "text": "Undo probe", "expected_current": before_undo }),
+        json!({ "id": id, "match_text": "Undo probe", "expected_current": before_undo }),
     );
     let after_forward = rule_current(&w, &id);
     assert_eq!(
@@ -2765,14 +3204,14 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
 fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
     let w = world("d15-cross-app-rules");
     let urgent_note = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Tax Invoice 2026", "body": "..." }),
     )["id"]
         .as_str()
         .unwrap()
         .to_owned();
     let other_note = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Grocery ideas", "body": "..." }),
     )["id"]
         .as_str()
@@ -2783,8 +3222,8 @@ fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
         "rule.add",
         json!({
             "scope": "note",
-            "match": "contains",
-            "text": "invoice",
+            "match_mode": "contains",
+            "match_text": "invoice",
             "action_json": { "star": true, "tag": "taxes" }
         }),
     )["id"]
@@ -2796,8 +3235,8 @@ fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
         json!({
             "scope": "note",
             "enabled": false,
-            "match": "contains",
-            "text": "grocery",
+            "match_mode": "contains",
+            "match_text": "grocery",
             "action_json": { "star": true }
         }),
     )["id"]
@@ -2836,13 +3275,13 @@ fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
             "rule.add",
             json!({
                 "scope": "note",
-                "match": "is",
-                "text": "x",
-                "min": 100,
+                "match_mode": "is",
+                "match_text": "x",
+                "min": "1.00",
                 "action_json": { "star": true }
             })
         )
-        .contains("transaction")
+        .contains("transaction rules")
     );
     // Disabling an active rule or editing enabled flag works cleanly.
     w.ok("rule.edit", json!({ "id": rule_id, "enabled": false }));
@@ -2863,7 +3302,7 @@ fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
                 "account_id": id,
                 "posted_on": "2026-03-05",
                 "value_date": "2026-02-30",
-                "amount_minor": -500
+                "amount": "5.00", "flow": "out"
             })
         )
         .contains("real date")
@@ -2875,7 +3314,7 @@ fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
             "account_id": id,
             "posted_on": "2026-03-05",
             "value_date": "2026-03-04",
-            "amount_minor": -1_200,
+            "amount": "12.00", "flow": "out",
             "title": "Rent",
             "check_number": " 1042 "
         }),
@@ -2897,7 +3336,7 @@ fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
         json!({
             "account_id": id,
             "posted_on": "2026-03-05",
-            "amount_minor": -300,
+            "amount": "3.00", "flow": "out",
             "title": "Cash",
             "check_number": "   "
         }),
@@ -2961,7 +3400,7 @@ fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
         json!({
             "account_id": id,
             "posted_on": "2026-04-01",
-            "amount_minor": -2_500,
+            "amount": "25.00", "flow": "out",
             "title": "Hand blank"
         }),
     )["id"]
@@ -2974,7 +3413,7 @@ fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
             "account_id": id,
             "posted_on": "2026-04-02",
             "value_date": "2026-04-01",
-            "amount_minor": -3_500,
+            "amount": "35.00", "flow": "out",
             "title": "Hand kept",
             "check_number": "777"
         }),
@@ -2994,7 +3433,7 @@ fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
                         "title": "STMT BLANK",
                         "posted_on": "2026-04-01",
                         "value_date": "2026-03-31",
-                        "amount_minor": -2_500,
+                        "amount": "25.00", "flow": "out",
                         "check_number": "501"
                     }
                 },
@@ -3004,7 +3443,7 @@ fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
                         "title": "STMT KEPT",
                         "posted_on": "2026-04-02",
                         "value_date": "2026-03-30",
-                        "amount_minor": -3_500,
+                        "amount": "35.00", "flow": "out",
                         "check_number": "888"
                     }
                 }
@@ -3051,8 +3490,8 @@ fn bounded_rules_keep_their_currency_and_batch_changes_share_an_operation() {
     let c = hand(&w, &eur, "2026-03-02", -450, "Coffee");
     w.ok(
         "rule.add",
-        json!({"match":"contains","text":"coffee","min":400,
-        "max":500,"category_id":"category:food.dining"}),
+        json!({"match_mode":"contains","match_text":"coffee","min": "4.00",
+        "max": "5.00","category_id":"category:food.dining"}),
     );
     assert_eq!(w.ok("rule.apply", json!({}))["recategorised"], 2);
     assert_eq!(parts(&w, &a)[0].0, "category:food.dining");
@@ -3084,18 +3523,18 @@ fn deleting_a_category_leaves_its_transactions_whole_and_takes_its_budgets_and_r
     w.ok(
         "txn.edit",
         json!({ "id": split, "splits": [
-            { "category_id": books, "amount_minor": -400 },
-            { "category_id": games, "amount_minor": -600 },
+            { "category_id": books, "amount": "4.00", "flow": "out"},
+            { "category_id": games, "amount": "6.00", "flow": "out"},
         ]}),
     );
     w.ok("entity.trash", json!({ "id": gone }));
     w.ok(
         "budget.set",
-        json!({ "category_id": books, "month": "2026-03", "currency": "USD", "amount_minor": 5_000 }),
+        json!({ "category_id": books, "month": "2026-03", "currency": "USD", "amount": "50.00"}),
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "books", "category_id": books }),
+        json!({ "match_mode": "contains", "match_text": "books", "category_id": books }),
     );
 
     let done = w.ok("category.delete", json!({ "id": books }));
@@ -3119,4 +3558,263 @@ fn deleting_a_category_leaves_its_transactions_whole_and_takes_its_budgets_and_r
 
     let refused = w.refused("category.delete", json!({ "id": "category:fun" }));
     assert_eq!(refused, "Delete the categories in this group first.");
+}
+
+#[test]
+fn a_restored_payment_survives_its_accounts_permanent_deletion_attempts() {
+    let w = world("restored_line");
+    let id = account(&w, "Day to day");
+    let kept = hand(&w, &id, "2026-03-05", -145, "Pear");
+    let other = hand(&w, &id, "2026-03-05", -250, "Rice");
+    w.ok("entity.trash", json!({"id": kept}));
+    w.ok("entity.trash", json!({"id": id}));
+    w.ok("entity.restore", json!({"id": kept}));
+    let live = || {
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE id = ?1 AND deleted_at IS NULL",
+            &[&kept],
+        )
+    };
+    assert_eq!(live(), 1);
+    assert!(
+        w.refused("entity.purge", json!({"id": id}))
+            .contains("Restore")
+    );
+    let emptied = w.ok("entity.empty_trash", json!({}));
+    assert_eq!(emptied["purged"], 1);
+    assert_eq!(live(), 1);
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&other]),
+        0
+    );
+    w.ok("entity.restore", json!({"id": id}));
+    assert_eq!(live(), 1);
+}
+
+#[test]
+fn automatic_cleanup_keeps_live_and_newly_retrashed_payments() {
+    for retrash in [false, true] {
+        let w = world("retrashing");
+        let id = account(&w, "Day to day");
+        let kept = hand(&w, &id, "2026-03-05", -145, "Pear");
+        w.ok("entity.trash", json!({"id": id}));
+        w.scratch.clock.advance_days(29);
+        w.ok("entity.restore", json!({"id": kept}));
+        if retrash {
+            w.ok("entity.trash", json!({"id": kept}));
+        }
+        w.scratch.clock.advance_days(2);
+        let emptied = w.ok("entity.empty_trash", json!({"due_only":true,"limit":1}));
+        assert_eq!(emptied["more"], false, "no automatic retry loop");
+        assert_eq!(
+            w.ok("entity.empty_trash", json!({"due_only":true}))["purged"],
+            0
+        );
+        assert_eq!(
+            w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&kept]),
+            1
+        );
+        w.ok("entity.restore", json!({"id": id}));
+        if retrash {
+            w.ok("entity.restore", json!({"id": kept}));
+        }
+        w.ok("entity.trash", json!({"id": id}));
+        w.ok("entity.purge", json!({"id": id}));
+        assert_eq!(
+            w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&kept]),
+            0
+        );
+    }
+}
+
+#[test]
+fn goal_savings_are_undoable_and_scale_once_on_correcting_the_account_currency() {
+    let w = world("goal-history");
+    let account = account_in(&w, "Wallet", "checking", "USD");
+    let goal=w.ok("goal.add",json!({"id":w.scratch.vault.ids().next(),"parent_id":account,"currency":"USD","title":"Paris","target": "250.00","monthly": "8.00","starting": "50.00"}))["id"].as_str().unwrap().to_owned();
+    let entry = json!({"id":goal,"entry_id":w.scratch.vault.ids().next(),"day":"2026-10-23","amount": "20.00", "flow": "in"});
+    w.ok("goal.record", entry.clone());
+    let seq = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&goal]);
+    w.ok("history.restore_version", json!({"id":goal,"seq":seq}));
+    assert_eq!(
+        w.one::<i64>("SELECT count(*) FROM goal_entry WHERE goal_id=?1", &[&goal]),
+        0
+    );
+    w.ok("goal.record", entry);
+    w.ok("account.edit", json!({"id":account,"currency":"JPY"}));
+    for (sql, want) in [
+        ("SELECT target_minor FROM goal WHERE id=?1", 250),
+        ("SELECT starting_minor FROM goal WHERE id=?1", 50),
+        ("SELECT monthly_minor FROM goal WHERE id=?1", 8),
+        ("SELECT amount_minor FROM goal_entry WHERE goal_id=?1", 20),
+    ] {
+        assert_eq!(w.one::<i64>(sql, &[&goal]), want);
+    }
+}
+
+#[test]
+fn decimal_commands_use_the_account_unit_and_preserve_the_other_half_of_an_edit() {
+    let w = world("decimal_edit");
+    let dinars = account_in(&w, "Dinars", "cash", "KWD");
+    let yen = account_in(&w, "Yen", "cash", "JPY");
+    let receipt = w.ok(
+        "txn.add",
+        json!({
+            "account_id": dinars, "posted_on": "2026-03-05",
+            "amount": "12.345", "flow": "out", "original_currency":"JPY", "original_amount":"123",
+            "category_id":"category:food.dining"
+        }),
+    );
+    let id = receipt["id"].as_str().unwrap();
+    let amount = || w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[id]);
+    let original = || w.one::<i64>("SELECT original_amount_minor FROM txn WHERE id=?1", &[id]);
+    assert_eq!((amount(), original()), (-12_345, -123));
+    w.ok("txn.edit", json!({"id":id,"amount":"12.777"}));
+    assert_eq!((amount(), original()), (-12_777, -123));
+    w.ok("txn.edit", json!({"id":id,"flow":"in"}));
+    assert_eq!((amount(), original()), (12_777, 123));
+    assert_eq!(parts(&w, id), [("category:food.dining".to_owned(), 12_777)]);
+    for input in [
+        json!({"id":id,"amount":"1.0001"}),
+        json!({"id":id,"account_id":yen}),
+        json!({"id":id,"amount":"-1","flow":"out"}),
+        json!({"id":id,"amount":"9223372036854775.808","flow":"in"}),
+        json!({"id":id,"original_amount":"12.3"}),
+    ] {
+        assert!(!w.refused("txn.edit", input).is_empty());
+        assert_eq!((amount(), original()), (12_777, 123));
+    }
+    w.ok("txn.edit", json!({"id":id,"account_id":yen,"amount":"0"}));
+    assert_eq!(amount(), 0);
+    w.ok("txn.edit", json!({"id":id,"amount":"55","flow":"out"}));
+    assert_eq!(amount(), -55);
+}
+
+#[test]
+fn decimal_commands_reject_storage_names_and_require_direction_for_each_split() {
+    let registry = centraid_vault::commands::Registry::with_system_commands().unwrap();
+    let schema = registry.get("txn.add").unwrap().schema();
+    let valid = json!({
+        "account_id":"a","posted_on":"2026-02-03","amount":"1.00","flow":"out",
+        "splits":[{"category_id":"c","amount":"1.00","flow":"out"}]
+    });
+    assert!(jsonschema::is_valid(schema, &valid));
+    for (at, key, value) in [
+        ("", "amount_minor", json!(-100)),
+        ("", "amount", json!(1.0)),
+        ("", "flow", json!("debit")),
+        ("/splits/0", "amount_minor", json!(-100)),
+        ("/splits/0", "flow", json!(true)),
+    ] {
+        let mut changed = valid.clone();
+        changed.pointer_mut(at).unwrap()[key] = value;
+        assert!(!jsonschema::is_valid(schema, &changed));
+    }
+    for at in ["", "/splits/0"] {
+        let mut changed = valid.clone();
+        changed
+            .pointer_mut(at)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("flow");
+        assert!(!jsonschema::is_valid(schema, &changed));
+    }
+}
+
+#[test]
+fn decimal_commands_take_the_banks_amount_and_flow_as_independent_changes() {
+    let w = world("statement_figures");
+    let wallet = account(&w, "Everyday");
+    import(&w, &wallet, &[GROCER]);
+    let id = stated(&w, GROCER.0);
+    w.ok("txn.edit", json!({"id":id,"amount":"4.03","flow":"in"}));
+    let read = || read(&w, |db| follow::differences(db, &id));
+    let amount = || w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[&id]);
+    let differences = read();
+    assert_eq!(differences.len(), 2);
+    assert_eq!(differences[0].field, "amount");
+    assert_eq!(differences[0].stated, "42.50");
+    assert_eq!(differences[1].field, "flow");
+    assert_eq!(differences[1].stated, "out");
+    assert!(
+        !w.refused(
+            "follow.take_stated",
+            json!({"entity":id,"field":"amount_minor"})
+        )
+        .is_empty()
+    );
+    assert_eq!(amount(), 403);
+    w.ok("follow.take_stated", json!({"entity":id,"field":"amount"}));
+    assert_eq!(amount(), 4250);
+    assert_eq!(read().len(), 1);
+    w.ok("follow.take_stated", json!({"entity":id,"field":"flow"}));
+    assert_eq!(amount(), -4250);
+    assert!(read().is_empty());
+}
+
+#[test]
+fn a_new_bank_amount_survives_as_evidence_without_unbalancing_a_linked_transfer() {
+    let w = world("bank-transfer-amount");
+    let from = account(&w, "Everyday");
+    let to = account(&w, "Savings");
+    import(&w, &from, &[GROCER]);
+    let sent = stated(&w, GROCER.0);
+    let received = hand(&w, &to, GROCER.1, -GROCER.2, "Received");
+    w.ok("txn.link_transfer", json!({"id":sent,"other_id":received}));
+    let changed = [(GROCER.0, "2026-03-03", -4500, GROCER.3)];
+    for _ in 0..2 {
+        import(&w, &from, &changed);
+        assert_eq!(
+            w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[&sent]),
+            GROCER.2
+        );
+        assert_eq!(
+            w.one::<String>("SELECT posted_on FROM txn WHERE id=?1", &[&sent]),
+            "2026-03-03"
+        );
+        let different = read(&w, |c| follow::differences(c, &sent));
+        assert_eq!(different.len(), 1);
+        assert_eq!(different[0].field, "amount");
+        assert_eq!(different[0].stated, "45.00");
+    }
+    let take = json!({"entity":sent,"field":"amount"});
+    assert!(
+        w.refused("follow.take_stated", take.clone())
+            .contains("equal amounts")
+    );
+    w.ok("txn.unlink_transfer", json!({"id":sent}));
+    w.ok("follow.take_stated", take);
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[&sent]),
+        -4500
+    );
+}
+
+#[test]
+fn decimal_commands_cannot_take_a_statement_across_a_transfer_or_an_existing_split() {
+    let w = world("statement_protections");
+    let wallet = account(&w, "Wallet");
+    let savings = account(&w, "Savings");
+    import(&w, &wallet, &[GROCER]);
+    let id = stated(&w, GROCER.0);
+    w.ok("txn.edit", json!({"id":id,"amount":"5.00","flow":"in"}));
+    let other = hand(&w, &savings, GROCER.1, -500, "From savings");
+    w.ok("txn.link_transfer", json!({"id":id,"other_id":other}));
+    let take = |field: &str| w.refused("follow.take_stated", json!({"entity":id,"field":field}));
+    assert!(take("flow").contains("unlink the transfer first"));
+    w.ok("txn.unlink_transfer", json!({"id":id}));
+    w.ok(
+        "txn.split",
+        json!({"id":id,"splits":[
+            {"category_id":"category:food.dining","amount":"2.00","flow":"in"},
+            {"category_id":"category:food.groceries","amount":"3.00","flow":"in"}
+        ]}),
+    );
+    assert!(take("amount").contains("split"));
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[&id]),
+        500
+    );
+    assert_eq!(parts(&w, &id).len(), 2);
 }

@@ -36,6 +36,7 @@ import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.kitCard
 
 /** Health's metric cards (`PartHealthMetrics`): wide cards, then small tiles two to a row. */
 @Composable
@@ -70,7 +71,7 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
     val accent = appAccent("health")
     Column(
         modifier
-            .background(Surface.card, RoundedCornerShape(16.dp))
+            .kitCard()
             .clickable(enabled = metric.selector_id.isNotEmpty()) { onTap(metric.selector_id) }
             .semantics { contentDescription = metric.a11y_label }
             .testTag(metric.selector_id.ifEmpty { "health-metric" })
@@ -159,9 +160,9 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
                         color = accent.text,
                         modifier = Modifier
                             .heightIn(min = 44.dp)
-                            .wrapContentHeight(Alignment.CenterVertically)
                             .clickable { onTap(take.selector_id) }
-                            .testTag(take.selector_id),
+                            .testTag(take.selector_id)
+                            .wrapContentHeight(Alignment.CenterVertically),
                     )
                 }
             }

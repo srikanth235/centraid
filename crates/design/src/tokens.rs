@@ -15,6 +15,7 @@
 //! | every app and state has `light`, `dark_fill` and `dark_text` | dark is designed, not inverted |
 //! | app and state colours reach 4.5:1 as text on the light page; dark text values reach 4.5:1 on the dark card; dark fills reach 4.5:1 under white glyphs | the issue's accessibility rule (text 4.5:1) |
 //! | list colours reach 3:1 on the light page and on the dark card | lists are drawn as dots, bars and big titles |
+//! | widget words reach 4.5:1 and widget shapes 3:1 on every ground | a widget stands on colour, not on a card |
 //!
 //! The floors are asserted over the committed file by this module's tests, so
 //! a value that fails one is reported by `cargo test -p centraid-design`, and
@@ -46,12 +47,27 @@ pub const BRAND_IDS: [&str; 4] = ["teal", "violet", "gold", "rose"];
 
 pub use crate::palette::LIST_IDS;
 
+/// The grounds a Home Screen widget may stand on (`[widget.*]`).
+pub const WIDGET_IDS: [&str; 11] = [
+    "terracotta",
+    "blue",
+    "green",
+    "purple",
+    "yellow",
+    "rose",
+    "navy",
+    "teal",
+    "night",
+    "water",
+    "morning",
+];
+
 /// Every colour role the native shells look up by string, in both schemes.
 ///
 /// The shells call `Theme.color("…")` with these exact spellings (about 1500
 /// call sites), so the list is a contract and not a derivation: a role dropped
 /// from the file is refused by name.
-pub const NATIVE_COLOR_ROLES: [&str; 82] = [
+pub const NATIVE_COLOR_ROLES: [&str; 83] = [
     "accent",
     "accentDeep",
     "accentDeepHover",
@@ -88,6 +104,7 @@ pub const NATIVE_COLOR_ROLES: [&str; 82] = [
     "net",
     "netHover",
     "netWash",
+    "noteHighlight",
     "onAccent",
     "onStage",
     "onStageSoft",
@@ -143,6 +160,9 @@ pub const NATIVE_EFFECT_ROLES: [&str; 3] = ["shadowLg", "shadowMd", "shadowSm"];
 pub const TEXT_CONTRAST: f64 = 4.5;
 /// Minimum contrast of a list colour on the light page and on the dark card.
 pub const LIST_CONTRAST: f64 = 3.0;
+
+/// Minimum contrast of a shape that carries meaning in a Home Screen widget.
+pub const SHAPE_CONTRAST: f64 = 3.0;
 
 /// What a tokens file can be wrong about.
 #[derive(Debug, thiserror::Error)]
@@ -281,6 +301,40 @@ pub struct Accent {
     /// The badge ground in dark: a deep wash under the `dark_text` value.
     #[serde(default)]
     pub dark_tint: Option<String>,
+}
+
+/// One ground of a Home Screen widget, and the shapes drawn on it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetGround {
+    pub ground: String,
+    pub panel: String,
+    pub text: String,
+    pub soft: String,
+    pub accent: String,
+    pub dim: String,
+    pub bar: String,
+    pub quiet: BoardRole,
+    pub quiet_dim: BoardRole,
+}
+
+impl WidgetGround {
+    #[must_use]
+    pub fn colours(&self) -> [(&'static str, &str); 11] {
+        [
+            ("ground", &self.ground),
+            ("panel", &self.panel),
+            ("text", &self.text),
+            ("soft", &self.soft),
+            ("accent", &self.accent),
+            ("dim", &self.dim),
+            ("bar", &self.bar),
+            ("quiet", &self.quiet.light),
+            ("quiet_dark", &self.quiet.dark),
+            ("quiet_dim", &self.quiet_dim.light),
+            ("quiet_dim_dark", &self.quiet_dim.dark),
+        ]
+    }
 }
 
 /// Light surfaces.
@@ -526,6 +580,8 @@ pub struct Tokens {
     pub app: BTreeMap<String, Accent>,
     pub state: BTreeMap<String, Accent>,
     pub list: BTreeMap<String, String>,
+    /// The grounds of the Home Screen widgets.
+    pub widget: BTreeMap<String, WidgetGround>,
     pub identity_hues: Vec<(String, f64)>,
     /// The four brand colours of the app mark (teal, violet, gold, rose). Not app keys.
     pub brand: BTreeMap<String, String>,
@@ -624,6 +680,13 @@ impl Tokens {
         );
 
         same_set(
+            "[widget]",
+            self.widget.keys().map(String::as_str).collect(),
+            &WIDGET_IDS,
+            &mut problems,
+        );
+
+        same_set(
             "[brand]",
             self.brand.keys().map(String::as_str).collect(),
             &BRAND_IDS,
@@ -705,6 +768,11 @@ impl Tokens {
         }
         for (name, value) in &self.list {
             hexes.push((format!("list.{name}"), value));
+        }
+        for (name, ground) in &self.widget {
+            for (part, value) in ground.colours() {
+                hexes.push((format!("widget.{name}.{part}"), value));
+            }
         }
         for (name, value) in &self.brand {
             hexes.push((format!("brand.{name}"), value));
@@ -853,6 +921,27 @@ impl Tokens {
                 "the dark card",
             );
         }
+        for (name, w) in &self.widget {
+            for (part, fg, bg, floor) in [
+                ("text", &w.text, &w.ground, TEXT_CONTRAST),
+                ("text", &w.text, &w.panel, TEXT_CONTRAST),
+                ("soft", &w.soft, &w.ground, TEXT_CONTRAST),
+                ("soft", &w.soft, &w.panel, TEXT_CONTRAST),
+                ("accent", &w.accent, &w.ground, SHAPE_CONTRAST),
+                ("accent", &w.accent, &w.panel, SHAPE_CONTRAST),
+                ("bar", &w.bar, &w.ground, SHAPE_CONTRAST),
+                ("soft over the track", &w.soft, &w.dim, SHAPE_CONTRAST),
+                (
+                    "quiet",
+                    &w.quiet.light,
+                    &self.surface.light.card,
+                    SHAPE_CONTRAST,
+                ),
+                ("quiet", &w.quiet.dark, dark_card, SHAPE_CONTRAST),
+            ] {
+                check(format!("widget.{name}.{part}"), fg, bg, floor, "its ground");
+            }
+        }
         problems
     }
 }
@@ -940,13 +1029,14 @@ mod tests {
         assert_eq!(tokens.app.len(), 9);
         assert_eq!(tokens.state.len(), 3);
         assert_eq!(tokens.list.len(), 8);
+        assert_eq!(tokens.widget.len(), 11);
         assert_eq!(tokens.brand.len(), 4);
         assert_eq!(tokens.brand["teal"], "#00CEBE");
         assert_eq!(tokens.brand["violet"], "#783CFF");
         assert_eq!(tokens.brand["gold"], "#FFB800");
         assert_eq!(tokens.brand["rose"], "#FF2D6C");
-        assert_eq!(tokens.native.colors.light.len(), 82);
-        assert_eq!(tokens.native.colors.dark.len(), 82);
+        assert_eq!(tokens.native.colors.light.len(), 83);
+        assert_eq!(tokens.native.colors.dark.len(), 83);
         assert!(!tokens.icons.is_empty());
         assert_eq!(tokens.native.app.len(), 9);
     }

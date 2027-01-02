@@ -30,6 +30,64 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class RoomClientPhotoContentTest {
     @Test
+    fun startingPlaybackDoesNotCancelTheViewerStrip() = runTest {
+        val stripStarted = CompletableDeferred<Unit>()
+        val releaseStrip = CompletableDeferred<Unit>()
+        val clip = ContentUrl(
+            content_id = "clip",
+            source = ContentSource.CONTENT_SOURCE_OS_LIBRARY,
+            media_type = "video/mp4",
+            embeddable = true,
+            os_ref = "video:22",
+        )
+        val still = clip.copy(content_id = "still", media_type = "image/jpeg", os_ref = "image:11")
+        val client = RoomClient({ request ->
+            if (request.request?.content_urls?.refs?.firstOrNull()?.picture == true) {
+                stripStarted.complete(Unit)
+                releaseStrip.await()
+            }
+            CoreOutcome.Answered(Envelope(response = Response(content_urls = ContentUrls(urls = listOf(still, clip)))))
+        }, this)
+        val scope = "viewer"
+        client.activatePhotoResolutionScope(scope)
+        val strip = async { client.resolvePhotoPaths(scope, listOf("still", "clip"), accepts = ::drawsPoster) }
+        stripStarted.await()
+        val playback = client.resolvePhotoVideoPath(scope, "clip")
+        releaseStrip.complete(Unit)
+        assertEquals("content://media/external/video/media/22", playback)
+        assertEquals(
+            mapOf("still" to "content://media/external/images/media/11", "clip" to playback),
+            strip.await(),
+        )
+    }
+
+    @Test
+    fun onlyAnExplicitMoviePosterReadCanUseAnEmbeddableStoredClip() = runTest {
+        val file = smallPng()
+        val clip = ContentUrl(
+            content_id = "movie",
+            path = file.absolutePath,
+            media_type = "video/mp4",
+            embeddable = true,
+            source = ContentSource.CONTENT_SOURCE_STORE,
+        )
+        val urls = listOf(clip, clip.copy(content_id = "blocked", embeddable = false))
+        val client = RoomClient({
+            CoreOutcome.Answered(Envelope(response = Response(content_urls = ContentUrls(urls = urls))))
+        }, this)
+        val scope = "movie-grid"
+        val refs = listOf("movie", "blocked")
+        val posters = mapOf("movie" to android.net.Uri.fromFile(file).toString())
+        client.activatePhotoResolutionScope(scope)
+        assertEquals(posters, client.resolveTilePaths(scope, refs))
+        assertEquals(posters, client.resolvePhotoPaths(scope, refs, accepts = ::drawsPoster))
+        assertTrue(client.resolvePhotoPaths(scope, refs).isEmpty())
+        val playing = client.resolvePhotoPaths(scope, refs, accepts = { it.startsWith("video/") }, picture = false)
+        assertEquals(mapOf("movie" to file.absolutePath), playing)
+        file.delete()
+    }
+
+    @Test
     @Config(sdk = [29, 34])
     fun gridResolvesPhonePicturesAndVideoPostersOnlyForMatchingEmbeddableAssets() = runTest {
         fun item(id: String, type: String, ref: String, permitted: Boolean = true) = ContentUrl(

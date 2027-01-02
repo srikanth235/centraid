@@ -13,7 +13,7 @@
 //! Its title is the member's caption and may be empty. Everything a member does to a photograph
 //! that is not about its capture is a shared verb: the caption (`entity.retitle`), a heart or the
 //! archive (`entity.star`, `entity.archive`), a label (`tag.add`), the trash and the purge
-//! (`entity.*`), an album (`container.create` of kind `album`; `edge.add`, `edge.move` and
+//! (`entity.*`), an album (`container.add` of kind `album`; `edge.add`, `edge.move` and
 //! `edge.remove` of `contains`, ordered: a photograph may be in several albums), a perceptual
 //! hash, a caption or a thumbnail (`derivative.write`).
 //!
@@ -22,7 +22,7 @@
 //! `lat`/`lon` are where the photograph was taken, read from its bytes or corrected by the member
 //! (`photo.edit`); the map reads them through the spatial index (`index::viewport`), which the
 //! commit maintains from these rows. **A photograph never creates a place** (H3, D5): `place_id`
-//! is a *named place the member has*, chosen by the member (`photo.set_place`, or `place_id` at
+//! is a *named place the member has*, chosen by the member (`photo.edit`, or `place_id` at
 //! add), never made from a coordinate or from the words a phone gave.
 //!
 //! ## A Live or Motion Photo
@@ -34,7 +34,8 @@
 //!
 //! What the bytes are is `photo.form` (a lookup: [`Form`]): the Videos and Scans shelves read
 //! `photo_by_form`. An edit made from another photograph names it in `edited_from` and **keeps the
-//! original's date, place, coordinates and caption** unless it says otherwise.
+//! original's date, place, coordinates and caption** unless it says otherwise, and shows the same
+//! people.
 //!
 //! ## Thumbnails
 //!
@@ -177,7 +178,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.connection(),
         Kind::Photo,
         None,
-        ctx.optional_str("home"),
+        ctx.optional_str("parent_id"),
     )? {
         return Ok(Some(sentence));
     }
@@ -185,8 +186,11 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     if ctx.optional_str("attach_to").is_some()
-        && let Some((_, true)) =
-            photograph_over(ctx, ctx.required_str("blob")?, ctx.optional_str("home"))?
+        && let Some((_, true)) = photograph_over(
+            ctx,
+            ctx.required_str("blob")?,
+            ctx.optional_str("parent_id"),
+        )?
     {
         return Ok(Some(
             "This photo is in the trash. Restore it, then add it here.".to_owned(),
@@ -233,6 +237,22 @@ fn inherited(ctx: &CommandCtx<'_, '_>, source: Option<&str>) -> Result<Inherited
             })
         },
     )?)
+}
+
+fn depicted(ctx: &CommandCtx<'_, '_>, source: Option<&str>) -> Result<Vec<String>> {
+    let Some(source) = source else {
+        return Ok(Vec::new());
+    };
+    let source_bytes = crate::id::parse_id_bytes(source)?;
+    ctx.connection()
+        .prepare_cached(
+            "SELECT person.id FROM edge x JOIN entity person ON person.id = x.to_id
+              WHERE x.from_id = ?1 AND x.rel = 'depicts' AND person.deleted_at IS NULL
+              ORDER BY person.n",
+        )?
+        .query_map([source_bytes], |row| crate::id::get_id(row, 0))?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(Into::into)
 }
 
 /// The photograph the offered bytes already are in the same home (the library, or the item a
@@ -301,7 +321,7 @@ struct AddPhotoInput {
     lat: Option<f64>,
     lon: Option<f64>,
     place_id: Option<String>,
-    home: Option<String>,
+    parent_id: Option<String>,
     attach_to: Option<String>,
     motion_blob: Option<String>,
     motion_duration_s: Option<f64>,
@@ -318,7 +338,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     claim(ctx, "blob", "size")?;
     claim(ctx, "motion_blob", "motion_size")?;
     claim(ctx, "companion_blob", "companion_size")?;
-    if let Some((id, trashed)) = photograph_over(ctx, &input.blob, input.home.as_deref())? {
+    if let Some((id, trashed)) = photograph_over(ctx, &input.blob, input.parent_id.as_deref())? {
         // The burst the bytes now say they belong to, on a photograph that has none yet; a
         // photograph in the trash is left exactly as the member left it.
         if let (Some(burst), false) = (input.burst.as_deref(), trashed) {
@@ -342,10 +362,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let title = input.title.as_deref().unwrap_or(&source.title).trim();
     let id = match input.id.as_deref() {
         Some(id) => {
-            ctx.insert_entity_in(id, Kind::Photo, title, input.home.as_deref())?;
+            ctx.insert_entity_in(id, Kind::Photo, title, input.parent_id.as_deref())?;
             id.to_owned()
         }
-        None => ctx.insert_entity_under(Kind::Photo, title, input.home.as_deref())?,
+        None => ctx.insert_entity_under(Kind::Photo, title, input.parent_id.as_deref())?,
     };
     let form = input
         .form
@@ -432,6 +452,9 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     derive_image_tiers(ctx, &input.blob, &input.media_type)?;
     arrival::record(ctx, &id, Kind::Photo)?;
     edge::attach(ctx, input.attach_to.as_deref(), &id)?;
+    for person in depicted(ctx, input.edited_from.as_deref())? {
+        edge::put(ctx, &id, Rel::Depicts, &person, None, &Extras::default())?;
+    }
     Ok(serde_json::json!({ "id": id, "deduped": false, "trashed": false }))
 }
 
@@ -488,6 +511,9 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = together_refusal(ctx) {
         return Ok(Some(sentence));
     }
+    if let Some(sentence) = place_refusal(ctx)? {
+        return Ok(Some(sentence));
+    }
     let Some(source) = ctx.optional_str("edited_from") else {
         return Ok(None);
     };
@@ -521,6 +547,8 @@ struct EditPhotoInput {
     #[serde(default, deserialize_with = "deserialize_patch")]
     lon: Option<Option<f64>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
+    place_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
     edited_from: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     edit_params: Option<Option<serde_json::Value>>,
@@ -530,74 +558,61 @@ struct EditPhotoInput {
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: EditPhotoInput = ctx.parse_input()?;
     let id_bytes = crate::id::parse_id_bytes(&input.id)?;
+    let mut changed = false;
     if let Some(taken_at) = input.taken_at {
         let taken_ms = taken_at.as_deref().map(instant_ms).transpose()?;
-        ctx.connection().execute(
+        changed |= ctx.connection().execute(
             "UPDATE photo
                 SET taken_at = ?2,
                     effective_at = COALESCE(?2, (SELECT created_at FROM entity WHERE id = ?1))
-              WHERE id = ?1",
+              WHERE id = ?1 AND taken_at IS NOT ?2",
             rusqlite::params![id_bytes, taken_ms],
-        )?;
+        )? > 0;
     }
     if let Some(offset_min) = input.offset_min {
-        ctx.connection().execute(
-            "UPDATE photo SET offset_min = ?2 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET offset_min = ?2 WHERE id = ?1 AND offset_min IS NOT ?2",
             rusqlite::params![id_bytes, offset_min],
-        )?;
+        )? > 0;
     }
     if let (Some(lat), Some(lon)) = (input.lat, input.lon) {
         // One statement: the table holds a latitude and a longitude together after it.
-        ctx.connection().execute(
-            "UPDATE photo SET lat = ?2, lon = ?3 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET lat = ?2, lon = ?3 WHERE id = ?1 AND (lat, lon) IS NOT (?2, ?3)",
             rusqlite::params![id_bytes, lat, lon],
-        )?;
+        )? > 0;
+    }
+    if let Some(place) = input.place_id {
+        let place_bytes = crate::id::parse_opt_id_bytes(place.as_deref())?;
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET place_id = ?2 WHERE id = ?1 AND place_id IS NOT ?2",
+            rusqlite::params![id_bytes, place_bytes],
+        )? > 0;
     }
     if let Some(edited_from) = input.edited_from {
         let edited_from_bytes = crate::id::parse_opt_id_bytes(edited_from.as_deref())?;
-        ctx.connection().execute(
-            "UPDATE photo SET edited_from = ?2 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET edited_from = ?2 WHERE id = ?1 AND edited_from IS NOT ?2",
             rusqlite::params![id_bytes, edited_from_bytes],
-        )?;
+        )? > 0;
     }
     if let Some(edit_params) = input.edit_params {
         let raw = edit_params
             .filter(Json::is_object)
             .map(|value| value.to_string());
-        ctx.connection().execute(
-            "UPDATE photo SET edit_params = ?2 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET edit_params = ?2 WHERE id = ?1 AND edit_params IS NOT ?2",
             rusqlite::params![id_bytes, raw],
-        )?;
+        )? > 0;
     }
-    ctx.touch(&input.id)?;
-    with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
-}
-
-fn pre_set_place(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if let Err(sentence) = is_photo(ctx.connection(), ctx.required_str("id")?)? {
-        return Ok(Some(sentence));
+    if changed {
+        ctx.touch(&input.id)?;
     }
-    place_refusal(ctx)
-}
-
-#[derive(serde::Deserialize)]
-struct SetPlaceInput {
-    id: String,
-    place_id: Option<String>,
-}
-
-/// Point the photograph at a place the member has, or (no `place_id`) clear it back to none. Where
-/// it was taken (`lat`, `lon`) is not touched: a place is a name, a coordinate is a fact.
-fn set_place(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: SetPlaceInput = ctx.parse_input()?;
-    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
-    let place_id_bytes = crate::id::parse_opt_id_bytes(input.place_id.as_deref())?;
-    ctx.connection().execute(
-        "UPDATE photo SET place_id = ?2 WHERE id = ?1",
-        rusqlite::params![id_bytes, place_id_bytes],
-    )?;
-    ctx.touch(&input.id)?;
-    with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
+    with_rev(
+        ctx,
+        &input.id,
+        serde_json::json!({ "id": input.id, "changed": changed }),
+    )
 }
 
 #[derive(serde::Deserialize)]
@@ -1114,14 +1129,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             check: pre_edit,
         },
     ];
-    const SET_PLACE: &[CommandCondition] = &[
-        STALE_GUARD[0],
-        STALE_GUARD[1],
-        CommandCondition {
-            predicate: "photograph_is_live_and_place_exists",
-            check: pre_set_place,
-        },
-    ];
     const COVER: &[CommandCondition] = &[CommandCondition {
         predicate: "album_is_live_and_cover_is_a_member",
         check: pre_cover,
@@ -1155,7 +1162,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
                 "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
                 "place_id": { "type": ["string", "null"] },
-                "home": { "type": ["string", "null"],
+                "parent_id": { "type": ["string", "null"],
                   "description": "The item a capture is filed inside (a payment, an event, a workout, a note, a task, a person): it stays out of the library and goes with the item." },
                 "attach_to": { "type": ["string", "null"],
                   "description": "The item it is attached to while it stays in the library." },
@@ -1191,6 +1198,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
                 "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
+                "place_id": { "type": ["string", "null"], "minLength": 1 },
                 "edited_from": { "type": ["string", "null"] },
                 "edit_params": { "type": ["object", "null"] }
               }
@@ -1198,23 +1206,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             EDIT,
             edit,
-        ),
-        CommandDefinition::plain(
-            "photo.set_place",
-            "photo",
-            r#"{
-              "type": "object",
-              "required": ["id"],
-              "additionalProperties": false,
-              "properties": {
-                "id": { "type": "string", "minLength": 1 },
-                "expected_rev": { "type": "integer", "minimum": 0 },
-                "place_id": { "type": ["string", "null"], "minLength": 1 }
-              }
-            }"#,
-            Idempotency::Idempotent,
-            SET_PLACE,
-            set_place,
         ),
         CommandDefinition::plain(
             "photo.mark_gone",

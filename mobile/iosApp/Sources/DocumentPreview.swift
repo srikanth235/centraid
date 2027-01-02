@@ -13,46 +13,98 @@ import UniformTypeIdentifiers
 final class DocumentPreview: ObservableObject {
     static let shared = DocumentPreview()
 
+    /// A file on the disk, or one kept in Locker, which is only ever in memory.
+    enum Source {
+        case file(URL)
+        case sealed(Data)
+    }
+
     struct Showing: Identifiable {
         let id = UUID()
-        let url: URL
+        let instance: UInt64
+        let source: Source
         let name: String
         let mediaType: String
+        let kind: Centraid_Core_V1_ShellPreviewKind
+        let playOnOpen: Bool
     }
 
     @Published var showing: Showing?
 
     private var folder: URL?
-
-    private static var root: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("Preview", isDirectory: true)
-    }
+    private var completion: ((Centraid_Core_V1_ShellEffectResult.OneOf_Outcome) -> Void)?
 
     func show(
         _ file: Centraid_Core_V1_ShellPreviewFile,
-        _ done: @escaping (Centraid_Core_V1_EffectResult.OneOf_Outcome) -> Void
+        in instance: UInt64,
+        _ done: @escaping (Centraid_Core_V1_ShellEffectResult.OneOf_Outcome) -> Void
     ) {
-        try? FileManager.default.removeItem(at: Self.root)
-        guard let named = try? Self.link(file.path, as: file.name, mediaType: file.mediaType, in: Self.root) else {
-            done(.failed(ScreenStore.failure(EffectReason.unavailable)))
+        if let showing { close(showing) }
+        let root = FilePerformer.previewDirectory()
+        try? FileManager.default.removeItem(at: root)
+        guard let named = try? Self.link(file.path, as: file.name, mediaType: file.mediaType, in: root) else {
+            done(.failed(.with {
+                $0.grant = .unavailable
+                $0.reason = EffectReason.unavailable
+            }))
             return
         }
         folder = named.deletingLastPathComponent()
-        showing = Showing(url: named, name: file.name, mediaType: file.mediaType)
-        done(.done(Centraid_Core_V1_EffectDone()))
+        showing = Showing(
+            instance: instance, source: .file(named), name: file.name, mediaType: file.mediaType,
+            kind: file.kind, playOnOpen: file.playOnOpen
+        )
+        if file.playOnOpen {
+            completion = done
+        } else {
+            done(.done(.init()))
+        }
     }
 
-    var binding: Binding<Showing?> {
+    func show(
+        sealed file: Centraid_Core_V1_ShellShowSealedFile,
+        in instance: UInt64,
+        _ done: @escaping (Centraid_Core_V1_ShellEffectResult.OneOf_Outcome) -> Void
+    ) {
+        if let showing { close(showing) }
+        completion = done
+        showing = Showing(
+            instance: instance, source: .sealed(file.data), name: file.name, mediaType: file.mediaType,
+            kind: file.kind, playOnOpen: false
+        )
+    }
+
+    func close(_ current: Showing, details: Bool = false) {
+        guard showing?.id == current.id else { return }
+        let done = completion
+        completion = nil
+        showing = nil
+        if let folder {
+            try? FileManager.default.removeItem(at: folder)
+            self.folder = nil
+        }
+        done?(.previewClosed(.with { $0.openDetails = current.playOnOpen && details }))
+    }
+
+    func binding(for instance: UInt64) -> Binding<Showing?> {
         Binding(
-            get: { self.showing },
+            get: { self.showing?.instance == instance ? self.showing : nil },
             set: { next in
-                self.showing = next
-                if next == nil, let folder = self.folder {
-                    try? FileManager.default.removeItem(at: folder)
-                    self.folder = nil
-                }
+                guard next == nil, let current = self.showing, current.instance == instance else { return }
+                self.close(current)
             }
         )
+    }
+
+    /// The app leaves the screen: nothing plays on, and nothing from Locker stays open.
+    func leave() {
+        guard let showing else { return }
+        if showing.kind == .audio || showing.kind == .video || showing.isSealed { close(showing) }
+    }
+
+    func lock(_ instance: UInt64) {
+        guard let showing, showing.isSealed, showing.instance == instance else { return }
+        close(showing)
     }
 
     /// The bytes at `path` under their own name, in a folder of their own that the caller removes.
@@ -82,11 +134,24 @@ final class DocumentPreview: ObservableObject {
     }
 }
 
+extension DocumentPreview.Showing {
+    var isSealed: Bool {
+        if case .sealed = source { return true }
+        return false
+    }
+
+    var file: URL? {
+        if case .file(let url) = source { return url }
+        return nil
+    }
+}
+
 struct DocumentViewer: View {
     private enum Content {
         case loading
         case pages(PDFDocument)
         case picture(UIImage)
+        case media(MediaPlayback)
         case written(String, cut: Bool)
         case quickLook(URL)
         case message(String)
@@ -95,21 +160,21 @@ struct DocumentViewer: View {
     nonisolated static let writtenLimit = 256 * 1024
 
     let showing: DocumentPreview.Showing
-    let close: () -> Void
+    let close: (Bool) -> Void
 
     @State private var page = 1
     @State private var pages = 0
     @State private var content = Content.loading
 
-    private var bare: String {
-        (showing.mediaType.split(separator: ";").first.map(String.init) ?? showing.mediaType)
-            .trimmingCharacters(in: .whitespaces).lowercased()
+    var body: some View {
+        WordsShield(secure: showing.isSealed) { pageBody }
     }
 
-    var body: some View {
+    private var pageBody: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                ToolbarVerb(label: KitWords.DONE, identifier: "doc-preview-done", action: close)
+                KitIconKey(iconKey: "ChevronLeft", label: KitWords.BACK, identifier: "doc-preview-back") { close(false) }
+                    .flipsForRightToLeftLayoutDirection(true)
                 VStack(spacing: 2) {
                     Text(showing.name).kitType(.key).foregroundStyle(Surface.ink).lineLimit(1)
                     if pages > 1 {
@@ -120,14 +185,14 @@ struct DocumentViewer: View {
                 }
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
-                ShareLink(item: showing.url) {
-                    CentraidIconView(iconKey: "Share", tint: Surface.ink, size: 18)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(Surface.card))
-                        .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+                if showing.playOnOpen {
+                    KitLink(label: KitWords.DETAILS, dense: true, identifier: "doc-preview-details") { close(true) }
                 }
-                .accessibilityLabel(KitWords.SHARE)
-                .accessibilityIdentifier("doc-preview-share")
+                if let url = showing.file {
+                    share(url)
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -136,23 +201,24 @@ struct DocumentViewer: View {
                 case .loading:
                     Color.clear
                 case .pages(let document):
-                    DocumentPDFView(document: document, page: $page)
+                    DocumentPDFView(document: document, copies: !showing.isSealed, page: $page)
                 case .picture(let image):
                     ZoomableImage(image: image)
-                case .written(let text, let cut):
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(text).kitType(.row).foregroundStyle(Surface.ink)
-                            if cut {
-                                Text(KitWords.VIEWER_CUT).kitType(.meta).foregroundStyle(Surface.meta)
-                                    .accessibilityIdentifier("doc-preview-cut")
+                case .media(let playback):
+                    AttachmentPlayer(playback: playback)
+                        .onReceive(playback.$failed) { failed in
+                            if failed {
+                                playback.teardown()
+                                content = .message(KitWords.VIEWER_UNREADABLE)
                             }
                         }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(20)
-                            .background(RoundedRectangle(cornerRadius: 22).fill(Surface.card))
-                            .padding(16)
-                            .textSelection(.enabled)
+                case .written(let text, let cut):
+                    ScrollView {
+                        if showing.isSealed {
+                            written(text, cut: cut)
+                        } else {
+                            written(text, cut: cut).textSelection(.enabled)
+                        }
                     }
                     .accessibilityIdentifier("doc-preview-text")
                 case .quickLook(let url):
@@ -172,35 +238,100 @@ struct DocumentViewer: View {
         .background(Surface.page.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("doc-preview")
-        .task { await load() }
+        .task(id: showing.id) { await load() }
+        .onDisappear {
+            if case .media(let playback) = content { playback.teardown() }
+        }
+    }
+
+    private func share(_ url: URL) -> some View {
+        ShareLink(item: url) {
+            CentraidIconView(iconKey: "Share", tint: Surface.ink, size: 18)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(Surface.card))
+                .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+        }
+        .accessibilityLabel(KitWords.SHARE)
+        .accessibilityIdentifier("doc-preview-share")
+    }
+
+    private func written(_ text: String, cut: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(text).kitType(.row).foregroundStyle(Surface.ink)
+            if cut {
+                Text(KitWords.VIEWER_CUT).kitType(.meta).foregroundStyle(Surface.meta)
+                    .accessibilityIdentifier("doc-preview-cut")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 22).fill(Surface.card))
+        .padding(16)
     }
 
     private func load() async {
-        let url = showing.url
-        let kind = bare
-        if kind == "application/pdf" {
-            if let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 {
-                pages = document.pageCount
-                content = .pages(document)
-            } else {
-                content = .message(KitWords.VIEWER_UNREADABLE)
-            }
-        } else if kind.hasPrefix("image/") {
-            let side = await MainActor.run { Int(UIScreen.main.bounds.size.height * UIScreen.main.scale * 2) }
-            let image = await Task.detached(priority: .userInitiated) { Self.downsampled(url, side: side) }.value
+        switch showing.source {
+        case .file(let url): await load(url)
+        case .sealed(let data): await load(sealed: data)
+        }
+    }
+
+    private func load(sealed data: Data) async {
+        switch showing.kind {
+        case .pdf:
+            open(PDFDocument(data: data))
+        case .image:
+            let side = Int(UIScreen.main.bounds.size.height * UIScreen.main.scale * 2)
+            let image = await Task.detached(priority: .userInitiated) {
+                CGImageSourceCreateWithData(data as CFData, nil).flatMap { Self.downsampled($0, side: side) }
+            }.value
             content = image.map(Content.picture) ?? .message(KitWords.VIEWER_UNREADABLE)
-        } else if kind.hasPrefix("text/") {
-            let text = await Task.detached(priority: .userInitiated) { Self.written(url) }.value
-            content = text.map { .written($0.text, cut: $0.cut) } ?? .message(KitWords.VIEWER_UNREADABLE)
-        } else if QLPreviewController.canPreview(url as QLPreviewItem) {
-            content = .quickLook(url)
-        } else {
+        case .text:
+            content = .written(String(decoding: data, as: UTF8.self), cut: false)
+        default:
             content = .message(KitWords.VIEWER_CANT_DRAW)
         }
     }
 
-    nonisolated private static func downsampled(_ url: URL, side: Int) -> UIImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    private func open(_ document: PDFDocument?) {
+        guard let document, !document.isLocked, document.pageCount > 0 else {
+            content = .message(KitWords.VIEWER_UNREADABLE)
+            return
+        }
+        pages = document.pageCount
+        content = .pages(document)
+    }
+
+    private func load(_ url: URL) async {
+        switch showing.kind {
+        case .pdf:
+            open(PDFDocument(url: url))
+        case .image:
+            let side = await MainActor.run { Int(UIScreen.main.bounds.size.height * UIScreen.main.scale * 2) }
+            let image = await Task.detached(priority: .userInitiated) {
+                CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { Self.downsampled($0, side: side) }
+            }.value
+            content = image.map(Content.picture) ?? .message(KitWords.VIEWER_UNREADABLE)
+        case .text:
+            let text = await Task.detached(priority: .userInitiated) { Self.written(url) }.value
+            content = text.map { .written($0.text, cut: $0.cut) } ?? .message(KitWords.VIEWER_UNREADABLE)
+        case .audio, .video:
+            let playback = await MediaPlayback.attachment(at: url, mediaType: showing.mediaType)
+            guard !Task.isCancelled else {
+                playback?.teardown()
+                return
+            }
+            content = playback.map(Content.media) ?? .message(KitWords.VIEWER_UNREADABLE)
+            if showing.playOnOpen { playback?.toggle() }
+        case .office, .unspecified:
+            content = QLPreviewController.canPreview(url as QLPreviewItem)
+                ? .quickLook(url) : .message(KitWords.VIEWER_CANT_DRAW)
+        case .unsupported, .UNRECOGNIZED:
+            content = .message(KitWords.VIEWER_CANT_DRAW)
+        }
+    }
+
+    nonisolated private static func downsampled(_ source: CGImageSource, side: Int) -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -254,14 +385,34 @@ private struct ZoomableImage: View {
     }
 }
 
+private struct AttachmentPlayer: View {
+    let playback: MediaPlayback
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if playback.showsVideo {
+                ZStack {
+                    Color.black
+                    MediaVideoSurface(player: playback.player)
+                        .accessibilityIdentifier("doc-preview-video")
+                }
+            }
+            MediaTransport(playback: playback, identifier: "doc-preview")
+                .padding(.vertical, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
 private struct DocumentPDFView: UIViewRepresentable {
     let document: PDFDocument
+    let copies: Bool
     @Binding var page: Int
 
     func makeCoordinator() -> Coordinator { Coordinator(page: $page) }
 
     func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
+        let view = copies ? PDFView() : UncopiedPDFView()
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
@@ -289,6 +440,15 @@ private struct DocumentPDFView: UIViewRepresentable {
             guard let view, let current = view.currentPage, let document = view.document else { return }
             page.wrappedValue = document.index(for: current) + 1
         }
+    }
+}
+
+private final class UncopiedPDFView: PDFView {
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { false }
+
+    override func addGestureRecognizer(_ recognizer: UIGestureRecognizer) {
+        if recognizer is UILongPressGestureRecognizer { recognizer.isEnabled = false }
+        super.addGestureRecognizer(recognizer)
     }
 }
 

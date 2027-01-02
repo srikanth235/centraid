@@ -38,8 +38,8 @@ room app_place key="docs"
     tab "Starred" sym="Star" #tab/starred
     menu title="Docs" sheet #band/more/menu
       section
-        item "Choose a folder" secondary="Brings in files. Nothing is sent back." sym="Refresh" chevron #more/follow-files
-        item "Connected folders" secondary="Folders read from Files" sym="Folder" chevron #more/followed
+        item "Connect a folder" secondary="Tap Browse to choose a folder. Docs reads new and changed files without editing them." sym="Refresh" chevron #more/follow-files
+        item "Connected folders" secondary="Manage folders in Docs" sym="Folder" chevron #more/followed
         item "Export" secondary="Your files as one archive" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
@@ -54,6 +54,8 @@ room app_place key="docs"
               item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002043/menu/link-to
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002043/menu/move
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002043/menu/about
+              item "Add as widget" sym="Grid" #doc/01900000-0000-7000-8000-000000002043/menu/widget
+              item "Details" sym="Info" #doc/01900000-0000-7000-8000-000000002043/menu/details
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002043/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002043/menu/select
             section
@@ -67,6 +69,8 @@ room app_place key="docs"
               item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002042/menu/link-to
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002042/menu/move
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002042/menu/about
+              item "Add as widget" sym="Grid" #doc/01900000-0000-7000-8000-000000002042/menu/widget
+              item "Details" sym="Info" #doc/01900000-0000-7000-8000-000000002042/menu/details
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002042/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002042/menu/select
             section
@@ -80,6 +84,7 @@ room app_place key="docs"
               item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002041/menu/link-to
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002041/menu/move
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002041/menu/about
+              item "Add as widget" sym="Grid" #doc/01900000-0000-7000-8000-000000002041/menu/widget
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002041/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002041/menu/select
             section
@@ -93,6 +98,13 @@ room app_place key="docs"
               item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002040/menu/link-to
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002040/menu/move
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002040/menu/about
+              item "Add as widget" sym="Grid" #doc/01900000-0000-7000-8000-000000002040/menu/widget
+              item "Edit PDF" sym="Pencil"
+                item "Mark up" sym="Highlighter" #doc/01900000-0000-7000-8000-000000002040/menu/mark
+                item "Fill in" sym="FileEdit" #doc/01900000-0000-7000-8000-000000002040/menu/fill
+                item "Sign" sym="Signature" #doc/01900000-0000-7000-8000-000000002040/menu/sign
+                item "Pages" sym="Copy" #doc/01900000-0000-7000-8000-000000002040/menu/pages
+                item "Combine with…" sym="Layers" #doc/01900000-0000-7000-8000-000000002040/menu/combine
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002040/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002040/menu/select
             section
@@ -107,6 +119,7 @@ room app_place key="docs"
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002030/menu/move
               item "Edit" sym="Pencil" #doc/01900000-0000-7000-8000-000000002030/menu/edit
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002030/menu/about
+              item "Add as widget" sym="Grid" #doc/01900000-0000-7000-8000-000000002030/menu/widget
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002030/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002030/menu/select
             section

@@ -60,9 +60,9 @@
 //!
 //! ## A snooze moves the alert, not the due (#1214 S9)
 //!
-//! A snooze is a `snooze` row `alert.snooze` writes ([`crate::commands::alert`]), and this module
-//! writes none. The database ends it: a changed due or rule, a changed lead and finishing a task
-//! each delete it by trigger.
+//! A snooze is an instant `alert.snooze` writes on one reminder ([`crate::commands::alert`]), and
+//! this module writes none. The database ends it: a changed due or rule, a changed lead and finishing
+//! a task each clear it by trigger.
 //!
 //! ## Priority is not iCalendar's
 //!
@@ -86,11 +86,8 @@ use crate::commands::{
 };
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
-use crate::time::recurrence::{
-    ExpandInput, NextOccurrenceInput, RecurrenceAnchor, Semantics, expand, next_occurrence,
-    parse_instant_ms,
-};
-use crate::time::zone::{FireZone, add_wall_days, parse_wall_iso, wall_epoch, wall_iso};
+use crate::time::recurrence::{RecurrenceAnchor, next_due, parse_instant_ms};
+use crate::time::zone::{FireZone, parse_wall_iso};
 use crate::time::{rrule, temporal};
 
 /// The vocabulary of `task.status`, held equal to the CHECK by a test.
@@ -103,9 +100,6 @@ pub const TIMINGS: [&str; 3] = ["zoned", "floating", "all-day"];
 
 /// The most leads one task is given in a command: a size budget, kept here and not in a CHECK.
 pub const MAX_REMINDERS: usize = 20;
-
-/// How far ahead a floating repeat looks for its next occurrence, in days.
-const FLOATING_HORIZON_DAYS: i64 = 5 * 366;
 
 // ---------------------------------------------------------------------------
 // A due, in the one vocabulary
@@ -525,6 +519,20 @@ fn model_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Result<Option
             "A repeating task needs a due date to repeat from.".to_owned(),
         ));
     }
+    let anchor = RecurrenceAnchor::from_stored(
+        ctx.optional_str("anchor")
+            .or_else(|| held.map(|held| held.anchor.as_str())),
+    );
+    if anchor == RecurrenceAnchor::Completion
+        && rule
+            .as_deref()
+            .and_then(rrule::parse)
+            .is_some_and(|rule| rule.names_days())
+    {
+        return Ok(Some(
+            "A repeat that counts from the day you do it can’t name weekdays or dates.".to_owned(),
+        ));
+    }
     if let Some(list) = ctx.input.get("reminders").filter(|value| !value.is_null()) {
         let leads = match leads_of(list) {
             Ok(leads) => leads,
@@ -608,8 +616,12 @@ fn location_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Option<Str
 
 /// A sentence when a stated section is not one of the list the task sits in directly: `home` is
 /// the task's home as it will be.
-fn section_refusal(ctx: &CommandCtx<'_, '_>, home: Option<&str>) -> Result<Option<String>> {
-    let Some(section) = ctx.input.get("section_id").and_then(Json::as_str) else {
+pub(super) fn section_refusal(
+    ctx: &CommandCtx<'_, '_>,
+    home: Option<&str>,
+    section: Option<&str>,
+) -> Result<Option<String>> {
+    let Some(section) = section else {
         return Ok(None);
     };
     let Ok(section_bytes) = crate::id::parse_id_bytes(section) else {
@@ -682,7 +694,11 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     )? {
         return Ok(Some(sentence));
     }
-    if let Some(sentence) = section_refusal(ctx, ctx.optional_str("parent_id"))? {
+    if let Some(sentence) = section_refusal(
+        ctx,
+        ctx.optional_str("parent_id"),
+        ctx.optional_str("section_id"),
+    )? {
         return Ok(Some(sentence));
     }
     model_refusal(ctx, None)
@@ -699,12 +715,24 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     let id = ctx.required_str("id")?;
-    let home: Option<String> = ctx.connection().query_row(
-        "SELECT parent_id FROM entity WHERE id = ?1",
+    let (home, starred_at): (Option<String>, Option<i64>) = ctx.connection().query_row(
+        "SELECT parent_id, starred_at FROM entity WHERE id = ?1",
         [crate::id::parse_id_bytes(id)?],
-        |row| crate::id::get_opt_id(row, 0),
+        |row| Ok((crate::id::get_opt_id(row, 0)?, row.get(1)?)),
     )?;
-    if let Some(sentence) = section_refusal(ctx, home.as_deref())? {
+    // An editor may only remove the star it saw. A newer star has no revision.
+    if let Some(expected) = ctx.optional_str("expected_starred_at")
+        && starred_at.map(crate::clock::format_iso_ms).as_deref() != Some(expected)
+    {
+        return Ok(Some(
+            "It changed somewhere else since you opened it".to_owned(),
+        ));
+    }
+    let destination = match ctx.input.get("parent_id") {
+        Some(parent) => parent.as_str(),
+        None => home.as_deref(),
+    };
+    if let Some(sentence) = section_refusal(ctx, destination, ctx.optional_str("section_id"))? {
         return Ok(Some(sentence));
     }
     let held = held(ctx.connection(), id)?;
@@ -728,8 +756,53 @@ fn pre_organize(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 // ---------------------------------------------------------------------------
 
 #[derive(serde::Deserialize)]
+struct Capture {
+    #[serde(default)]
+    starred: bool,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    links: Vec<String>,
+    photo: Option<Json>,
+}
+
+impl Capture {
+    fn apply(&self, ctx: &CommandCtx<'_, '_>, id: &str, output: &mut Json) -> Result<()> {
+        if self.starred {
+            (ctx.apply)("flag.set", json!({ "flag": "starred", "ids": [id] }))?;
+        }
+        for label in &self.tags {
+            (ctx.apply)("tag.add", json!({ "id": id, "label": label }))?;
+        }
+        if let Some((first, more)) = self.links.split_first() {
+            (ctx.apply)("link.add", json!({ "a": id, "b": first, "more": more }))?;
+        }
+        if let Some(photo) = &self.photo {
+            let added = (ctx.apply)(
+                "photo.add",
+                json!({
+                    "arrived_label": photo["name"],
+                    "arrived_via": "picker",
+                    "blob": photo["blob"],
+                    "media_type": photo["media_type"],
+                    "size": photo["size"],
+                    "parent_id": id,
+                    "title": photo["name"],
+                }),
+            )?;
+            // Undo guards each child against edits and refuses an unreported child.
+            if added["deduped"] == false {
+                output["created_ids"] = json!([id, added["id"]]);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(serde::Deserialize)]
 struct AddTaskInput {
     id: Option<String>,
+    capture: Option<Capture>,
     title: String,
     due: Option<String>,
     zone: Option<String>,
@@ -790,18 +863,26 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         [crate::id::parse_id_bytes(&id)?],
         |row| crate::id::get_opt_id(row, 0),
     )?;
-    Ok(json!({ "id": id, "series_id": series_id }))
+    let mut output = json!({ "id": id, "series_id": series_id });
+    if let Some(capture) = input.capture {
+        capture.apply(ctx, &id, &mut output)?;
+    }
+    Ok(output)
 }
 
 #[derive(serde::Deserialize)]
 struct EditTaskInput {
     id: String,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    parent_id: Option<Option<String>>,
+    starred: Option<bool>,
     title: Option<String>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     description: Option<Option<String>>,
     priority: Option<i64>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     rule: Option<Option<String>>,
+    anchor: Option<String>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     scheduled_on: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
@@ -857,6 +938,14 @@ impl Sets {
 
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditTaskInput = ctx.parse_input()?;
+    // Moving clears the old list’s section. Read the task after that, so a section
+    // chosen in the destination can be applied in the same save.
+    if let Some(parent) = &input.parent_id {
+        (ctx.apply)(
+            "entity.move",
+            json!({ "id": input.id, "parent_id": parent }),
+        )?;
+    }
     crate::commands::mention::stage_pins(ctx, &input.id, "")?;
     let connection = ctx.connection();
     let was = held(connection, &input.id)?.ok_or_else(|| VaultError::Invariant {
@@ -884,6 +973,9 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => was.rule.clone(),
     };
     sets.change("rule", &was.rule, rule.clone());
+    if let Some(anchor) = &input.anchor {
+        sets.change("anchor", &was.anchor, anchor.clone());
+    }
     // The series begins when the rule is first set, and the identity is minted once and then
     // never moves (a cleared rule keeps it: the task was in that series).
     if rule.is_some() && was.series_id.is_none() {
@@ -963,7 +1055,24 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     if changed {
         ctx.touch(&input.id)?;
     }
-    with_rev(ctx, &input.id, json!({ "id": input.id }))
+    let mut output = with_rev(ctx, &input.id, json!({ "id": input.id }))?;
+    if let Some(starred) = input.starred {
+        let command = if starred { "flag.set" } else { "flag.clear" };
+        let result = (ctx.apply)(command, json!({ "flag": "starred", "id": input.id }))?;
+        // A star has no version (A14). Only a flag this save actually changed needs
+        // to travel alongside the version in the editor’s Undo receipt.
+        if result["changed"] == true {
+            let rev = match output["rev"].as_i64() {
+                Some(rev) => rev,
+                None => crate::history::edit_version_after(connection, &input.id)?,
+            };
+            output["task_star_undo"] = json!({
+                "id": input.id, "expected_rev": rev, "starred": !starred,
+                "expected_starred_at": starred.then_some(ctx.now_ms)
+            });
+        }
+    }
+    Ok(output)
 }
 
 #[derive(serde::Deserialize)]
@@ -1027,48 +1136,6 @@ fn zone_of(connection: &Connection, task: Option<&str>) -> Result<FireZone> {
         })
 }
 
-/// The due one step on, in the form the task's due has, or none when the series has run out.
-fn next_due(
-    zone: &FireZone,
-    rule: &str,
-    due: &Due,
-    anchor: RecurrenceAnchor,
-    now: &str,
-) -> Option<String> {
-    let from_completion = anchor == RecurrenceAnchor::Completion;
-    if due.timing != "floating" {
-        let found = next_occurrence(&NextOccurrenceInput {
-            rrule: rule,
-            scheduled_start: &due.at,
-            after: if from_completion { now } else { &due.at },
-            zone: Some(zone),
-            anchor,
-        })?;
-        return Some(temporal::canonical(&found));
-    }
-    // A wall clock repeats on the wall clock, never through a zone.
-    let after = if from_completion {
-        let wall = zone.zoned_parts(parse_instant_ms(now)?);
-        wall_iso(wall, true)
-    } else {
-        due.at.clone()
-    };
-    let after_wall = parse_wall_iso(&after)?;
-    let horizon = wall_iso(add_wall_days(after_wall, FLOATING_HORIZON_DAYS), true);
-    let start = if from_completion { &after } else { &due.at };
-    let found = expand(
-        &ExpandInput::new(rule, start, &after, &horizon)
-            .with_semantics(Semantics::Floating)
-            .at_most(4_000),
-    )
-    .into_iter()
-    .find(|occurrence| {
-        parse_wall_iso(&occurrence.start)
-            .is_some_and(|wall| wall_epoch(wall) > wall_epoch(after_wall))
-    })?;
-    temporal::floating_minute(&found.start)
-}
-
 /// Complete a task, once. Completing a task already done answers the same and never spawns a
 /// second successor.
 ///
@@ -1117,7 +1184,7 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     }
     let anchor = RecurrenceAnchor::from_stored(Some(&task.anchor));
     let zone = zone_of(connection, due.zone.as_deref())?;
-    let Some(next_due) = next_due(&zone, rule, &due, anchor, &ctx.now) else {
+    let Some(next_due) = next_due(rule, &due.at, &zone, anchor, &ctx.now) else {
         // A series that has run out stops here.
         return Ok(done);
     };
@@ -1384,6 +1451,18 @@ const ADD_SCHEMA: &str = concat!(
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "title": { "type": "string", "maxLength": 1000 },
+    "capture": { "type": "object", "additionalProperties": false, "properties": {
+      "starred": { "type": "boolean" },
+      "tags": { "type": "array", "maxItems": 500, "items": { "type": "string", "maxLength": 200 } },
+      "links": { "type": "array", "maxItems": 500, "items": { "type": "string", "minLength": 1 } },
+      "photo": { "type": "object", "additionalProperties": false, "required": ["blob", "media_type", "size", "name"],
+        "properties": {
+          "blob": { "type": "string" },
+          "media_type": { "type": "string" },
+          "size": { "type": "integer", "minimum": 0 },
+          "name": { "type": "string" }
+        } }
+    } },
     "description": { "type": ["string", "null"] },
                 "#,
     crate::commands::mention::pins_property!(),
@@ -1417,6 +1496,9 @@ const EDIT_SCHEMA: &str = concat!(
   "type": "object", "required": ["id"], "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
+    "parent_id": { "type": ["string", "null"], "description": "Move to this home. Null returns to Inbox." },
+    "starred": { "type": "boolean" },
+    "expected_starred_at": { "type": "string" },
     "title": { "type": "string", "maxLength": 1000 },
     "description": { "type": ["string", "null"] },
                 "#,
@@ -1429,6 +1511,9 @@ const EDIT_SCHEMA: &str = concat!(
     "reminders": { "type": "array", "maxItems": 20, "items": { "type": "integer", "minimum": 0, "maximum": 525600 },
       "description": "States the task's leads: exactly these. Omitted: they stay." },
     "rule": { "type": ["string", "null"] },
+    "anchor": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(task_anchor),
+    r#" },
     "url": { "type": ["string", "null"], "maxLength": 2048 },
     "section_id": { "type": ["string", "null"], "description": "A section of the list it sits in; null: none." },
     "location_name": { "type": ["string", "null"], "maxLength": 500 },

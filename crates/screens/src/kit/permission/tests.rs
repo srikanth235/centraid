@@ -137,6 +137,7 @@ fn the_backup_channel_has_its_own_sentence_and_the_board_merges_producers() {
         backup_channel_off: false,
         backup_channel: "Backup".to_owned(),
         exact_denied: false,
+        ..AlertFacts::default()
     };
     assert_eq!(facts.line_for(Locale::En, Channel::Backup), None);
     let off = AlertFacts {

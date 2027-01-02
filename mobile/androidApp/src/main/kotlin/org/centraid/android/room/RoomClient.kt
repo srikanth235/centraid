@@ -21,6 +21,7 @@ import centraid.core.v1.RoomMinute
 import centraid.core.v1.RoomLoading
 import centraid.core.v1.Room
 import centraid.core.v1.RoomRequest
+import centraid.core.v1.RoomPhotoRendering
 import centraid.core.v1.RoomScrolled
 import centraid.core.v1.RoomSend
 import centraid.core.v1.RoomShown
@@ -30,11 +31,16 @@ import centraid.core.v1.RoomTransition
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellFailed
+import centraid.core.v1.ShellRenderEdit
 import centraid.core.v1.FollowRequest
 import centraid.core.v1.ShareInRequest
 import centraid.core.v1.ShareInResponse
 import org.centraid.android.kit.EffectReason
+import org.centraid.android.kit.searchesPdfPages
+import org.centraid.android.session.PendingFolderGrant
+import org.centraid.android.kit.PhotoEditJobs
 import org.centraid.android.session.RoomShellEffectPerformer
+import org.centraid.android.share.ShareInboxWriter
 import org.centraid.core.CentraidCore
 import org.centraid.core.CoreOutcome
 import org.centraid.core.ShellEffectAnswers
@@ -43,6 +49,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -94,6 +101,7 @@ internal class RoomClient internal constructor(
     private val selectedTab = MutableStateFlow(DEFAULT_TAB)
     private val appearanceState = MutableStateFlow(lastAppearance)
     private val noticeState = MutableStateFlow<RoomStatusLine?>(null)
+    private val pickingState = MutableStateFlow<Long?>(null)
     private val noticeSeq = AtomicLong(0)
     @Volatile private var backgrounded = false
     /** Secure snapshots older than this epoch must never re-enter the rendered cache. */
@@ -101,15 +109,29 @@ internal class RoomClient internal constructor(
     /** A chat room arrived that was not shown before: the facts it decides its phase from go again. */
     @Volatile var onChatRoomShown: (() -> Unit)? = null
     private val chatRoomsShown = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    @Volatile var canPinWidget: () -> Boolean = { false }
     @Volatile var shellEffectPerformer: (suspend (ShellEffect) -> ShellEffectResult)? = null
-    @Volatile var followReadPerformer: (suspend (ShellEffect) -> FollowRequest)? = null
+    @Volatile var followReadPerformer: (suspend (ShellEffect, PendingFolderGrant) -> FollowRequest)? = null
     @Volatile var followPassAccepted: ((FollowRequest) -> Unit)? = null
     private val roomEffectDispatcher = RoomShellEffectPerformer(::performShellEffect)
+
+    /** A second client of the same core, drawing one tab: what the core says of the rest goes to the app's own. */
+    private var only: Pair<String, (RoomShown) -> Unit>? = null
+
+    fun showsOnly(tab: String, others: (RoomShown) -> Unit) {
+        only = tab to others
+    }
+
+    fun hear(shown: RoomShown) = applyShown(shown)
 
     val tabs: StateFlow<Map<String, RoomShown>> = byTab.asStateFlow()
     val underSheets: StateFlow<Map<String, RoomShown>> = underByTab.asStateFlow()
     val activeTab: StateFlow<String> = selectedTab.asStateFlow()
+
+    fun showsWall(): Boolean = byTab.value[selectedTab.value]?.room?.isWall == true
     val appearance: StateFlow<String> = appearanceState.asStateFlow()
+    /** The room whose photo picker is up, until the core has its answer. */
+    val picking: StateFlow<Long?> = pickingState.asStateFlow()
 
     /**
      * What the member's own act came to when no room could say it. Work the phone does by itself never lands
@@ -153,12 +175,17 @@ internal class RoomClient internal constructor(
                                 tab = tab,
                                 root = root,
                                 platform = PLATFORM,
+                                can_pin_widget = canPinWidget(),
+                                wallpaper_colors = Build.VERSION.SDK_INT >= 31,
                                 time_zone = ZoneId.systemDefault().id,
                                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                                 biometry = biometry,
                                 first_weekday = firstWeekday(),
                                 currency = regionCurrency(),
                                 no_camera = noCamera,
+                                no_pdf_search = !searchesPdfPages(),
+                                pickers_leave = true,
+                                cannot_open = cannotOpen,
                             ),
                         ),
                     ),
@@ -181,8 +208,19 @@ internal class RoomClient internal constructor(
         }
 
     /** What the phone says of itself, for Chat's model plan; sent at launch and on every change. */
-    suspend fun reportDeviceFacts(facts: centraid.core.v1.AssistFacts, modelsDir: String, cacheDir: String): CoreOutcome<Unit> =
-        sendRequest(RoomRequest(facts = centraid.core.v1.RoomDeviceFacts(facts = facts, models_dir = modelsDir, cache_dir = cacheDir)))
+    suspend fun reportDeviceFacts(
+        facts: centraid.core.v1.AssistFacts,
+        reduceMotion: Boolean,
+        modelsDir: String,
+        cacheDir: String,
+    ): CoreOutcome<Unit> =
+        sendRequest(
+            RoomRequest(
+                facts = centraid.core.v1.RoomDeviceFacts(
+                    facts = facts, models_dir = modelsDir, cache_dir = cacheDir, reduce_motion = reduceMotion,
+                ),
+            ),
+        )
 
     private val lastProgress = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Boolean>>()
 
@@ -241,9 +279,20 @@ internal class RoomClient internal constructor(
     ): Map<String, String> =
         lookupPhotoPaths(scopeKey, refs, accepts, supersedes, picture, tile = false, library) ?: emptyMap()
 
+    /** Playback and the neighbouring thumbnails are requested together. Neither supersedes the other. */
+    suspend fun resolvePhotoVideoPath(scopeKey: String, ref: String): String? =
+        resolvePhotoPaths(
+            scopeKey,
+            listOf(ref),
+            accepts = { it.startsWith("video/") },
+            supersedes = false,
+            picture = false,
+            library = true,
+        )[ref]
+
     /** The grid's tiles, a restore's stand-in being the thumbnail; null when the lookup was not answered. */
     suspend fun resolveTilePaths(scopeKey: String, refs: List<String>): Map<String, String>? =
-        lookupPhotoPaths(scopeKey, refs, ::drawsWhole, supersedes = true, picture = true, tile = true, library = false)
+        lookupPhotoPaths(scopeKey, refs, ::drawsPoster, supersedes = true, picture = true, tile = true, library = false)
 
     private suspend fun lookupPhotoPaths(
         scopeKey: String,
@@ -308,11 +357,24 @@ internal class RoomClient internal constructor(
                     val validPath = withContext(Dispatchers.IO) {
                         File(path).takeIf { it.isAbsolute && it.isFile }?.absolutePath
                     }
-                    if (validPath != null) paths[url.content_id] = validPath
+                    if (validPath != null) {
+                        paths[url.content_id] = if (picture && url.media_type.startsWith("video/")) {
+                            android.net.Uri.fromFile(File(validPath)).toString()
+                        } else validPath
+                    }
                 }
             }
         }
         return paths.takeIf { isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes) }
+    }
+
+    /** Where a Live Photo's moving part is, which the core named as one of this phone's own. */
+    suspend fun livePhotoPlace(clip: String): centraid.core.v1.ContentUrl? {
+        val asked = Envelope(
+            request_id = 0,
+            request = Request(content_urls = ContentUrlRequest(refs = listOf(ContentRef(content_id = clip)))),
+        )
+        return (callCore(asked) as? CoreOutcome.Answered)?.value?.response?.content_urls?.urls?.firstOrNull()
     }
 
     /** The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there. */
@@ -322,7 +384,10 @@ internal class RoomClient internal constructor(
             Envelope(
                 request_id = 0,
                 request = Request(
-                    fetch_original = centraid.core.v1.FetchOriginalRequest(content_hash = contentHash.lowercase().decodeHex()),
+                    fetch_original = centraid.core.v1.FetchOriginalRequest(
+                        content_hash = contentHash.lowercase().decodeHex(),
+                        paint_marks = true,
+                    ),
                 ),
             ),
         )
@@ -400,8 +465,13 @@ internal class RoomClient internal constructor(
         }
     }
 
-    private suspend fun callLifecycle(phase: RoomLifecycle.Phase): CoreOutcome<Envelope> =
-        callCore(Envelope(request_id = 0, request = Request(room = RoomRequest(lifecycle = RoomLifecycle(phase = phase)))))
+    private suspend fun callLifecycle(phase: RoomLifecycle.Phase): CoreOutcome<Envelope> {
+        val lifecycle = RoomLifecycle(
+            phase = phase,
+            biometry = if (phase == RoomLifecycle.Phase.PHASE_FOREGROUND) biometry else "",
+        )
+        return callCore(Envelope(request_id = 0, request = Request(room = RoomRequest(lifecycle = lifecycle))))
+    }
 
     private var lockTimer: Job? = null
 
@@ -418,11 +488,17 @@ internal class RoomClient internal constructor(
         }
     }
 
-    /** Says the times on [instance] as of now, and again each minute until it is cancelled. */
+    internal var minuteClock: () -> Long = System::currentTimeMillis
+
+    /** Ask now, then at each wall-minute boundary while this room is in front. */
     suspend fun keepTime(instance: Long) {
         while (true) {
+            val start = minuteClock()
             sendRequest(RoomRequest(send = RoomSend(instance = instance, event = RoomEvent(minute = RoomMinute()))))
-            delay(60_000)
+            val now = minuteClock()
+            // A slow request or a clock adjustment crossed a minute. Catch up once before sleeping.
+            val sameMinute = start.floorDiv(60_000L) == now.floorDiv(60_000L)
+            delay(if (sameMinute) 60_000L - now.mod(60_000L) else 1L)
         }
     }
 
@@ -434,6 +510,8 @@ internal class RoomClient internal constructor(
         return sendOpen(
             RoomOpen(
                 deep_link = url,
+                can_pin_widget = canPinWidget(),
+                wallpaper_colors = Build.VERSION.SDK_INT >= 31,
                 tab = tab,
                 root = false,
                 platform = PLATFORM,
@@ -443,6 +521,9 @@ internal class RoomClient internal constructor(
                 first_weekday = firstWeekday(),
                 currency = regionCurrency(),
                 no_camera = noCamera,
+                no_pdf_search = !searchesPdfPages(),
+                pickers_leave = true,
+                cannot_open = cannotOpen,
                 owner_vault_id = ownerVaultId,
             ),
         )
@@ -455,23 +536,34 @@ internal class RoomClient internal constructor(
         applyAct(outcome, asker = null)
     }
 
-    suspend fun drainShareIn(inboxDir: String): CoreOutcome<ShareInResponse> =
+    private var shareInboxReady = false
+    private var pendingShareInbox: File? = null
+
+    fun requestShareInboxDrain(inbox: File) {
+        synchronized(secureCacheLock) {
+            if (!shareInboxReady) {
+                pendingShareInbox = inbox
+                return
+            }
+        }
+        scope.launch {
+            ShareInboxWriter.drainPending(inbox) { drainShareIn(it) }
+        }
+    }
+
+    private suspend fun drainShareIn(inboxDir: File): CoreOutcome<ShareInResponse> =
         when (
             val outcome = callCore(
                 Envelope(
                     request_id = 0,
-                    request = Request(share_in = ShareInRequest(inbox_dir = inboxDir)),
+                    request = Request(share_in = ShareInRequest(inbox_dir = inboxDir.absolutePath)),
                 ),
             )
         ) {
             is CoreOutcome.Failed -> outcome
             is CoreOutcome.Answered -> {
                 val response = outcome.value.response?.share_in ?: ShareInResponse()
-                val kept = response.items
-                    .filter { it.fate == centraid.core.v1.ShareInFate.SHARE_IN_FATE_KEPT }
-                    .map { it.detail }
-                    .filter(String::isNotBlank)
-                if (kept.isNotEmpty()) tell(kept.joinToString("\n"))
+                if (response.notice.isNotEmpty()) tell(response.notice)
                 CoreOutcome.Answered(response)
             }
         }
@@ -511,18 +603,17 @@ internal class RoomClient internal constructor(
                 val shownEpoch = it.shown.filter { shown -> shown.room?.secure == true }.maxOfOrNull { shown -> shown.secure_epoch } ?: 0L
                 minimumSecureEpoch = maxOf(minimumSecureEpoch, it.secure_epoch, shownEpoch)
             }
-            room?.shown.orEmpty().forEach(::applyShown)
+            room?.shown.orEmpty().forEach { shown ->
+                only?.takeIf { it.first != shown.tab }?.second?.invoke(shown) ?: applyShown(shown)
+            }
             val effects = room?.effects.orEmpty().filterNot { effect ->
-                staleRoomResponse && (
-                    effect.owner_check != null ||
-                        effect.clipboard_copy?.clear_owned == true ||
-                        effect.clipboard_copy?.sealed_ == true
-                    )
+                staleRoomResponse && isSecureEffect(effect)
             }.filterNot { effect ->
                 val ownerCancel = effect.owner_check?.cancel == true
                 val inactiveRoomEffect = asker ?: room?.shown?.lastOrNull()?.instance
                 inactiveRoomEffect in inactiveSecureInstances && !ownerCancel &&
-                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true)
+                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true || effect.preview_file != null ||
+                        effect.show_sealed_file != null)
             }
             if (effects.any { it.owner_check?.cancel == true }) {
                 ownerPromptCancellationRevision.incrementAndGet()
@@ -559,51 +650,79 @@ internal class RoomClient internal constructor(
                     ownerRevisionAtResponse != ownerPromptCancellationRevision.get()
                 ) return@forEach
                 if (effect.store_read != null) {
-                    val answer = try {
-                        followReadPerformer?.invoke(effect)
-                            ?: FollowRequest(
-                                verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
-                                system = effect.store_read!!.system,
-                                ask_id = effect.effect_id,
-                                grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
-                            )
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        FollowRequest(
-                            verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
-                            system = effect.store_read!!.system,
-                            ask_id = effect.effect_id,
-                            grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
-                        )
-                    }
-                    val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
-                    val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
-                    if (followed != null && !followed.stale && !followed.declined) followPassAccepted?.invoke(answer)
-                    logFollow(answer.system, outcome)
+                    answerStoreRead(effect)
                 } else {
-                    answerRoomEffect(instance, effect, ownerRevisionAtResponse)
+                    val picks = effect.pick_photo != null
+                    if (picks) pickingState.value = instance
+                    try {
+                        answerRoomEffect(instance, effect, ownerRevisionAtResponse)
+                    } finally {
+                        if (picks) pickingState.value = null
+                    }
                 }
             }
         }
     }
 
+    private class Rendering(val tab: String, val depth: Int, val job: String)
+
+    private val renderings = java.util.concurrent.ConcurrentHashMap<Long, Rendering>()
+
+    private fun rememberRendering(instance: Long, job: String) {
+        val page = byTab.value.values.firstOrNull { it.instance == instance } ?: return
+        renderings[instance] = Rendering(page.tab.ifEmpty { DEFAULT_TAB }, page.depth, job)
+    }
+
+    /** Stops an edited copy being made for a page that has closed. */
+    private fun stopLeftRenderings(shown: RoomShown) {
+        val tab = shown.tab.ifEmpty { DEFAULT_TAB }
+        val left = renderings.filter { (instance, page) ->
+            page.tab == tab && instance != shown.instance && when (shown.transition) {
+                RoomTransition.ROOM_TRANSITION_POP -> page.depth > shown.depth
+                RoomTransition.ROOM_TRANSITION_REPLACE -> true
+                else -> false
+            }
+        }
+        left.forEach { (instance, page) ->
+            renderings.remove(instance)
+            PhotoEditJobs.stop(page.job)
+        }
+    }
+
     private suspend fun answerRoomEffect(instance: Long, effect: ShellEffect, ownerRevisionAtResponse: Long) {
+        val edit = effect.render_edit?.takeIf { !it.cancel }
+        if (edit != null) rememberRendering(instance, edit.job_id)
         val ownerRevision = if (effect.owner_check != null && !effect.owner_check!!.cancel) {
             ownerRevisionAtResponse
         } else {
             null
         }
         if (ownerRevision != null && ownerPromptCancellationRevision.get() != ownerRevision) return
-        val result = roomEffectDispatcher.perform(effect)
+        val telling = edit?.takeIf { it.progress_selector_id.isNotEmpty() }?.let { scope.launch { tellProgress(instance, it) } }
+        val result = try {
+            roomEffectDispatcher.perform(effect)
+        } finally {
+            telling?.cancel()
+        }
         // A vault switch or relock can cancel a native prompt while this performer is suspended.
         // Its callback belongs to the evicted room and must not be sent into the new foreground.
         if (ownerRevision != null && ownerPromptCancellationRevision.get() != ownerRevision) return
         send(instance, ShellEffectAnswers.roomResult(effect, result))
     }
 
+    private suspend fun tellProgress(instance: Long, edit: ShellRenderEdit) = PhotoEditJobs.progress(edit.job_id).collect {
+        canvas(
+            instance,
+            RoomCanvasEvent(
+                selector_id = edit.progress_selector_id,
+                photo_rendering = RoomPhotoRendering(job_id = edit.job_id, done_permille = it),
+            ),
+        )
+    }
+
     private fun isSecureEffect(effect: ShellEffect): Boolean =
-        effect.owner_check != null || effect.clipboard_copy?.clear_owned == true || effect.clipboard_copy?.sealed_ == true
+        effect.owner_check != null || effect.preview_file != null || effect.show_sealed_file != null ||
+            effect.clipboard_copy?.clear_owned == true || effect.clipboard_copy?.sealed_ == true
 
     /** Room responses can be replayed while the caller is reloading; every effect runs once. */
     private fun claimRoomEffect(instance: Long, effectId: Long): Boolean = synchronized(effectClaimLock) {
@@ -646,28 +765,42 @@ internal class RoomClient internal constructor(
                 }
                 return@launch
             }
+            answerStoreRead(effect)
+        }
+    }
+
+    private suspend fun answerStoreRead(effect: ShellEffect) {
+        val read = requireNotNull(effect.store_read)
+        val pending = PendingFolderGrant()
+        fun unavailable() = FollowRequest(
+            verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
+            system = read.system,
+            ask_id = effect.effect_id,
+            grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
+        )
+        try {
             val answer = try {
-                followReadPerformer?.invoke(effect)
-                    ?: FollowRequest(
-                        verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
-                        system = effect.store_read!!.system,
-                        ask_id = effect.effect_id,
-                        grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
-                    )
+                followReadPerformer?.invoke(effect, pending) ?: unavailable()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                FollowRequest(
-                    verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
-                    system = effect.store_read!!.system,
-                    ask_id = effect.effect_id,
-                    grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
-                )
+                unavailable()
             }
-            val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
-                    val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
-                    if (followed != null && !followed.stale && !followed.declined) followPassAccepted?.invoke(answer)
-            logFollow(answer.system, outcome)
+            suspend fun submit() {
+                val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
+                val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
+                if (followed != null && !followed.stale && !followed.declined) {
+                    if (answer.grant == centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED) pending.accept()
+                    followPassAccepted?.invoke(answer)
+                }
+                logFollow(answer.system, outcome)
+            }
+            currentCoroutineContext().ensureActive()
+            // A cancellation between committing a folder and receiving the answer
+            // must not revoke the grant the core just accepted.
+            if (pending.active) withContext(NonCancellable) { submit() } else submit()
+        } finally {
+            if (pending.active) withContext(NonCancellable) { pending.discard() }
         }
     }
 
@@ -724,7 +857,17 @@ internal class RoomClient internal constructor(
                 maskCachedSecureTab(selectedTab.value)
             }
             byTab.value = byTab.value + (tab to if (inactiveSecureReload) maskedSecureSnapshot(shown) else shown)
+            if (shown.room?.key == "welcome") {
+                shareInboxReady = false
+            } else if (shown.room?.kind == RoomKind.ROOM_KIND_HOME) {
+                shareInboxReady = shown.room?.ready != null
+                if (shareInboxReady) pendingShareInbox?.let { inbox ->
+                    pendingShareInbox = null
+                    requestShareInboxDrain(inbox)
+                }
+            }
             if (shown.room?.secure == true) rememberSecureRevision(shown.instance, shown.revision)
+            stopLeftRenderings(shown)
             if (shown.transition != RoomTransition.ROOM_TRANSITION_RELOAD) {
                 selectedTab.value = tab
             }
@@ -787,6 +930,9 @@ internal class RoomClient internal constructor(
         @Volatile
         var noCamera: Boolean = false
 
+        @Volatile
+        var cannotOpen: List<String> = emptyList()
+
         const val DEFAULT_TAB: String = "home"
         const val CHAT_TAB: String = "chat"
         const val APPEARANCE_KEY: String = "settings.appearance"
@@ -823,5 +969,9 @@ internal fun regionCurrency(): String =
 internal fun drawsWhole(mediaType: String): Boolean =
     mediaType.startsWith("image/") || mediaType.startsWith("application/pdf")
 
+internal fun drawsPoster(mediaType: String): Boolean = drawsWhole(mediaType) || mediaType.startsWith("video/")
+
 internal fun libraryVideoUri(osRef: String): String? =
     org.centraid.android.session.LibraryRoll.uriOf(osRef)?.takeIf { org.centraid.android.backup.LibraryRefs.row(osRef)?.video == true }?.toString()
+
+internal val centraid.core.v1.Room.isWall: Boolean get() = ready?.blocks?.firstOrNull()?.wall != null

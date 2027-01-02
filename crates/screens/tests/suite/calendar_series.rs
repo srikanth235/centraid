@@ -16,7 +16,7 @@ const THIRD: &str = "2026-11-16T09:00";
 fn standup(handle: &Handle, key: &str) -> String {
     command(
         handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Team standup", "starts": FIRST, "timing": "floating",
                 "ends": "2026-11-02T09:30", "rule": "FREQ=WEEKLY" }),
         key,
@@ -123,7 +123,7 @@ fn a_canceled_event_is_brought_back_from_its_menu() {
     let handle = phone_at(dir.path(), "series-uncancel", clock.clone());
     let event = command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Dentist", "starts": FIRST, "timing": "floating" }),
         "dentist",
     )["id"]

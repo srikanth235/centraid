@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class MiniAppRegressionTests: XCTestCase {
@@ -41,6 +42,7 @@ final class MiniAppRegressionTests: XCTestCase {
                 )
                 if frame.midY > 65 && frame.midY < bottom {
                     target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                    if name == "photos" { app.goOnToPhotoLibrary() }
                     XCTAssertTrue(app.el("band/home").waitForExistence(timeout: 10), "\(name) root opens")
                     return
                 }
@@ -247,6 +249,33 @@ final class MiniAppRegressionTests: XCTestCase {
         capture("\(name)-saved")
     }
 
+    @MainActor func testSavedReminderTitleAcceptsCaptionTapAndRevealsInvalidSave() {
+        launch(size: UIContentSizeCategory.extraSmall.rawValue)
+        open("reminders")
+        app.el("list/inbox").tap()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "inbox-task/")).firstMatch
+        guard row.waitForExistence(timeout: 10) else { return XCTFail("Expected a saved Inbox reminder") }
+        row.tap()
+        app.el("key/edit").tap()
+        guard let title = formField("reminders", "field/title") else { return }
+        XCTAssertGreaterThanOrEqual(title.frame.height, 43.9)
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.12)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.76)).tap()
+        let count = (title.value as? String)?.count ?? 0
+        title.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+        app.swipeUp()
+        let save = app.el("form/save")
+        save.tap()
+        let error = app.staticTexts["Enter a title."].firstMatch
+        XCTAssertTrue(waitFor {
+            error.exists && error.frame.minY > save.frame.maxY && error.frame.maxY < self.app.keyboards.firstMatch.frame.minY
+        })
+        self.capture("reminder-title-error")
+        app.el("form/cancel").tap()
+        app.el("confirm/yes").tap()
+    }
+
     @MainActor func testReminderInlineAndNoteAutosave() {
         launch(); open("reminders"); add()
         let reminder = app.textFields.matching(identifier: "field/quick").firstMatch
@@ -259,7 +288,7 @@ final class MiniAppRegressionTests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Audit Reminder \(runID)"].firstMatch.waitForExistence(timeout: 10))
         }
         launch(); open("notes"); add()
-        let title = app.textFields.matching(identifier: "editor-title").firstMatch
+        let title = app.textViews.matching(identifier: "editor-title").firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         if title.exists { title.tap(); title.typeText("Audit Note \(runID)") }
         let body = app.textViews.matching(identifier: "editor-body").firstMatch
@@ -277,10 +306,48 @@ final class MiniAppRegressionTests: XCTestCase {
         capture("notes-autosave-after-relaunch")
     }
 
+    @MainActor func testWordsAboveAWrappedLinkEditTheNoteAndTheLinkStillOpens() throws {
+        launch()
+        open("notes")
+        add()
+        let title = app.textViews["editor-title"]
+        let body = app.textViews["editor-body"]
+        let destination = "Trip \(runID) and tickets"
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText(destination)
+        body.tap()
+        body.typeText("A second page")
+        let status = app.staticTexts["note-autosave-status"]
+        XCTAssertTrue(waitFor { status.exists && status.label.hasPrefix("Saved") })
+        app.el("back").tap()
+        add()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText("Packing list \(runID)")
+        body.tap()
+        body.typeText("The untouched page. Before travel [[Trip \(runID)")
+        let match = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'suggest/' AND label CONTAINS %@", destination
+        )).firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 10))
+        match.tap()
+        app.el("note-format-hide").tap()
+        let link = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'link/'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        let above = link.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: 34, dy: -link.frame.height))
+        above.tap()
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        app.el("note-format-hide").tap()
+        link.tap()
+        XCTAssertTrue(waitFor { title.value as? String == destination })
+    }
+
     @MainActor func testSavedNoteIncludesTheLastLineAfterRelaunch() {
         launch(); open("notes"); add()
         let title = "Last line \(runID)"
-        let field = app.textFields["editor-title"]
+        let field = app.textViews["editor-title"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText(title)
@@ -320,8 +387,121 @@ final class MiniAppRegressionTests: XCTestCase {
         try app.performAccessibilityAudit(for: .sufficientElementDescription)
     }
 
+    @MainActor func testLockLockerMenuOpensByTheChevronsFromTheWholeRow() {
+        continueAfterFailure = false
+        launch()
+        app.el("tile/settings").tap()
+        let row = app.buttons["choice/locker-lock"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        if !row.isHittable {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(row.isHittable)
+        let original = row.label
+        let frame = row.frame
+        let card = app.buttons["row/apps"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertEqual(frame.minX, card.frame.minX, accuracy: 1)
+        XCTAssertEqual(frame.maxX, card.frame.maxX, accuracy: 1)
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: card.frame.minX + 2, dy: frame.midY)).tap()
+        let option = app.buttons["minute"].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        if UIView.userInterfaceLayoutDirection(for: .unspecified) == .rightToLeft {
+            XCTAssertLessThanOrEqual(option.frame.minX, frame.minX)
+        } else {
+            XCTAssertGreaterThanOrEqual(option.frame.maxX, frame.maxX)
+        }
+        XCTAssertFalse(option.frame.intersects(frame))
+        capture("settings-lock-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.18)).tap()
+        XCTAssertEqual(row.label, original)
+    }
+
+    @MainActor func testMoneyMenuOffersSelectionBeforeFilters() {
+        continueAfterFailure = false
+        launch()
+        open("money")
+        let menu = app.buttons["money/filter"].firstMatch
+        menu.tap()
+        let select = app.buttons["filter/select"].firstMatch
+        let filter = app.buttons["filter/open"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertLessThan(select.frame.midY, filter.frame.midY)
+        capture("money-filter-menu")
+        select.tap()
+        let done = app.buttons["selection/done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        menu.tap()
+        filter.tap()
+        XCTAssertTrue(app.el("filter/sheet").waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testPersonCardInsetsOpenTheChoiceAndDisclosureSeparately() {
+        continueAfterFailure = false
+        launch()
+        open("people")
+        app.buttons["key/add"].firstMatch.tap()
+        let menu = app.buttons["field/cadence_every/choice"].firstMatch
+        let more = app.buttons["field/more"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        let cancel = app.buttons["form/cancel"].firstMatch.frame
+        let save = app.buttons["form/save"].firstMatch.frame
+        let left = min(cancel.minX, save.minX)
+        let right = max(cancel.maxX, save.maxX)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: left + 2, dy: menu.frame.midY)).tap()
+        let current = app.buttons["never"].firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        current.tap()
+        XCTAssertTrue(current.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.el("field/org").exists)
+        origin.withOffset(CGVector(dx: right - 2, dy: more.frame.midY)).tap()
+        XCTAssertTrue(app.el("field/org").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["form/save"].firstMatch.isEnabled)
+        app.buttons["form/cancel"].firstMatch.tap()
+    }
+
+    @MainActor func testTypingAnOrganizationLeavesTheNextPersonFieldsUntouched() {
+        continueAfterFailure = false
+        launch()
+        open("people")
+        add()
+        let more = app.buttons["field/more"].firstMatch
+        more.tap()
+        let organization = app.textFields["field/org"].firstMatch
+        let role = app.textFields["field/role"].firstMatch
+        let department = app.textFields["field/department"].firstMatch
+        XCTAssertTrue(organization.waitForExistence(timeout: 5))
+        let originalRole = role.value as? String
+        let originalDepartment = department.value as? String
+        organization.tap()
+        app.typeText("K")
+        XCTAssertEqual(organization.value as? String, "K")
+        XCTAssertGreaterThan(organization.frame.minY, more.frame.maxY)
+        app.typeText("ite Works")
+        XCTAssertEqual(organization.value as? String, "Kite Works")
+        XCTAssertEqual(role.value as? String, originalRole)
+        XCTAssertEqual(department.value as? String, originalDepartment)
+        more.tap()
+        XCTAssertTrue(waitFor { organization.frame.maxY < more.frame.minY })
+        XCTAssertEqual(organization.value as? String, "Kite Works")
+        more.tap()
+        XCTAssertTrue(role.waitForExistence(timeout: 5))
+        XCTAssertEqual(role.value as? String, originalRole)
+        XCTAssertEqual(department.value as? String, originalDepartment)
+        app.buttons["form/cancel"].firstMatch.tap()
+        app.buttons["confirm/yes"].firstMatch.tap()
+    }
+
     @MainActor func testMoneyTransactionSurvivesRelaunch() {
-        launch(); open("money"); add()
+        launch()
+        open("money")
+        app.buttons["key/add"].firstMatch.tap()
         let amount = app.textFields.matching(identifier: "field/amount").firstMatch
         XCTAssertTrue(amount.waitForExistence(timeout: 10))
         if amount.exists { amount.tap(); amount.typeText("12.34") }
@@ -354,6 +534,7 @@ final class MiniAppRegressionTests: XCTestCase {
         XCTAssertTrue(app.el("photo-viewer-date").exists)
         info.tap()
         XCTAssertTrue(waitFor { info.isSelected })
+        XCTAssertFalse(app.el("photo-viewer-date").exists)
         capture("photos-settled-inline-info")
         info.tap()
         XCTAssertTrue(waitFor { !info.isSelected })
@@ -376,7 +557,7 @@ final class MiniAppRegressionTests: XCTestCase {
             XCTAssertTrue(info.waitForExistence(timeout: 5))
             capture("photos-settled-chrome-restored")
         }
-        let close = app.buttons.matching(NSPredicate(format: "label == %@", "Dismiss")).firstMatch
+        let close = app.buttons.matching(NSPredicate(format: "label == %@", "Back")).firstMatch
         XCTAssertTrue(close.exists)
         XCTAssertEqual(close.identifier, "back")
         if close.exists { close.tap() }
@@ -402,13 +583,13 @@ final class MiniAppRegressionTests: XCTestCase {
         pdf.tap()
         XCTAssertTrue(app.el("doc/preview").waitForExistence(timeout: 10))
         app.el("doc/preview").tap()
-        let done = app.buttons.matching(identifier: "doc-preview-done").firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 10), "PDF opens in the reader")
+        let readerBack = app.buttons.matching(identifier: "doc-preview-back").firstMatch
+        XCTAssertTrue(readerBack.waitForExistence(timeout: 10), "PDF opens in the reader")
         XCTAssertTrue(app.staticTexts["Lease agreement"].exists, "The reader names the document")
         XCTAssertTrue(app.el("doc-preview-share").exists, "The reader shares the document")
         capture("docs-reader")
-        done.tap()
-        XCTAssertTrue(waitFor { !done.exists && self.app.el("doc/preview").exists }, "Done returns to the document")
+        readerBack.tap()
+        XCTAssertTrue(waitFor { !readerBack.exists && self.app.el("doc/preview").exists }, "Back returns to the document")
         launch(); open("people")
         let ana = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "row/", "Ana Díaz")).firstMatch
         XCTAssertTrue(ana.exists)
@@ -603,6 +784,18 @@ final class MiniAppRegressionTests: XCTestCase {
         XCTAssertTrue(renamed.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.buttons["status/undo"].firstMatch.waitForExistence(timeout: 5))
         capture("reminders-section-removed")
+    }
+
+    @MainActor func testAReadyWidgetOpensItsFormByTouch() {
+        launch()
+        app.buttons["Settings"].firstMatch.tap()
+        let widgets = app.buttons["Widgets"].firstMatch
+        XCTAssertTrue(widgets.waitForExistence(timeout: 10))
+        widgets.tap()
+        let ready = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'ready/'")).firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 10))
+        ready.tap()
+        XCTAssertTrue(app.buttons["Save and place"].firstMatch.waitForExistence(timeout: 10))
     }
 
     @MainActor func testCalendarScopeAndHealthDetailChrome() {

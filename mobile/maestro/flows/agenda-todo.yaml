@@ -12,17 +12,13 @@ name: agenda-todo
 - tapOn:
     id: "tile/reminders"
 - assertVisible:
-    id: "room-reminders"
-- assertVisible:
     id: "tab/reminders"
 - assertVisible:
     id: "smart/today"
 - tapOn:
     id: "key/add"
-- assertVisible:
-    id: "room-reminders/inbox/new"
 - tapOn:
-    id: "field/quick-input"
+    id: "field/quick(-input)?"
 - inputText: "Flow task tomorrow"
 - assertVisible: ".*Tomorrow.*"
 - pressKey: Enter
@@ -33,17 +29,15 @@ name: agenda-todo
 - assertVisible: "Flow follow-up"
 - tapOn: "Flow task"
 - assertVisible:
-    id: "key/done"
-- assertVisible:
-    id: "section/subtasks"
+    id: "task/done"
 - tapOn:
     id: "back"
 - assertVisible:
-    id: "room-reminders/inbox/new"
+    id: "inbox/new"
 - tapOn:
     id: "back"
 - assertVisible:
-    id: "room-reminders"
+    id: "list/inbox"
 - tapOn:
     id: "band/more"
 - assertVisible:

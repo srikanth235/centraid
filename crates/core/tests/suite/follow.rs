@@ -95,6 +95,54 @@ fn health_enrolment_asks_only_for_what_health_shows() {
     );
 }
 
+#[test]
+fn health_resumes_the_workout_cursor_regardless_of_the_readings_origins_sort_order() {
+    for (workouts, readings) in [
+        ("health-connect:workouts", "health-connect:readings"),
+        ("healthkit", "healthkit-readings"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.db");
+        let handle = open(&path);
+        let mut ask = enrol_store(&handle, "health");
+        for cursor in ["first", "second"] {
+            let result = pass_store(
+                &handle,
+                "health",
+                &ask,
+                json!({
+                    "workouts": {
+                        "origin": {"ref": workouts, "label":"Health", "cursor": cursor},
+                        "records": [], "complete": false, "gone": []
+                    },
+                    "readings": {
+                        "origin": {"ref": readings, "label":"Health"},
+                        "records": [], "complete": false
+                    }
+                }),
+            );
+            assert!(!result.stale && !result.declined, "{result:?}");
+            handle.resume_follow();
+            ask = next_store_read(&handle, "health");
+            let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+                panic!("expected a Health read");
+            };
+            assert!(!read.ask_permission);
+            assert_eq!(read.cursor, cursor, "{workouts}");
+        }
+        drop(handle);
+        let reopened = open(&path);
+        reopened.resume_follow();
+        let Some(wire::shell_effect::Kind::StoreRead(read)) =
+            next_store_read(&reopened, "health").kind
+        else {
+            panic!("expected a Health read after restart");
+        };
+        assert!(!read.ask_permission);
+        assert_eq!(read.cursor, "second", "{workouts}");
+    }
+}
+
 fn enrol(handle: &Handle) -> wire::ShellEffect {
     enrol_store(handle, "contacts")
 }
@@ -324,7 +372,7 @@ macro_rules! files_answer {
 fn file_folder(handle: &Handle) -> String {
     handle
         .command(
-            "container.create",
+            "container.add",
             &json!({"kind":"folder","title":"Documents"}),
             "files-test-folder",
         )
@@ -404,6 +452,109 @@ fn the_first_follow_pass_after_a_restart_does_not_replay_the_previous_invoke_key
 }
 
 #[test]
+fn changing_between_full_and_limited_access_replaces_the_pending_read_once() {
+    use wire::FollowGrant::{Granted, Limited};
+    for system in ["contacts", "reminders", "calendar", "camera_roll", "health"] {
+        let dir = tempfile::tempdir().expect("a vault directory");
+        let handle = open(&dir.path().join("vault.sqlite3"));
+        let observe = |grant: wire::FollowGrant| {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::ObserveAccess as i32,
+                    access: [(system.to_owned(), grant as i32)].into_iter().collect(),
+                    ..Default::default()
+                },
+            )
+            .asked
+        };
+        let mut pending = enrol_store(&handle, system);
+        for (previous, next) in [(Granted, Limited), (Limited, Granted)] {
+            assert_eq!(observe(next), 1, "{system}");
+            assert_eq!(observe(next), 0, "{system}");
+            let replaced = next_store_read(&handle, system);
+            let Some(wire::shell_effect::Kind::StoreRead(read)) = &replaced.kind else {
+                panic!("expected a replacement read");
+            };
+            assert!(!read.ask_permission);
+            let late = call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Pass as i32,
+                    system: system.to_owned(),
+                    ask_id: pending.effect_id,
+                    grant: previous as i32,
+                    ..Default::default()
+                },
+            );
+            assert!(late.stale, "{system}");
+            pending = replaced;
+        }
+    }
+}
+
+#[test]
+fn a_limited_read_cannot_trash_missing_records_even_if_marked_complete() {
+    use wire::FollowGrant::{Granted, Limited};
+    for system in ["contacts", "reminders", "calendar"] {
+        let dir = tempfile::tempdir().expect("a vault directory");
+        let handle = open(&dir.path().join("vault.sqlite3"));
+        let ask = enrol_store(&handle, system);
+        let record = |id: &str| {
+            if system == "calendar" {
+                calendar_event(id, "2026-11-26")
+            } else {
+                json!({ "external_id": id, "fields": { "title": id } })
+            }
+        };
+        let send = |ask: &wire::ShellEffect, grant: wire::FollowGrant, records: Value| {
+            let response = call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Pass as i32,
+                    system: system.to_owned(),
+                    ask_id: ask.effect_id,
+                    grant: grant as i32,
+                    input_json: json!({
+                        "origin": { "ref": "phone", "label": "Phone" },
+                        "records": records,
+                        "complete": true
+                    })
+                    .to_string(),
+                    ..Default::default()
+                },
+            );
+            assert!(
+                !response.declined && !response.stale,
+                "{system}: {response:?}"
+            );
+            serde_json::from_str::<Value>(&response.output_json).expect("pass results")
+        };
+        let all = send(
+            &ask,
+            Granted,
+            json!([record("One"), record("Two"), record("Three")]),
+        );
+        assert_eq!(all["added"], 3, "{system}: {all}");
+        // A calendar range is never an inventory of a whole calendar.
+        let complete_deletions = i32::from(system != "calendar");
+        for (grant, expected) in [(Limited, 0), (Granted, complete_deletions)] {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Trigger as i32,
+                    system: system.to_owned(),
+                    ..Default::default()
+                },
+            );
+            let ask = next_store_read(&handle, system);
+            let result = send(&ask, grant, json!([record("One"), record("Two")]));
+            assert_eq!(result["trashed"], expected, "{system}: {result}");
+        }
+    }
+}
+
+#[test]
 fn a_reopened_enrollment_resumes_once_and_coalesces_triggers_while_reading() {
     let dir = tempfile::tempdir().expect("a vault directory");
     let path = dir.path().join("vault.sqlite3");
@@ -429,7 +580,9 @@ fn a_reopened_enrollment_resumes_once_and_coalesces_triggers_while_reading() {
     );
 
     // Repeated app-return/store triggers during a pending read coalesce to one follow-up.
-    handle.resume_follow();
+    for _ in 0..6 {
+        handle.resume_follow();
+    }
     assert!(
         handle
             .next_event(Duration::ZERO)
@@ -448,11 +601,14 @@ fn a_reopened_enrollment_resumes_once_and_coalesces_triggers_while_reading() {
         "one queued refresh is sent after the pass"
     );
     let queued = next_store_read(&handle, "contacts");
-    let Some(wire::shell_effect::Kind::StoreRead(queued_read)) = queued.kind else {
+    let Some(wire::shell_effect::Kind::StoreRead(queued_read)) = &queued.kind else {
         panic!("the coalesced follow-up is a store read");
     };
     assert!(!queued_read.ask_permission);
     assert_eq!(title(&handle).as_deref(), Some("Updated Name"));
+    let settled = pass(&handle, &queued, snapshot("Updated Name"));
+    assert!(!settled.stale && !settled.declined);
+    assert_eq!(settled.asked, 0);
 }
 
 #[test]
@@ -1434,6 +1590,85 @@ fn files_metadata_failure_or_changed_tree_cannot_authorize_cleanup() {
 }
 
 #[test]
+fn a_partial_folder_answer_cannot_apply_a_complete_deletion_proof() {
+    use wire::FollowGrant::{Granted, Limited};
+    for (proof_grant, import_grant, complete) in [
+        (Granted, Granted, false),
+        (Granted, Limited, true),
+        (Limited, Granted, true),
+        (Granted, Granted, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = open(&dir.path().join("vault.sqlite3"));
+        let seed = picked_folder("A", None, file_records(2, &stage_pdf(&handle)));
+        assert!(!choose_folders(&handle, vec![seed]).declined);
+        let home = file_origins(&handle).remove(0).fills.unwrap();
+        handle.resume_follow();
+        for (phase, grant) in [
+            (wire::ShellFolderReadPhase::ProveGone, proof_grant),
+            (wire::ShellFolderReadPhase::Import, import_grant),
+        ] {
+            let ask = next_store_read(&handle, "files");
+            let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+                panic!("a walk")
+            };
+            let cursor = &read.folder_cursors[0];
+            assert_eq!(cursor.phase(), phase);
+            let proof = phase == wire::ShellFolderReadPhase::ProveGone;
+            let gone = if proof {
+                vec!["file/0000.pdf".to_owned()]
+            } else {
+                vec![]
+            };
+            let page = files_answer!(
+                cursor,
+                &gone,
+                true,
+                "same-tree",
+                Vec::new(),
+                !proof && complete,
+                false,
+                &cursor.cursor,
+                &home
+            );
+            let response = call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Pass as i32,
+                    system: "files".into(),
+                    ask_id: ask.effect_id,
+                    grant: grant as i32,
+                    input_json: page.to_string(),
+                    ..Default::default()
+                },
+            );
+            assert!(!response.declined);
+        }
+        let expected_removal = proof_grant == Granted && import_grant == Granted && complete;
+        let live = centraid_domain::read::Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &centraid_domain::apps::entity::BY_KIND_RECENT,
+                &centraid_domain::read::Args::new().text("kind", "document"),
+            )
+            .unwrap()
+            .rows;
+        assert_eq!(live.len(), if expected_removal { 1 } else { 2 });
+        let status = call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Status as i32,
+                system: "files".into(),
+                ..Default::default()
+            },
+        )
+        .status
+        .unwrap();
+        assert_eq!(status.incomplete, !expected_removal);
+    }
+}
+
+#[test]
 fn a_files_cursor_from_another_installation_is_not_reused() {
     let dir = tempfile::tempdir().expect("a vault directory");
     let handle = open(&dir.path().join("vault.sqlite3"));
@@ -1577,14 +1812,11 @@ fn files_restart_between_proof_and_import_discards_cleanup_authority() {
     assert_eq!(read_file_sources(&reopened, "/Documents").len(), 1);
 }
 
-#[test]
-fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() {
-    let dir = tempfile::tempdir().expect("a vault directory");
-    let handle = open(&dir.path().join("vault.sqlite3"));
-    let documents = file_folder(&handle);
+fn two_followed_folders(handle: &Handle) -> (String, String) {
+    let documents = file_folder(handle);
     let archive = handle
         .command(
-            "container.create",
+            "container.add",
             &json!({"kind":"folder","title":"Archive"}),
             "files-test-archive-folder",
         )
@@ -1593,10 +1825,10 @@ fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() 
         .as_str()
         .expect("the second folder has an ID")
         .to_owned();
-    drain_events(&handle);
-    let enroll = enrol_store(&handle, "files");
+    drain_events(handle);
+    let enroll = enrol_store(handle, "files");
     let enrolled = call(
-        &handle,
+        handle,
         wire::FollowRequest {
             verb: wire::FollowVerb::Pass as i32,
             system: "files".to_owned(),
@@ -1613,6 +1845,14 @@ fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() 
     );
     assert!(!enrolled.declined, "{}", enrolled.sentence);
 
+    (documents, archive)
+}
+
+#[test]
+fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let (documents, archive) = two_followed_folders(&handle);
     drain_events(&handle);
     assert_eq!(
         call(
@@ -2085,6 +2325,181 @@ fn calendar_again(handle: &Handle) -> wire::ShellEffect {
     next_store_read(handle, "calendar")
 }
 
+fn browse_calendar(handle: &Handle, first: &str, last: &str, zone: &str) -> u32 {
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            system: "calendar".to_owned(),
+            calendar_window: Some(wire::ShellCalendarWindow {
+                first_day: first.to_owned(),
+                last_day: last.to_owned(),
+                zone: zone.to_owned(),
+            }),
+            ..Default::default()
+        },
+    )
+    .asked
+}
+
+#[test]
+fn calendar_browsing_coalesces_dates_and_refreshes_both_home_and_the_visible_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let browse = |day: &str| browse_calendar(&handle, day, day, "Asia/Kolkata");
+    assert_eq!(browse("2021-03-20"), 0);
+    let first = enrol_store(&handle, "calendar");
+    assert!(calendar_read(&first).ask_permission);
+    assert_eq!(browse("2020-07-04"), 0);
+    assert_eq!(browse("2016-01-04"), 0);
+    let pass = |ask: &wire::ShellEffect, records| {
+        let answer = calendar_pass(
+            &handle,
+            ask,
+            wire::FollowGrant::Granted,
+            calendar_answer(records, &[]),
+        );
+        assert!(!answer.declined && !answer.stale, "{answer:?}");
+        answer.asked
+    };
+    assert_eq!(pass(&first, vec![calendar_event("home", "2026-11-28")]), 1);
+    let old = next_store_read(&handle, "calendar");
+    let read = calendar_read(&old);
+    assert!(!read.ask_permission);
+    let view = read.calendar_window.as_ref().unwrap();
+    assert_eq!(
+        (&*view.first_day, &*view.last_day),
+        ("2015-12-21", "2016-01-18")
+    );
+    assert!(known(&old).is_empty());
+    assert_eq!(pass(&old, vec![calendar_event("old", "2016-01-04")]), 0);
+    assert_eq!(browse("2016-01-07"), 0);
+    assert_eq!(
+        browse_calendar(&handle, "2032-01-01", "2032-12-31", "Asia/Kolkata"),
+        1
+    );
+    let future = next_store_read(&handle, "calendar");
+    assert!(known(&future).is_empty());
+    let mut snapshot = calendar_answer(
+        vec![calendar_event("future", "2032-02-29")],
+        &["old", "home"],
+    );
+    snapshot["snapshots"][0]["complete"] = json!(true);
+    let reply = calendar_pass(&handle, &future, wire::FollowGrant::Granted, snapshot);
+    assert!(
+        !reply.declined && !reply.stale && reply.asked == 0,
+        "{reply:?}"
+    );
+    assert_eq!(live_events(&handle), ["future", "home", "old"]);
+    assert_eq!(
+        browse_calendar(&handle, "2032-02-29", "2032-02-29", "America/New_York"),
+        1
+    );
+    let shifted = next_store_read(&handle, "calendar");
+    assert_eq!(known(&shifted), ["future"]);
+    assert_eq!(pass(&shifted, Vec::new()), 0);
+    assert_eq!(
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: "calendar".to_owned(),
+                ..Default::default()
+            }
+        )
+        .asked,
+        1
+    );
+    let home = next_store_read(&handle, "calendar");
+    assert_eq!(known(&home), ["home"]);
+    assert_eq!(pass(&home, Vec::new()), 1);
+    let visible = next_store_read(&handle, "calendar");
+    assert_eq!(known(&visible), ["future"]);
+    assert!(!calendar_read(&visible).ask_permission);
+    assert_eq!(pass(&visible, Vec::new()), 0);
+    assert_eq!(live_events(&handle), ["future", "home", "old"]);
+}
+
+#[test]
+fn calendar_range_refresh_preserves_a_member_edit_and_rejects_a_late_revoked_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    let pass = |ask: &wire::ShellEffect, input| {
+        calendar_pass(&handle, ask, wire::FollowGrant::Granted, input)
+    };
+    pass(&first, calendar_answer(vec![], &[]));
+    let browse = |day: &str| browse_calendar(&handle, day, day, "UTC");
+    assert_eq!(browse("2001-01-01"), 1);
+    let old = next_store_read(&handle, "calendar");
+    let mut event = calendar_event("phone", "2001-01-01");
+    pass(&old, calendar_answer(vec![event.clone()], &[]));
+    let id = centraid_domain::read::Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &centraid_domain::apps::entity::BY_KIND_RECENT,
+            &centraid_domain::read::Args::new().text("kind", "event"),
+        )
+        .unwrap()
+        .rows[0]
+        .id
+        .clone();
+    let edit = handle
+        .command("event.edit", &json!({"id": id, "title":"Mine"}), "edit")
+        .unwrap();
+    assert_eq!(
+        edit.status,
+        centraid_vault::CommandStatus::Executed,
+        "{:?}",
+        edit.reason
+    );
+    assert_eq!(browse("2040-10-02"), 1);
+    let later = next_store_read(&handle, "calendar");
+    assert_eq!(browse("2001-01-01"), 0);
+    assert_eq!(pass(&later, calendar_answer(vec![], &[])).asked, 1);
+    let reread = next_store_read(&handle, "calendar");
+    event["fields"]["title"] = json!("Source change");
+    event["fields"]["location"] = json!("Leeds");
+    assert!(!pass(&reread, calendar_answer(vec![event], &[])).declined);
+    assert_eq!(live_events(&handle), ["Mine"]);
+    let amended = centraid_domain::read::Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &centraid_domain::apps::calendar::BY_ID,
+            &centraid_domain::read::Args::new().text("id", &id),
+        )
+        .unwrap();
+    assert_eq!(amended.rows[0].location.as_deref(), Some("Leeds"));
+    assert_eq!(browse("2031-01-01"), 1);
+    let pending = next_store_read(&handle, "calendar");
+    let observe = |grant: wire::FollowGrant| {
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::ObserveAccess as i32,
+                access: [("calendar".to_owned(), grant as i32)].into(),
+                ..Default::default()
+            },
+        )
+    };
+    observe(wire::FollowGrant::Refused);
+    assert!(pass(&pending, calendar_answer(vec![], &["phone"])).stale);
+    assert_eq!(browse("1999-11-15"), 0);
+    assert_eq!(live_events(&handle), ["Mine"]);
+    assert_eq!(observe(wire::FollowGrant::Granted).asked, 1);
+    let resumed = next_store_read(&handle, "calendar");
+    assert!(!calendar_read(&resumed).ask_permission);
+    assert_eq!(pass(&resumed, calendar_answer(Vec::new(), &[])).asked, 1);
+    let view = next_store_read(&handle, "calendar");
+    assert_eq!(
+        calendar_read(&view)
+            .calendar_window
+            .as_ref()
+            .unwrap()
+            .first_day,
+        "1999-11-01"
+    );
+}
 fn calendar_status(handle: &Handle) -> wire::FollowStatus {
     call(
         handle,
@@ -2391,5 +2806,973 @@ fn a_launch_that_finds_nothing_new_in_any_phone_store_is_no_edit_of_the_vault() 
         let (cursor, read_at) = origin_marks(&handle, system);
         assert_eq!(cursor.as_deref(), Some("second"), "{system}");
         assert!(read_at.is_some(), "{system}");
+    }
+}
+
+fn assert_read_current(handle: &Handle, system: &str, ask_id: u64, expected: bool) {
+    assert_ne!(ask_id, 0);
+    let response = call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: system.to_owned(),
+            ask_id,
+            ..Default::default()
+        },
+    );
+    assert_eq!(response.stale, !expected, "{system} ask {ask_id}");
+    assert_eq!(
+        response.status.unwrap().asking,
+        expected,
+        "{system} ask {ask_id}"
+    );
+}
+
+fn pending_effects(handle: &Handle) -> Vec<wire::ShellEffect> {
+    let mut effects = Vec::new();
+    while let Some(event) = handle.next_event(Duration::ZERO).unwrap() {
+        if let Some(wire::event::Kind::Effect(effect)) = event.kind {
+            effects.push(effect);
+        }
+    }
+    effects
+}
+
+#[test]
+fn permission_preflight_is_exact_non_consuming_and_invalidated_before_delivery() {
+    use wire::FollowVerb::{Enrol, Status, Stop};
+    use wire::shell_effect::Kind::StoreRead;
+
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    for system in PHONE_STORES.into_iter().chain(["files"]) {
+        drain_events(&handle);
+        let request = |verb: wire::FollowVerb| {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: verb as i32,
+                    system: system.to_owned(),
+                    ..Default::default()
+                },
+            )
+        };
+        let first = enrol_store(&handle, system);
+        let status = request(Status).status.unwrap();
+        assert!(status.asking && !status.enrolled);
+        // Both sides of the permission sheet must validate before the first grant exists.
+        assert_read_current(&handle, system, first.effect_id, true);
+        let other = if system == "contacts" {
+            "calendar"
+        } else {
+            "contacts"
+        };
+        assert_read_current(&handle, other, first.effect_id, false);
+        assert_read_current(&handle, system, first.effect_id, true);
+        assert_eq!(request(Enrol).asked, 1);
+        assert_read_current(&handle, system, first.effect_id, false);
+        assert_eq!(request(Enrol).asked, 1);
+        let reads: Vec<_> = pending_effects(&handle)
+            .into_iter()
+            .filter(|e| matches!(e.kind, Some(StoreRead(_))))
+            .collect();
+        assert_eq!(reads.len(), 1, "{system} delivered an obsolete prompt");
+        assert_read_current(&handle, system, reads[0].effect_id, true);
+        assert!(!request(Stop).declined);
+        assert_read_current(&handle, system, reads[0].effect_id, false);
+        assert_eq!(request(Enrol).asked, 1);
+        assert!(!request(Stop).declined);
+        assert!(
+            !pending_effects(&handle)
+                .iter()
+                .any(|e| matches!(e.kind, Some(StoreRead(_))))
+        );
+    }
+}
+
+#[test]
+fn blocking_access_disarms_observers_and_regrant_starts_one_fresh_read_and_watch() {
+    use wire::FollowGrant::{Granted, Refused, Restricted};
+    use wire::FollowVerb::{ObserveAccess, Pass, Trigger};
+    use wire::shell_effect::Kind::{PhoneWatch, StoreRead};
+
+    for system in PHONE_STORES {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.sqlite3");
+        {
+            let handle = open(&path);
+            let first = enrol_store(&handle, system);
+            assert!(!pass_store(&handle, system, &first, store_answer(system, "first")).declined);
+        }
+
+        // On a denied launch the native observer may have failed to register.
+        let handle = open(&path);
+        let trigger = || {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: Trigger as i32,
+                    system: system.to_owned(),
+                    ..Default::default()
+                },
+            )
+        };
+        let access = |grant: wire::FollowGrant| {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: ObserveAccess as i32,
+                    access: [(system.to_owned(), grant as i32)].into_iter().collect(),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(trigger().asked, 1);
+        let initial = next_store_read(&handle, system);
+        assert!(
+            !call(
+                &handle,
+                wire::FollowRequest {
+                    verb: Pass as i32,
+                    system: system.to_owned(),
+                    ask_id: initial.effect_id,
+                    grant: Refused as i32,
+                    ..Default::default()
+                }
+            )
+            .stale
+        );
+        assert_eq!(trigger().asked, 0);
+        let off = pending_effects(&handle);
+        assert!(
+            matches!(off.as_slice(), [wire::ShellEffect { kind: Some(PhoneWatch(w)), .. }] if !w.on && w.system == system),
+            "{system}"
+        );
+        // Revoke again before either queued effect can reach the OS, then regrant.
+        assert_eq!(access(Granted).asked, 1);
+        assert_eq!(access(Restricted).asked, 0);
+        assert_eq!(access(Granted).asked, 1);
+        assert_eq!(access(Granted).asked, 0);
+        let fresh = pending_effects(&handle);
+        let [stop, start, read] = fresh.as_slice() else {
+            panic!("{system} should deliver just one stop, start and read. Got {fresh:?}");
+        };
+        assert!(matches!(&stop.kind, Some(PhoneWatch(w)) if !w.on && w.system == system));
+        assert!(matches!(&start.kind, Some(PhoneWatch(w)) if w.on && w.system == system));
+        assert!(
+            matches!(&read.kind, Some(StoreRead(r)) if !r.ask_permission && r.system == system)
+        );
+        assert_read_current(&handle, system, initial.effect_id, false);
+        assert_read_current(&handle, system, read.effect_id, true);
+        let answer = pass_store(&handle, system, read, store_answer(system, "second"));
+        assert!(!answer.declined && !answer.stale, "{system}");
+        assert_read_current(&handle, system, read.effect_id, false);
+        assert!(
+            pending_effects(&handle).is_empty(),
+            "{system} registered twice"
+        );
+    }
+}
+
+#[test]
+fn disconnecting_one_folder_replaces_queued_reads_and_watches_with_only_live_grants() {
+    use wire::shell_effect::Kind::{PhoneWatch, ReleaseGrant, StoreRead};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    two_followed_folders(&handle);
+    let request = |verb: wire::FollowVerb, input_json: String| {
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: verb as i32,
+                system: "files".to_owned(),
+                input_json,
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(request(wire::FollowVerb::Trigger, String::new()).asked, 1);
+    assert!(
+        !request(
+            wire::FollowVerb::Stop,
+            json!({"ref":"/Archive"}).to_string()
+        )
+        .declined
+    );
+    let effects = pending_effects(&handle);
+    let [release, watch, read] = effects.as_slice() else {
+        panic!("only the live folder's watch and read survive the release. Got {effects:?}");
+    };
+    assert!(matches!(&release.kind, Some(ReleaseGrant(g)) if g.r#ref == "/Archive"));
+    assert!(matches!(&watch.kind, Some(PhoneWatch(w)) if w.on && w.folder_refs == ["/Documents"]));
+    assert!(
+        matches!(&read.kind, Some(StoreRead(r)) if !r.ask_permission && r.folder_refs == ["/Documents"] && r.folder_cursors[0].r#ref == "/Documents")
+    );
+    assert_read_current(&handle, "files", read.effect_id, true);
+}
+
+#[test]
+fn a_superseded_phone_stops_reads_and_cannot_restart_them_by_reopening_its_vault() {
+    use crate::common as backup;
+    use wire::shell_effect::Kind::PhoneWatch;
+
+    let remote = backup::gateway();
+    let old = tempfile::tempdir().unwrap();
+    let handle = backup::phone(old.path());
+    backup::pair(&handle, &remote);
+    drain_events(&handle);
+    let first = enrol(&handle);
+    assert!(!pass(&handle, &first, snapshot("First Name")).declined);
+    backup::drain(&handle, backup::at_home());
+    drain_events(&handle);
+    handle.resume_follow();
+    let pending = next_store_read(&handle, "contacts");
+    assert_read_current(&handle, "contacts", pending.effect_id, true);
+
+    let new = tempfile::tempdir().unwrap();
+    assert_eq!(backup::restore(new.path(), &remote).vaults.len(), 1);
+    let refused = backup::try_drain(&handle, backup::at_home()).unwrap_err();
+    assert_eq!(refused.code(), wire::ErrorCode::VaultMoved);
+    assert!(backup::status(&handle).frozen);
+    let stopped = pending_effects(&handle);
+    assert!(
+        matches!(stopped.as_slice(), [wire::ShellEffect { kind: Some(PhoneWatch(w)), .. }] if !w.on && w.system == "contacts")
+    );
+    assert_read_current(&handle, "contacts", pending.effect_id, false);
+    assert!(pass(&handle, &pending, snapshot("Updated Name")).stale);
+    handle.resume_follow();
+    assert!(pending_effects(&handle).is_empty());
+    handle.close();
+
+    let fresh = backup::reopen(&old.path().join("vault.db"));
+    fresh.resume_follow();
+    for grant in [wire::FollowGrant::Restricted, wire::FollowGrant::Granted] {
+        let response = call(
+            &fresh,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::ObserveAccess as i32,
+                access: [("contacts".to_owned(), grant as i32)]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(response.asked, 0);
+    }
+    assert!(pending_effects(&fresh).is_empty());
+    assert_eq!(title(&fresh).as_deref(), Some("First Name"));
+}
+
+fn picked_folder(reference: &str, previous: Option<&str>, records: Vec<Value>) -> Value {
+    let mut origin = json!({"ref":reference, "label":"Documents", "cursor":"picked"});
+    if let Some(previous) = previous {
+        origin["previous_ref"] = json!(previous);
+    }
+    json!({"origin":origin, "records":records, "complete":true, "walk_id":"",
+           "walk_complete":true, "walk_fingerprint":"picked", "has_more":false, "gone":[]})
+}
+
+fn choose_folders(handle: &Handle, snapshots: Vec<Value>) -> wire::FollowResponse {
+    drain_events(handle);
+    let ask = enrol_store(handle, "files");
+    pass_store(handle, "files", &ask, json!({"snapshots": snapshots}))
+}
+
+fn stop_folders(handle: &Handle) {
+    let response = call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Stop as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    );
+    assert!(!response.declined, "{}", response.sentence);
+}
+
+fn file_origins(handle: &Handle) -> Vec<centraid_domain::apps::entity::FollowedStoreRow> {
+    centraid_domain::read::Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &centraid_domain::apps::entity::FILES_FOLLOWED,
+            &centraid_domain::read::Args::new(),
+        )
+        .unwrap()
+        .rows
+}
+
+#[test]
+fn reconnecting_files_rotates_the_grant_and_keeps_the_folder_document_and_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.sqlite3");
+    let handle = open(&path);
+    let blob = stage_pdf(&handle);
+    let first = picked_folder("folder-A", None, file_records(2, &blob));
+    assert!(!choose_folders(&handle, vec![first]).declined);
+    let original = file_origins(&handle).remove(0);
+    let docs = |handle: &Handle, kind: &str| {
+        centraid_domain::read::Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &centraid_domain::apps::entity::BY_KIND_RECENT,
+                &centraid_domain::read::Args::new().text("kind", kind),
+            )
+            .unwrap()
+            .rows
+    };
+    let documents = docs(&handle, "document");
+    let file = documents
+        .iter()
+        .find(|d| d.title == "File 0000")
+        .unwrap()
+        .id
+        .clone();
+    let discarded = &documents
+        .iter()
+        .find(|d| d.title == "File 0001")
+        .unwrap()
+        .id;
+    stop_folders(&handle);
+    let trash = handle
+        .command("entity.trash", &json!({"id":discarded}), "discard")
+        .unwrap();
+    assert_eq!(trash.status, centraid_vault::CommandStatus::Executed);
+    for (id, title) in [
+        (&file, "My title"),
+        (original.fills.as_ref().unwrap(), "My folder"),
+    ] {
+        let edit = handle
+            .command("entity.retitle", &json!({"id":id,"title":title}), title)
+            .unwrap();
+        assert_eq!(
+            edit.status,
+            centraid_vault::CommandStatus::Executed,
+            "{:?}",
+            edit.reason
+        );
+    }
+    handle.close();
+
+    let handle = open(&path);
+    for (old, new) in [("folder-A", "folder-B"), ("folder-B", "folder-C")] {
+        let files = if new == "folder-B" {
+            file_records(3, &blob)
+        } else {
+            // A complete picker page cannot stand in for the deletion proof.
+            vec![]
+        };
+        let answer = choose_folders(&handle, vec![picked_folder(new, Some(old), files)]);
+        assert!(!answer.declined && !answer.stale, "{answer:?}");
+        let origins = file_origins(&handle);
+        assert_eq!(origins.len(), 1);
+        assert_eq!(origins[0].id, original.id);
+        assert_eq!(origins[0].fills, original.fills);
+        assert_eq!(origins[0].r#ref, new);
+        assert!(origins[0].retired_at.is_none());
+        assert_eq!(docs(&handle, "folder").len(), 1);
+        assert_eq!(docs(&handle, "folder")[0].title, "My folder");
+        let documents = docs(&handle, "document");
+        assert_eq!(documents.len(), 2);
+        assert!(
+            documents
+                .iter()
+                .any(|d| d.id == file && d.title == "My title")
+        );
+        assert!(documents.iter().any(|d| d.title == "File 0002"));
+        assert!(
+            !documents
+                .iter()
+                .any(|d| &d.id == discarded || d.title == "File 0001")
+        );
+        assert_eq!(read_file_sources(&handle, new).len(), 3);
+        assert!(read_file_sources(&handle, old).is_empty());
+        handle.resume_follow();
+        let read = next_store_read(&handle, "files");
+        assert!(
+            matches!(read.kind,Some(wire::shell_effect::Kind::StoreRead(r)) if r.folder_refs == [new] && r.folder_cursors[0].r#ref==new)
+        );
+        stop_folders(&handle);
+        assert!(file_origins(&handle)[0].retired_at.is_some());
+        assert_read_current(&handle, "files", read.effect_id, false);
+    }
+}
+
+#[test]
+fn reconnecting_files_never_guesses_by_name_or_reuses_invalid_or_repeated_grants() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let pick = |new: &str, old: Option<&str>| picked_folder(new, old, vec![]);
+    assert!(!choose_folders(&handle, vec![pick("old", None)]).declined);
+    stop_folders(&handle);
+    let before = file_origins(&handle);
+    let mut unsafe_page = pick("new", Some("old"));
+    unsafe_page["gone"] = json!(["prior-file"]);
+    for attempts in [
+        vec![unsafe_page],
+        vec![pick("old", Some("old"))],
+        vec![pick("new", Some(""))],
+        vec![pick("new", Some("old")), pick("other", Some("old"))],
+        vec![pick("new", Some("old")), pick("old", None)],
+    ] {
+        let answer = choose_folders(&handle, attempts);
+        assert!(answer.declined, "{answer:?}");
+        assert_eq!(file_origins(&handle), before);
+        assert!(
+            !call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Status as i32,
+                    system: "files".to_owned(),
+                    ..Default::default()
+                }
+            )
+            .status
+            .unwrap()
+            .enrolled
+        );
+    }
+    let accepted = choose_folders(
+        &handle,
+        vec![pick("fixed", Some("old")), pick("other", None)],
+    );
+    assert!(!accepted.declined, "{accepted:?}");
+    let rows = file_origins(&handle);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].fills, rows[1].fills);
+    assert_eq!(rows[0].fills, before[0].fills);
+    assert_eq!(rows[0].label, rows[1].label);
+    stop_folders(&handle);
+    let stopped = file_origins(&handle);
+    assert!(choose_folders(&handle, vec![pick("other", Some("fixed"))]).declined);
+    assert_eq!(file_origins(&handle), stopped);
+
+    put_device(&handle, "install-id", "other-install");
+    let fresh = choose_folders(
+        &handle,
+        vec![pick("new", Some("missing")), pick("next", Some("fixed"))],
+    );
+    assert!(!fresh.declined, "{fresh:?}");
+    let connected = file_origins(&handle);
+    assert_eq!(connected.len(), 4);
+    assert!(stopped.iter().all(|row| connected.contains(row)));
+    let homes: std::collections::BTreeSet<_> = connected.iter().map(|row| &row.fills).collect();
+    assert_eq!(homes.len(), connected.len());
+}
+
+#[test]
+fn a_trashed_folder_is_left_alone_when_the_same_source_is_picked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let blob = stage_pdf(&handle);
+    let initial = picked_folder("old", None, file_records(1, &blob));
+    assert!(!choose_folders(&handle, vec![initial]).declined);
+    stop_folders(&handle);
+    let id = file_origins(&handle).remove(0).fills.unwrap();
+    let trashed = handle
+        .command("entity.trash", &json!({"id":id}), "trash-folder")
+        .unwrap();
+    assert_eq!(trashed.status, centraid_vault::CommandStatus::Executed);
+    let before = file_origins(&handle).remove(0);
+    let fresh = picked_folder("new", Some("old"), file_records(1, &blob));
+    let answer = choose_folders(&handle, vec![fresh]);
+    assert!(!answer.declined, "{answer:?}");
+    let rows = file_origins(&handle);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.contains(&before));
+    let after = rows.iter().find(|r| r.r#ref == "new").unwrap();
+    assert!(after.retired_at.is_none());
+    assert_ne!(after.id, before.id);
+    assert_ne!(after.fills.as_ref(), Some(&id));
+    assert_eq!(read_file_sources(&handle, "new").len(), 1);
+}
+
+#[test]
+fn a_picker_never_reads_an_unavailable_existing_folder_or_accepts_its_ref() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    assert!(!choose_folders(&handle, vec![picked_folder("A", None, vec![])]).declined);
+    handle.resume_follow();
+    let refresh = next_store_read(&handle, "files");
+    let failed = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "files".into(),
+            ask_id: refresh.effect_id,
+            grant: wire::FollowGrant::Unavailable as i32,
+            ..Default::default()
+        },
+    );
+    assert_eq!(failed.asked, 0);
+    let first = file_origins(&handle).remove(0);
+    for invalid in [
+        vec![],
+        vec![picked_folder("A", None, vec![])],
+        vec![
+            picked_folder("B", None, vec![]),
+            picked_folder("A", None, vec![]),
+        ],
+    ] {
+        assert!(choose_folders(&handle, invalid).declined);
+        assert_eq!(file_origins(&handle), std::slice::from_ref(&first));
+    }
+    drain_events(&handle);
+    let picker = enrol_store(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(read)) = &picker.kind else {
+        panic!("a picker")
+    };
+    assert_eq!(read.folder_refs, ["A"]);
+    assert!(read.ask_permission && read.folder_cursors.is_empty());
+    let added = picked_folder("B", None, file_records(1, &stage_pdf(&handle)));
+    let reply = pass_store(&handle, "files", &picker, json!({"snapshots":[added]}));
+    assert!(!reply.declined && reply.asked == 0, "{reply:?}");
+    assert_eq!(read_file_sources(&handle, "B").len(), 1);
+    assert_eq!(file_origins(&handle)[0], first);
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "files".into(),
+            ..Default::default()
+        },
+    )
+    .status
+    .unwrap();
+    assert!(status.incomplete);
+    assert_eq!(status.blocked(), wire::FollowGrant::Unspecified);
+}
+
+#[test]
+fn cancelling_the_picker_restarts_an_interrupted_walk_with_fresh_deletion_proof() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let seed = picked_folder("A", None, file_records(1, &stage_pdf(&handle)));
+    assert!(!choose_folders(&handle, vec![seed]).declined);
+    handle.resume_follow();
+    let ask = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(first)) = &ask.kind else {
+        panic!("a walk")
+    };
+    drain_events(&handle);
+    let picker = enrol_store(&handle, "files");
+    assert!(pass_store(&handle, "files", &ask, json!({})).stale);
+    let cancelled = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "files".into(),
+            ask_id: picker.effect_id,
+            grant: wire::FollowGrant::Cancelled as i32,
+            ..Default::default()
+        },
+    );
+    assert_eq!(cancelled.asked, 1);
+    let fresh = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(again)) = &fresh.kind else {
+        panic!("a walk")
+    };
+    let cursor = &again.folder_cursors[0];
+    assert!(!again.ask_permission);
+    assert_eq!(cursor.phase(), wire::ShellFolderReadPhase::ProveGone);
+    assert_ne!(cursor.walk_id, first.folder_cursors[0].walk_id);
+    assert_eq!(cursor.known_external_ids, ["file/0000.pdf"]);
+    let origin = file_origins(&handle).remove(0);
+    let mut page = files_answer!(
+        cursor,
+        &[],
+        true,
+        "same-tree",
+        Vec::new(),
+        false,
+        false,
+        &cursor.cursor,
+        origin.fills.as_ref().unwrap()
+    );
+    page["snapshots"][0]["origin"]["previous_ref"] = json!("other");
+    assert!(pass_store(&handle, "files", &fresh, page).declined);
+    assert_eq!(file_origins(&handle), [origin]);
+}
+
+#[test]
+fn reconnecting_files_alongside_another_folder_requires_a_fresh_manual_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let (documents, archive) = two_followed_folders(&handle);
+    assert!(
+        !call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Stop as i32,
+                system: "files".to_owned(),
+                input_json: json!({"ref":"/Archive"}).to_string(),
+                ..Default::default()
+            }
+        )
+        .declined
+    );
+    let before = file_origins(&handle);
+    for manual in [false, true] {
+        drain_events(&handle);
+        let ask = if manual {
+            enrol_store(&handle, "files")
+        } else {
+            handle.resume_follow();
+            next_store_read(&handle, "files")
+        };
+        let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+            panic!("a Files read")
+        };
+        assert_eq!(read.folder_refs, ["/Documents"]);
+        let mut reply = if manual {
+            assert!(read.folder_cursors.is_empty());
+            json!({"snapshots":[]})
+        } else {
+            let cursor = &read.folder_cursors[0];
+            assert_eq!(cursor.r#ref, "/Documents");
+            files_answer!(
+                cursor,
+                &[],
+                true,
+                "docs-tree",
+                Vec::new(),
+                false,
+                false,
+                &cursor.cursor,
+                &documents
+            )
+        };
+        reply["snapshots"]
+            .as_array_mut()
+            .unwrap()
+            .push(picked_folder("new-archive", Some("/Archive"), vec![]));
+        let answer = pass_store(&handle, "files", &ask, reply);
+        if !manual {
+            assert!(answer.declined);
+            assert_eq!(file_origins(&handle), before);
+            continue;
+        }
+        assert!(!answer.declined, "{answer:?}");
+        let rows = file_origins(&handle);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].r#ref, "/Documents");
+        assert_eq!(rows[0].fills.as_ref(), Some(&documents));
+        assert_eq!(rows[1].r#ref, "new-archive");
+        assert_eq!(rows[1].fills.as_ref(), Some(&archive));
+        assert!(rows.iter().all(|r| r.retired_at.is_none()));
+    }
+}
+
+#[test]
+fn files_picker_requires_progress_before_it_schedules_another_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    for (cursor, complete, more) in [
+        ("", false, json!(true)),
+        ("   ", false, json!(true)),
+        ("after", true, json!(true)),
+        ("after", false, json!("yes")),
+    ] {
+        let mut first = picked_folder("page", None, vec![]);
+        first["has_more"] = more;
+        first["origin"]["cursor"] = json!(cursor);
+        first["complete"] = json!(complete);
+        let reply = choose_folders(&handle, vec![first]);
+        assert!(reply.declined && reply.asked == 0, "{reply:?}");
+        assert!(file_origins(&handle).is_empty());
+        assert!(pending_effects(&handle).is_empty());
+    }
+}
+
+#[test]
+fn two_picked_folders_continue_their_own_walks_and_a_stuck_cursor_stops() {
+    use wire::ShellFolderReadPhase::{Import, ProveGone};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let folders = ["A", "B"].map(|reference| {
+        let mut picked = picked_folder(reference, None, vec![]);
+        picked["origin"]["cursor"] = json!(format!("after-{reference}"));
+        picked["complete"] = json!(false);
+        picked["has_more"] = json!(true);
+        picked
+    });
+    let started = choose_folders(&handle, folders.to_vec());
+    assert!(!started.declined && started.asked == 1, "{started:?}");
+    for origin in file_origins(&handle) {
+        for phase in [ProveGone, Import] {
+            let ask = next_store_read(&handle, "files");
+            let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+                panic!("a folder page")
+            };
+            assert!(!read.ask_permission);
+            let [cursor] = read.folder_cursors.as_slice() else {
+                panic!("one cursor for each read")
+            };
+            assert_eq!(cursor.r#ref, origin.r#ref);
+            assert_eq!(cursor.cursor, format!("after-{}", origin.r#ref));
+            assert_eq!(cursor.phase(), phase);
+            let stuck = origin.r#ref == "B" && phase == Import;
+            let page = files_answer!(
+                cursor,
+                &[],
+                true,
+                "same-tree",
+                Vec::new(),
+                false,
+                stuck,
+                &cursor.cursor,
+                origin.fills.as_ref().unwrap()
+            );
+            let reply = pass_store(&handle, "files", &ask, page);
+            assert_eq!(reply.declined, stuck, "{reply:?}");
+            assert_eq!(reply.asked, u32::from(!stuck), "{reply:?}");
+        }
+    }
+    assert!(
+        !pending_effects(&handle)
+            .iter()
+            .any(|e| matches!(e.kind, Some(wire::shell_effect::Kind::StoreRead(_))))
+    );
+}
+
+#[test]
+fn disconnecting_an_unrelated_folder_restarts_the_interrupted_live_walk() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let picks = ["A", "B", "C"].map(|reference| {
+        let mut page = picked_folder(reference, None, vec![]);
+        page["complete"] = json!(false);
+        page["has_more"] = json!(true);
+        page
+    });
+    assert_eq!(choose_folders(&handle, picks.to_vec()).asked, 1);
+    let cursor = |effect: wire::ShellEffect| {
+        let Some(wire::shell_effect::Kind::StoreRead(read)) = effect.kind else {
+            panic!("a Files read")
+        };
+        read.folder_cursors.into_iter().next().unwrap()
+    };
+    let first = next_store_read(&handle, "files");
+    let before = cursor(first.clone());
+    assert_eq!(before.r#ref, "A");
+    let stop = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Stop as i32,
+            system: "files".into(),
+            input_json: json!({"ref":"B"}).to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(!stop.declined);
+    assert!(pass_store(&handle, "files", &first, json!({})).stale);
+    let after = cursor(next_store_read(&handle, "files"));
+    assert_eq!(after.r#ref, before.r#ref);
+    assert_ne!(after.walk_id, before.walk_id);
+    assert_eq!(after.phase(), wire::ShellFolderReadPhase::ProveGone);
+}
+
+#[test]
+fn one_change_refreshes_all_connected_folders() {
+    check_folder_refresh(None, false);
+}
+
+#[test]
+fn a_burst_during_a_folder_walk_causes_one_more_complete_refresh() {
+    check_folder_refresh(None, true);
+}
+
+#[test]
+fn an_unavailable_folder_does_not_hide_updates_in_other_connected_folders() {
+    check_folder_refresh(Some(wire::FollowGrant::Unavailable), false);
+}
+
+#[test]
+fn refusing_access_stops_the_whole_folder_refresh() {
+    check_folder_refresh(Some(wire::FollowGrant::Refused), true);
+    check_folder_refresh(Some(wire::FollowGrant::Restricted), true);
+}
+
+fn check_folder_refresh(failed: Option<wire::FollowGrant>, burst: bool) {
+    use wire::FollowGrant::{Refused, Restricted, Unavailable};
+    use wire::ShellFolderReadPhase::{Import, ProveGone};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let names = ["Archive", "Documents", "Saffron"];
+    let roots = names.map(|r| picked_folder(r, None, vec![]));
+    let first = choose_folders(&handle, roots.to_vec());
+    assert!(!first.declined && first.asked == 0);
+    let blob = stage_pdf(&handle);
+    let files = file_records(65, &blob);
+    let request = |verb| {
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: verb as i32,
+                system: "files".into(),
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(request(wire::FollowVerb::Trigger).asked, 1);
+    let mut proofs = Vec::new();
+    let mut landed = 0;
+    for step in 0..24 {
+        let ask = next_store_read(&handle, "files");
+        let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+            panic!("a Files request")
+        };
+        assert!(!read.ask_permission);
+        let [cursor] = read.folder_cursors.as_slice() else {
+            panic!("one folder at a time")
+        };
+        if cursor.phase() == ProveGone && !cursor.known_external_ids_more {
+            proofs.push(cursor.r#ref.clone());
+        }
+        if burst && step == 0 {
+            for _ in 0..12 {
+                assert_eq!(request(wire::FollowVerb::Trigger).asked, 0);
+            }
+        }
+        let answer = if let Some(grant) = failed.filter(|_| step == 0) {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Pass as i32,
+                    system: "files".into(),
+                    ask_id: ask.effect_id,
+                    grant: grant as i32,
+                    ..Default::default()
+                },
+            )
+        } else {
+            let import = cursor.phase() == Import;
+            let start = landed;
+            if import && cursor.r#ref == "Saffron" {
+                landed = (start + 64).min(files.len());
+            }
+            let more = start < landed && landed < files.len();
+            let next = if start < landed {
+                format!("after-{landed}")
+            } else {
+                cursor.cursor.clone()
+            };
+            let origin = file_origins(&handle)
+                .into_iter()
+                .find(|o| o.r#ref == cursor.r#ref)
+                .unwrap();
+            let page = files_answer!(
+                cursor,
+                &[],
+                true,
+                "unchanged",
+                files[start..landed].to_vec(),
+                import && !more,
+                more,
+                next,
+                origin.fills.unwrap()
+            );
+            pass_store(&handle, "files", &ask, page)
+        };
+        assert!(!answer.declined && !answer.stale, "{answer:?}");
+        if answer.asked == 0 {
+            break;
+        }
+    }
+    let status = request(wire::FollowVerb::Status).status.unwrap();
+    assert!(!status.asking && !status.more, "{status:?}");
+    if matches!(failed, Some(Refused | Restricted)) {
+        assert_eq!(proofs, ["Archive"]);
+        assert_eq!(request(wire::FollowVerb::Trigger).asked, 0);
+        return;
+    }
+    assert_eq!(proofs, names.repeat(if burst { 2 } else { 1 }));
+    assert_eq!(read_file_sources(&handle, "Saffron").len(), 65);
+    assert_eq!(status.incomplete, failed == Some(Unavailable), "{status:?}");
+}
+
+#[test]
+fn temporary_folder_failures_report_partial_access_in_every_order() {
+    use wire::FollowGrant::{Refused, Restricted, Unavailable, Unspecified};
+    use wire::ShellFolderReadPhase::Import;
+    for denied in [Refused, Restricted] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = open(&dir.path().join("vault.sqlite3"));
+        let roots = ["A", "B", "C"].map(|name| picked_folder(name, None, vec![]));
+        assert!(!choose_folders(&handle, roots.to_vec()).declined);
+        let origins = file_origins(&handle);
+        let request = |verb| {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: verb as i32,
+                    system: "files".into(),
+                    ..Default::default()
+                },
+            )
+        };
+        for (failed, grant) in [
+            ("A", Unavailable),
+            ("B", Unavailable),
+            ("C", Unavailable),
+            ("ABC", Unavailable),
+            ("", Unavailable),
+            ("C", denied),
+        ] {
+            assert_eq!(request(wire::FollowVerb::Trigger).asked, 1);
+            for _ in 0..6 {
+                let ask = next_store_read(&handle, "files");
+                let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+                    panic!("a Files read")
+                };
+                let cursor = &read.folder_cursors[0];
+                let reply = if failed.contains(cursor.r#ref.as_str()) {
+                    call(
+                        &handle,
+                        wire::FollowRequest {
+                            verb: wire::FollowVerb::Pass as i32,
+                            system: "files".into(),
+                            grant: grant as i32,
+                            ask_id: ask.effect_id,
+                            ..Default::default()
+                        },
+                    )
+                } else {
+                    let origin = origins.iter().find(|o| o.r#ref == cursor.r#ref).unwrap();
+                    let data = files_answer!(
+                        cursor,
+                        &[],
+                        true,
+                        "same-tree",
+                        Vec::new(),
+                        cursor.phase() == Import,
+                        false,
+                        &cursor.cursor,
+                        origin.fills.as_ref().unwrap()
+                    );
+                    pass_store(&handle, "files", &ask, data)
+                };
+                assert!(!reply.declined && !reply.stale, "{reply:?}");
+                if reply.asked == 0 {
+                    break;
+                }
+            }
+            let status = request(wire::FollowVerb::Status).status.unwrap();
+            assert!(!status.asking && !status.more, "{status:?}");
+            if grant == Unavailable {
+                assert_eq!(status.incomplete, !failed.is_empty(), "{failed} {status:?}");
+                assert_eq!(
+                    status.blocked(),
+                    if failed == "ABC" {
+                        Unavailable
+                    } else {
+                        Unspecified
+                    },
+                    "{failed} {status:?}"
+                );
+            } else {
+                assert_eq!(status.blocked(), denied);
+                assert_eq!(request(wire::FollowVerb::Trigger).asked, 0);
+            }
+        }
     }
 }

@@ -25,8 +25,8 @@ struct RoomAttachmentsBlock: View {
                     .accessibilityIdentifier(attachments.add.selectorID)
                 }
             }
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+            .kitCard()
+            .clipShape(Surface.cardShape)
             .padding(.horizontal, CentraidGeometry.pageMargin)
         }
     }
@@ -99,6 +99,7 @@ struct RoomEarlierVersionsBlock: View {
                         .foregroundStyle(Surface.meta)
                 }
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                    .flipsForRightToLeftLayoutDirection(true)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)

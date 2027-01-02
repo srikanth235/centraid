@@ -103,6 +103,13 @@ pub fn day_in(name: Option<&str>, instant: &str) -> Option<String> {
     ))
 }
 
+/// Every name in the bundled database, the older ones too.
+pub fn names() -> impl Iterator<Item = String> {
+    jiff::tz::db()
+        .available()
+        .map(|name| name.as_str().to_owned())
+}
+
 impl FireZone {
     /// Look up an IANA name in the **bundled** zone database.
     pub fn named(name: &str) -> Result<Self, ZoneUnset> {
@@ -202,6 +209,19 @@ impl FireZone {
     /// The zone's offset from UTC in milliseconds at an instant.
     fn offset_ms(&self, millis: i64) -> i64 {
         wall_epoch(self.zoned_parts(millis)) - millis
+    }
+
+    #[must_use]
+    pub fn resolve_datetime(&self, value: &str) -> Option<String> {
+        if !value.contains('T') {
+            return None;
+        }
+        if let Ok(instant) = value.parse::<Timestamp>() {
+            return Some(crate::clock::format_iso_ms(instant.as_millisecond()));
+        }
+        value.parse::<jiff::civil::DateTime>().ok()?;
+        self.resolve_wall_time(parse_wall_iso(value)?)
+            .map(|resolved| resolved.instant)
     }
 
     /// RESOLVE A CIVIL CLOCK VALUE INTO AN INSTANT — the DST policy, in one
@@ -549,6 +569,26 @@ mod tests {
         assert!(resolved.overlap, "the fold is marked");
         // EDT is UTC-4, EST is UTC-5; the earlier instant is the EDT one.
         assert_eq!(resolved.instant, "2026-11-01T05:30:00.000Z");
+    }
+
+    #[test]
+    fn an_explicit_offset_resolves_a_fold_and_an_incomplete_datetime_never_picks_a_time() {
+        let zone = FireZone::named("America/New_York").unwrap();
+        for (value, utc) in [
+            ("2026-11-01T01:30", "2026-11-01T05:30:00.000Z"),
+            ("2026-11-01T01:30:00-05:00", "2026-11-01T06:30:00.000Z"),
+            ("2026-11-01T06:30:00.123Z", "2026-11-01T06:30:00.123Z"),
+        ] {
+            assert_eq!(zone.resolve_datetime(value).as_deref(), Some(utc));
+        }
+        for value in [
+            "2026-11-01",
+            "2026-03-08T02:30",
+            "2026-02-29T12:00",
+            "2026-11-01T02:30oops",
+        ] {
+            assert_eq!(zone.resolve_datetime(value), None);
+        }
     }
 
     #[test]

@@ -11,14 +11,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.centraid.design.CentraidCatalog
 import org.centraid.design.CentraidGeometry
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * ONE ICON SET, DRAWN FROM THE EMITTED SILHOUETTES (#1020, wave A).
@@ -44,52 +47,60 @@ public fun CentraidIcon(
     /** A toggle that is on: the outline is filled in the same ink. */
     solid: Boolean = false,
 ) {
-    // `PathParser` speaks SVG path data directly, so the emitted `d` strings
-    // cross unchanged. Remembered because parsing is per-icon work, not
-    // per-frame work.
-    val paths: List<Pair<Path, Boolean>> = remember(iconKey) {
-        CentraidCatalog.icons[iconKey].orEmpty().map { entry ->
-            val parsed = PathParser().parsePathString(spaceArcFlags(entry.d)).toPath()
-            if (entry.evenOdd) parsed.fillType = PathFillType.EvenOdd
-            parsed to entry.filled
-        }
-    }
-    val viewBox = CentraidGeometry.APP_MARK_VIEW_BOX.toFloat()
-    Canvas(modifier = modifier.size(size)) {
-        // The silhouettes are authored at 24; the caller draws at `size`.
-        val factor = this.size.minDimension / viewBox
-        scale(factor, pivot = Offset.Zero) {
-            paths.forEach { (path, filled) ->
-                if (filled) {
-                    drawPath(path = path, color = tint, style = Fill)
-                } else {
-                    if (solid) drawPath(path = path, color = tint, style = Fill)
-                    drawPath(
-                        path = path,
-                        color = tint,
-                        // The stroke is specified in dp. Convert to physical
-                        // pixels before undoing the path scale, so density does
-                        // not make every icon a hairline.
-                        // Round caps and joins are the hand-off's, not a
-                        // default: a mitred corner at 1.6 on a 16pt mark reads
-                        // as a spike.
-                        style = Stroke(
-                            width = strokeWidth.dp.toPx() / factor,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
-                    )
-                }
+    val paths = remember(iconKey) { iconPaths(iconKey) }
+    Canvas(modifier = modifier.size(size)) { drawIcon(paths, tint, this.size.minDimension, strokeWidth, solid) }
+}
+
+/** The silhouette [side] pixels wide, from the top left. The paths are authored at 24. */
+internal fun DrawScope.drawIcon(
+    paths: List<Pair<Path, Boolean>>,
+    tint: Color,
+    side: Float,
+    strokeWidth: Float = CentraidGeometry.APP_MARK_STROKE.toFloat(),
+    solid: Boolean = false,
+) {
+    val factor = side / CentraidGeometry.APP_MARK_VIEW_BOX.toFloat()
+    scale(factor, pivot = Offset.Zero) {
+        paths.forEach { (path, filled) ->
+            if (filled || solid) drawPath(path = path, color = tint, style = Fill)
+            if (!filled) {
+                drawPath(
+                    path = path,
+                    color = tint,
+                    // The stroke is specified in dp. Convert to physical pixels before undoing the path scale, so
+                    // density does not make every icon a hairline. Round caps and joins are the hand-off's: a
+                    // mitred corner at 1.6 on a 16pt mark reads as a spike.
+                    style = Stroke(width = strokeWidth.dp.toPx() / factor, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
             }
         }
     }
 }
 
+internal fun LayoutDirection.navigationChevron(back: Boolean): String = when (this) {
+    LayoutDirection.Ltr -> if (back) "ChevronLeft" else "ChevronRight"
+    LayoutDirection.Rtl -> if (back) "ChevronRight" else "ChevronLeft"
+}
+
+private val silhouettes = ConcurrentHashMap<String, List<Pair<Path, Boolean>>>()
+
+internal fun iconPaths(iconKey: String): List<Pair<Path, Boolean>> {
+    val entries = CentraidCatalog.icons[iconKey] ?: return emptyList()
+    return silhouettes.computeIfAbsent(iconKey) {
+        entries.map { entry ->
+            val parsed = PathParser().parsePathString(spaceArcFlags(entry.d)).toPath()
+            if (entry.evenOdd) parsed.fillType = PathFillType.EvenOdd
+            parsed to entry.filled
+        }
+    }
+}
+
+private val pathNumber = Regex("[-+]?(\\d*\\.\\d+|\\d+\\.?)([eE][-+]?\\d+)?")
+
 // SVG lets an arc's two flags run into the next number ("0 01-5 5"); Compose's parser reads "01"
 // as one number and draws a different shape.
 internal fun spaceArcFlags(d: String): String {
     val out = StringBuilder()
-    val number = Regex("[-+]?(\\d*\\.\\d+|\\d+\\.?)([eE][-+]?\\d+)?")
     var at = 0
     var arc = false
     var param = 0
@@ -103,7 +114,7 @@ internal fun spaceArcFlags(d: String): String {
         } else if (c == ' ' || c == ',') {
             at += 1
         } else {
-            val token = if (arc && (param % 7 == 3 || param % 7 == 4)) c.toString() else number.matchAt(d, at)?.value ?: c.toString()
+            val token = if (arc && (param % 7 == 3 || param % 7 == 4)) c.toString() else pathNumber.matchAt(d, at)?.value ?: c.toString()
             out.append(' ').append(token)
             at += token.length
             param += 1

@@ -17,8 +17,8 @@
 //!   categories in `txn_split` (one place, E3). **The amount is signed: money out is negative.**
 //! - **A category** is a concept; a group is a category with no parent. Its position in the
 //!   hierarchy is its home (`entity.parent_id`).
-//! - **A budget** is a category's amount for a month in the vault's currency (it has no currency of
-//!   its own), and a checkpoint is a balance the bank stated that a derived balance is compared with.
+//! - **A budget** is a category's amount for a month and currency. A checkpoint is a balance the
+//!   bank stated that a derived balance is compared with.
 //!   Neither is part of a category's snapshot (B1): setting one writes no copy of the others.
 
 use std::collections::BTreeMap;
@@ -29,7 +29,11 @@ use serde_json::{Value as Json, json};
 use crate::commands::entity::{STALE_GUARD, with_rev};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
+
+mod amount;
 use crate::model::{Kind, fold_label};
+pub use amount::{FLOWS, amount_text, decimal, flow, magnitude};
+pub(super) use amount::{Flow, account_currency, checked, parse, signed};
 use centraid_ontology::money::{currency_name, minor_units};
 
 // ---------------------------------------------------------------------------
@@ -77,10 +81,6 @@ pub(crate) fn is_day(connection: &Connection, text: &str) -> Result<bool> {
 
 fn is_month(connection: &Connection, text: &str) -> Result<bool> {
     is_day(connection, &format!("{text}-01"))
-}
-
-fn integer(ctx: &CommandCtx<'_, '_>, key: &str) -> Option<i64> {
-    ctx.input.get(key).and_then(Json::as_i64)
 }
 
 /// Canonicalize a bank-stated description by collapsing each run of whitespace to one space.
@@ -231,19 +231,62 @@ fn is_currency(text: &str) -> bool {
     currency_name(&text.trim().to_uppercase()).is_some()
 }
 
-/// An opening balance is as of a real day; one that is not nothing needs its day, or no
-/// one can say which lines it already holds.
 fn opening_sentence(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let day = ctx.optional_str("opening_on");
-    if let Some(day) = day
-        && !is_day(ctx.connection(), day)?
-    {
-        return Ok(Some("Enter a real date.".to_owned()));
+    let amount = opening(ctx)?;
+    if let Some(day) = day {
+        if !is_day(ctx.connection(), day)? {
+            return Ok(Some("Enter a real date.".to_owned()));
+        }
+        if amount.is_none() {
+            return Ok(Some("Enter the starting balance for that date.".into()));
+        }
+    }
+    if ctx.input["opening_owed"] == true {
+        let kind = match ctx.optional_str("type") {
+            Some(value) => value.to_owned(),
+            None => ctx.connection().query_row(
+                "SELECT type FROM account WHERE id=?1",
+                [crate::id::parse_id_bytes(ctx.required_str("id")?)?],
+                |row| row.get::<_, String>(0),
+            )?,
+        };
+        if !matches!(kind.as_str(), "credit_card" | "loan") {
+            return Ok(Some(
+                "Only a credit card or loan has an amount owed.".into(),
+            ));
+        }
+        if amount.is_none_or(|n| n < 0) {
+            return Ok(Some("Enter how much you owe without a minus sign.".into()));
+        }
     }
     Ok(
-        (integer(ctx, "opening_minor").unwrap_or(0) != 0 && day.is_none())
+        (day.is_none() && (amount.unwrap_or_default() != 0 || ctx.input["opening_owed"] == true))
             .then(|| "An opening balance needs the day it was true.".to_owned()),
     )
+}
+
+fn opening(ctx: &CommandCtx<'_, '_>) -> Result<Option<i64>> {
+    let Some(raw) = ctx.optional_str("opening") else {
+        return Ok(None);
+    };
+    let currency = match ctx.optional_str("currency") {
+        Some(code) => code.trim().to_uppercase(),
+        None if ctx.command == "account.edit" => {
+            account_currency(ctx.connection(), ctx.required_str("id")?)?
+        }
+        None => vault_currency(ctx.connection())?,
+    };
+    signed(raw, &currency).map(Some)
+}
+
+fn opening_amount(ctx: &CommandCtx<'_, '_>) -> Result<i64> {
+    let amount = opening(ctx)?.unwrap_or_default();
+    Ok(if ctx.input["opening_owed"] == true {
+        -amount
+    } else {
+        amount
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -253,7 +296,6 @@ struct AddAccountInput {
     #[serde(rename = "type")]
     account_type: String,
     currency: Option<String>,
-    opening_minor: Option<i64>,
     opening_on: Option<String>,
     on_budget: Option<bool>,
     external_ref: Option<String>,
@@ -272,7 +314,7 @@ fn add_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     };
     let currency = match input.currency.as_deref() {
         Some(currency) => currency.trim().to_uppercase(),
-        None => connection.query_row("SELECT currency FROM vault", [], |row| row.get(0))?,
+        None => vault_currency(connection)?,
     };
     connection.execute(
         "INSERT INTO account (id, type, currency, opening_minor, opening_on, on_budget)
@@ -281,7 +323,7 @@ fn add_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             crate::id::parse_id_bytes(&id)?,
             input.account_type,
             currency,
-            input.opening_minor.unwrap_or(0),
+            opening_amount(ctx)?,
             input.opening_on,
             i64::from(input.on_budget.unwrap_or(true)),
         ],
@@ -306,7 +348,27 @@ fn pre_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 /// The tables that keep a figure in an account's currency, each with the filter that reaches the
 /// account's rows. `original_*` (another currency) and a budget (per category) are not among them.
-const FIGURES: [(&str, &str, &str); 6] = [
+const FIGURES: [(&str, &str, &str); 12] = [
+    (
+        "goal",
+        "target_minor",
+        "id IN (SELECT id FROM entity WHERE parent_id=?1)",
+    ),
+    (
+        "goal",
+        "starting_minor",
+        "id IN (SELECT id FROM entity WHERE parent_id=?1)",
+    ),
+    (
+        "goal",
+        "monthly_minor",
+        "id IN (SELECT id FROM entity WHERE parent_id=?1)",
+    ),
+    (
+        "goal_entry",
+        "amount_minor",
+        "goal_id IN (SELECT id FROM entity WHERE parent_id=?1)",
+    ),
     ("account", "opening_minor", "id = ?1"),
     ("txn", "amount_minor", "account_id = ?1"),
     (
@@ -317,6 +379,16 @@ const FIGURES: [(&str, &str, &str); 6] = [
     ("checkpoint", "balance_minor", "account_id = ?1"),
     ("rule", "min_minor", "account_id = ?1"),
     ("rule", "max_minor", "account_id = ?1"),
+    (
+        "money_repeat_term",
+        "amount_minor",
+        "repeat_id IN (SELECT id FROM money_repeat WHERE account_id = ?1)",
+    ),
+    (
+        "money_repeat_term",
+        "to_amount_minor",
+        "repeat_id IN (SELECT id FROM money_repeat WHERE to_account_id = ?1)",
+    ),
 ];
 
 /// How an account's figures scale when its currency changes: `Some((true, f))` multiplies by `f`,
@@ -339,10 +411,34 @@ pub(crate) fn rescale_sentence(
     id: &str,
     currency: &str,
 ) -> Result<Option<String>> {
-    let Some((up, factor)) = scale(connection, id, currency)? else {
+    if let Some(sentence) = super::loan::account_change(connection, id, currency)? {
+        return Ok(Some(sentence));
+    }
+    let scaled = scale(connection, id, currency)?;
+    if let Some(sentence) = super::money_repeat::currency_check(connection, id, currency, scaled)? {
+        return Ok(Some(sentence));
+    }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let (up, factor) = scaled.unwrap_or((true, 1));
+    let unequal: bool = connection.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM txn t
+              JOIN transfer tr ON tr.outflow_id = t.id OR tr.inflow_id = t.id
+              JOIN txn peer ON peer.id = CASE WHEN tr.outflow_id = t.id THEN tr.inflow_id ELSE tr.outflow_id END
+              JOIN account a ON a.id = peer.account_id
+             WHERE t.account_id = ?1 AND a.currency = ?2
+               AND t.amount_minor * ?3 <> -peer.amount_minor * ?4)",
+        rusqlite::params![id_bytes, currency, if up { factor } else { 1 }, if up { 1 } else { factor }],
+        |row| row.get(0),
+    )?;
+    if unequal {
+        return Ok(Some(format!(
+            "A transfer would have different amounts in {currency}. Unlink it before changing currency."
+        )));
+    }
+    let Some((up, factor)) = scaled else {
         return Ok(None);
     };
-    let id_bytes = crate::id::parse_id_bytes(id)?;
     for (table, column, filter) in FIGURES {
         if up {
             let widest: Option<i64> = connection.query_row(
@@ -380,6 +476,7 @@ pub(crate) fn rescale_sentence(
 pub(crate) fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let scaled = scale(connection, id, currency)?;
+    super::money_repeat::relabel(connection, id_bytes, currency)?;
     let (up, factor) = scaled.unwrap_or((true, 1));
     let operator = if up { '*' } else { '/' };
     // Change both ends atomically so the range never inverts. The account FK is deferred.
@@ -397,8 +494,7 @@ pub(crate) fn relabel(connection: &Connection, id: &str, currency: &str) -> Resu
     }
     for (table, column, filter) in FIGURES
         .iter()
-        .skip(1)
-        .filter(|(table, _, _)| *table != "rule")
+        .filter(|(table, _, _)| !matches!(*table, "rule" | "account"))
     {
         connection.execute(
             &format!("UPDATE {table} SET {column} = {column} {operator} {factor} WHERE {filter}"),
@@ -437,12 +533,38 @@ fn pre_edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some("Choose a type of account.".to_owned()));
     }
+    if ctx.optional_str("type").is_some_and(|kind| kind != "loan")
+        && connection.query_row(
+            "SELECT loan_first_minor IS NOT NULL FROM account WHERE id=?1",
+            [crate::id::parse_id_bytes(id)?],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Ok(Some(
+            "Remove the loan terms before changing this account’s type.".to_owned(),
+        ));
+    }
     if let Some(currency) = ctx.optional_str("currency") {
         if !is_currency(currency) {
             return Ok(Some(NOT_A_CURRENCY.to_owned()));
         }
-        if let Some(sentence) = rescale_sentence(connection, id, &currency.trim().to_uppercase())? {
+        let currency = currency.trim().to_uppercase();
+        if let Some(sentence) = rescale_sentence(connection, id, &currency)? {
             return Ok(Some(sentence));
+        }
+        if let Some(amount) = opening(ctx)?
+            && let Some((up, factor)) = scale(connection, id, &currency)?
+        {
+            let reversible = if up {
+                amount % factor == 0
+            } else {
+                amount.checked_mul(factor).is_some()
+            };
+            if !reversible {
+                return Ok(Some(
+                    "Change the currency before entering this starting balance.".into(),
+                ));
+            }
         }
     }
     if let Some(number) = ctx.optional_str("external_ref")
@@ -453,7 +575,12 @@ fn pre_edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "Another account already has that bank number.".to_owned(),
         ));
     }
-    Ok(None)
+    if ctx.input.get("opening").is_none()
+        && (ctx.input.get("opening_on").is_some() || ctx.input.get("opening_owed").is_some())
+    {
+        return Ok(Some("Enter the starting balance for that date.".into()));
+    }
+    opening_sentence(ctx)
 }
 
 #[derive(serde::Deserialize)]
@@ -475,21 +602,25 @@ fn edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let mut changed = false;
     let mut replaced = serde_json::Map::new();
-    let (title, account_type, held, on_budget, number) = connection.query_row(
-        "SELECT e.title, a.type, a.currency, a.on_budget,
-                (SELECT o.ref FROM origin o WHERE o.system = 'statement' AND o.fills = a.id)
+    let (title, account_type, held, on_budget, number, opening_minor, opening_on) = connection
+        .query_row(
+            "SELECT e.title, a.type, a.currency, a.on_budget,
+                (SELECT o.ref FROM origin o WHERE o.system = 'statement' AND o.fills = a.id),
+                a.opening_minor, a.opening_on
            FROM account a JOIN entity e ON e.id = a.id WHERE a.id = ?1",
-        [id_bytes],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, bool>(3)?,
-                row.get::<_, Option<String>>(4)?,
-            ))
-        },
-    )?;
+            [id_bytes],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                ))
+            },
+        )?;
     if let Some(name) = input.title.as_deref().map(squash) {
         if connection.execute(
             "UPDATE entity SET title = ?2 WHERE id = ?1 AND title IS NOT ?2",
@@ -519,6 +650,21 @@ fn edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     {
         changed = true;
         replaced.insert("currency".to_owned(), json!(held));
+    }
+    if ctx.input.get("opening").is_some()
+        && connection.execute(
+            "UPDATE account SET opening_minor = ?2, opening_on = ?3
+              WHERE id = ?1 AND (opening_minor, opening_on) IS NOT (?2, ?3)",
+            rusqlite::params![
+                id_bytes,
+                opening_amount(ctx)?,
+                ctx.optional_str("opening_on")
+            ],
+        )? > 0
+    {
+        changed = true;
+        replaced.insert("opening".to_owned(), json!(decimal(opening_minor, &held)));
+        replaced.insert("opening_on".to_owned(), json!(opening_on));
     }
     if let Some(budget) = input.on_budget
         && connection.execute(
@@ -552,34 +698,6 @@ fn edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         answer["replaced"] = Json::Object(replaced);
     }
     with_rev(ctx, id, answer)
-}
-
-fn pre_set_opening(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if let Some(sentence) = pre_account(ctx)? {
-        return Ok(Some(sentence));
-    }
-    opening_sentence(ctx)
-}
-
-#[derive(serde::Deserialize)]
-struct SetOpeningInput {
-    id: String,
-    opening_minor: Option<i64>,
-    opening_on: Option<String>,
-}
-
-fn set_opening(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
-    let input: SetOpeningInput = ctx.parse_input()?;
-    let changed = ctx.connection().execute(
-        "UPDATE account SET opening_minor = ?2, opening_on = ?3
-          WHERE id = ?1 AND (opening_minor, opening_on) IS NOT (?2, ?3)",
-        rusqlite::params![
-            crate::id::parse_id_bytes(&input.id)?,
-            input.opening_minor.unwrap_or(0),
-            input.opening_on
-        ],
-    )? > 0;
-    Ok(json!({ "id": input.id, "changed": changed }))
 }
 
 fn pre_layout(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -833,16 +951,30 @@ pub fn budgets_of_month(connection: &Connection, month: &str) -> Result<Vec<Budg
 // Budgets and checkpoints
 // ---------------------------------------------------------------------------
 
-fn resolve_budget_currency(connection: &Connection, explicit: Option<&str>) -> Result<String> {
-    if let Some(code) = explicit {
-        return Ok(code.to_owned());
+fn vault_currency(connection: &Connection) -> Result<String> {
+    Ok(
+        connection.query_row("SELECT currency FROM vault WHERE id = 1", [], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
+const CHOOSE_BUDGET_CURRENCY: &str = "Which currency should I use for this budget?";
+
+fn budget_currency(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Some(code) = ctx.optional_str("currency") {
+        return Ok(Some(code.to_owned()));
     }
-    Ok(connection
-        .query_row("SELECT currency FROM vault WHERE id = 1", [], |row| {
-            row.get::<_, String>(0)
-        })
-        .optional()?
-        .unwrap_or_else(|| "USD".to_owned()))
+    let category = crate::id::parse_id_bytes(ctx.required_str("category_id")?)?;
+    let mut statement = ctx.connection().prepare_cached(
+        "SELECT currency FROM budget WHERE category_id = ?1 AND month = ?2 LIMIT 2",
+    )?;
+    let mut rows = statement.query(rusqlite::params![category, ctx.required_str("month")?])?;
+    let Some(row) = rows.next()? else {
+        return vault_currency(ctx.connection()).map(Some);
+    };
+    let currency = row.get(0)?;
+    Ok(rows.next()?.is_none().then_some(currency))
 }
 
 fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -858,6 +990,21 @@ fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(NOT_A_CURRENCY.to_owned()));
     }
+    let Some(currency) = budget_currency(ctx)? else {
+        return Ok(Some(CHOOSE_BUDGET_CURRENCY.into()));
+    };
+    if let Some(raw) = ctx.optional_str("amount") {
+        parse(raw, &currency)?;
+    }
+    if ctx.input.get("amount").is_none() {
+        let category = crate::id::parse_id_bytes(ctx.required_str("category_id")?)?;
+        let found = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3)",
+            rusqlite::params![ctx.required_str("month")?, category, currency],
+            |row| row.get(0),
+        )?;
+        return Ok(unless(found, "Set an amount for that month first."));
+    }
     Ok(None)
 }
 
@@ -865,8 +1012,8 @@ fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 struct SetPlanInput {
     month: String,
     category_id: String,
-    currency: Option<String>,
-    amount_minor: Option<i64>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    amount: Option<Option<String>>,
     carry: Option<bool>,
 }
 
@@ -874,7 +1021,10 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: SetPlanInput = ctx.parse_input()?;
     let (month, category) = (input.month.as_str(), input.category_id.as_str());
     let category_bytes = crate::id::parse_id_bytes(category)?;
-    let currency = resolve_budget_currency(ctx.connection(), input.currency.as_deref())?;
+    let currency = budget_currency(ctx)?.ok_or_else(|| crate::VaultError::InvalidInput {
+        name: "budget.set".into(),
+        detail: CHOOSE_BUDGET_CURRENCY.into(),
+    })?;
     // What the month held before, so the act is taken back by setting it again (or by removing
     // the budget when there was none): a budget is no part of a record, so the history keeps none.
     let before: Option<(i64, bool)> = ctx
@@ -885,145 +1035,50 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let replaced = |changed: bool| -> Json {
-        if !changed {
-            return Json::Null;
-        }
-        match &before {
-            Some((amount, carry)) => json!({ "amount_minor": amount, "carry": carry }),
-            None => json!({ "amount_minor": null }),
-        }
+    let amount = match &input.amount {
+        Some(raw) => raw.as_deref().map(|v| parse(v, &currency)).transpose()?,
+        None => before.map(|(amount, _)| amount),
     };
-    let Some(amount) = input.amount_minor else {
-        // `null` removes the budget for that month and currency.
-        let removed = ctx.connection().execute(
+    let carry = input
+        .carry
+        .unwrap_or_else(|| before.is_some_and(|(_, carry)| carry));
+    let current = amount.map(|amount| (amount, carry));
+    if current == before {
+        return Ok(
+            json!({ "changed": false, "currency": currency, "replaced": null, "budget_undo": null }),
+        );
+    }
+    if let Some(amount) = amount {
+        ctx.connection().execute(
+            "INSERT INTO budget (category_id, month, currency, amount_minor, carry)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (category_id, month, currency) DO UPDATE SET
+               amount_minor = excluded.amount_minor, carry = excluded.carry",
+            rusqlite::params![category_bytes, month, &currency, amount, carry],
+        )?;
+    } else {
+        ctx.connection().execute(
             "DELETE FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3",
             rusqlite::params![month, category_bytes, &currency],
-        )? > 0;
-        let current = if removed {
-            None
-        } else {
-            before.as_ref().map(
-                |(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry }),
-            )
-        };
-        return Ok(json!({
-            "changed": removed,
-            "replaced": replaced(removed),
-            "budget_undo": removed.then(|| json!({
-                "category_id": category,
-                "month": month,
-                "currency": &currency,
-                "expected_current": current,
-                "restore": before.as_ref().map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry }))
-            }))
-        }));
+        )?;
+    }
+    let value = |(amount, carry): (i64, bool)| json!({ "amount": decimal(amount, &currency), "carry": carry });
+    let replaced = match before {
+        Some((_, carry)) if input.amount.is_none() => json!({ "carry": carry }),
+        Some(plan) => value(plan),
+        None => json!({ "amount": null }),
     };
-    let carry = input.carry.map(i64::from);
-    let changed = ctx.connection().execute(
-        "INSERT INTO budget (category_id, month, currency, amount_minor, carry)
-         VALUES (?1, ?2, ?3, ?4, COALESCE(?5, 0))
-         ON CONFLICT (category_id, month, currency) DO UPDATE SET
-           amount_minor = excluded.amount_minor,
-           carry = COALESCE(?5, budget.carry)
-         WHERE budget.amount_minor IS NOT excluded.amount_minor
-            OR (?5 IS NOT NULL AND budget.carry IS NOT ?5)",
-        rusqlite::params![category_bytes, month, &currency, amount, carry],
-    )? > 0;
-    let current: Option<(i64, bool)> = ctx
-        .connection()
-        .query_row(
-            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3",
-            rusqlite::params![month, category_bytes, &currency],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
     Ok(json!({
-        "changed": changed,
-        "replaced": replaced(changed),
-        "budget_undo": changed.then(|| json!({
+        "changed": true,
+        "currency": currency,
+        "replaced": replaced,
+        "budget_undo": {
             "category_id": category,
             "month": month,
             "currency": currency,
-            "expected_current": current.map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry })),
-            "restore": before.map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry }))
-        }))
-    }))
-}
-
-fn pre_carry(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let connection = ctx.connection();
-    if !is_month(connection, ctx.required_str("month")?)? {
-        return Ok(Some("Enter a real month.".to_owned()));
-    }
-    if let Some(currency) = ctx.optional_str("currency")
-        && currency_name(currency).is_none()
-    {
-        return Ok(Some(NOT_A_CURRENCY.to_owned()));
-    }
-    let currency = resolve_budget_currency(connection, ctx.optional_str("currency"))?;
-    let found: bool = match crate::id::try_parse_id_bytes(ctx.required_str("category_id")?) {
-        Some(cat_bytes) => connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3)",
-            rusqlite::params![ctx.required_str("month")?, cat_bytes, currency],
-            |row| row.get(0),
-        )?,
-        None => false,
-    };
-    Ok(unless(found, "Set an amount for that month first."))
-}
-
-#[derive(serde::Deserialize)]
-struct SetCarryInput {
-    month: String,
-    category_id: String,
-    currency: Option<String>,
-    carry: Option<bool>,
-}
-
-fn set_carry(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
-    let input: SetCarryInput = ctx.parse_input()?;
-    let category_bytes = crate::id::parse_id_bytes(&input.category_id)?;
-    let currency = resolve_budget_currency(ctx.connection(), input.currency.as_deref())?;
-    let before: Option<bool> = ctx
-        .connection()
-        .query_row(
-            "SELECT carry FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3",
-            rusqlite::params![input.month.as_str(), category_bytes, &currency],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let changed = ctx.connection().execute(
-        "UPDATE budget SET carry = ?1 WHERE month = ?2 AND category_id = ?3 AND currency = ?4 AND carry IS NOT ?1",
-        rusqlite::params![
-            i64::from(input.carry.unwrap_or(false)),
-            input.month,
-            category_bytes,
-            &currency,
-        ],
-    )? > 0;
-    let after: Option<(i64, bool)> = ctx
-        .connection()
-        .query_row(
-            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3",
-            rusqlite::params![input.month.as_str(), category_bytes, &currency],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    Ok(json!({
-        "changed": changed,
-        "replaced": before.filter(|_| changed).map(|carry| json!({ "carry": carry })),
-        "budget_undo": changed.then(|| {
-            json!({
-                "category_id": input.category_id,
-                "month": input.month,
-                "currency": currency,
-                "expected_current": after.map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry })),
-                "restore": before.map(|carry| {
-                    after.map(|(amount_minor, _)| json!({ "amount_minor": amount_minor, "carry": carry }))
-                })
-            })
-        })
+            "expected_current": current.map(value),
+            "restore": before.map(value)
+        }
     }))
 }
 
@@ -1031,6 +1086,12 @@ fn pre_checkpoint(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     if !is_live(connection, ctx.required_str("account_id")?, Kind::Account)? {
         return Ok(Some("That account is no longer here.".to_owned()));
+    }
+    if let Some(raw) = ctx.optional_str("balance") {
+        signed(
+            raw,
+            &account_currency(connection, ctx.required_str("account_id")?)?,
+        )?;
     }
     Ok(unless(
         is_day(connection, ctx.required_str("day")?)?,
@@ -1042,7 +1103,7 @@ fn pre_checkpoint(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 struct RecordCheckpointInput {
     account_id: String,
     day: String,
-    balance_minor: Option<i64>,
+    balance: Option<String>,
 }
 
 /// A balance the bank stated on a day. Stating it again, or differently, is the
@@ -1058,7 +1119,13 @@ fn record_checkpoint(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             |row| row.get(0),
         )
         .optional()?;
-    let written = match input.balance_minor {
+    let currency = account_currency(ctx.connection(), &input.account_id)?;
+    let balance = input
+        .balance
+        .as_deref()
+        .map(|v| signed(v, &currency))
+        .transpose()?;
+    let written = match balance {
         Some(balance) => {
             ctx.connection().execute(
                 "INSERT INTO checkpoint (account_id, day, balance_minor) VALUES (?1, ?2, ?3)
@@ -1076,12 +1143,12 @@ fn record_checkpoint(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     };
     Ok(json!({
         "written": written,
-        "replaced": written.then(|| before.map(|balance_minor| json!({ "balance_minor": balance_minor }))),
+        "replaced": written.then(|| before.map(|balance_minor| json!({ "balance": decimal(balance_minor, &currency) }))),
         "checkpoint_undo": written.then(|| json!({
             "account_id": input.account_id,
             "day": input.day,
-            "expected_balance_minor": input.balance_minor,
-            "restore_balance_minor": before
+            "expected_balance": balance.map(|v| decimal(v, &currency)),
+            "restore_balance": before.map(|v| decimal(v, &currency))
         }))
     }))
 }
@@ -1354,18 +1421,14 @@ fn delete_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 pub fn definitions() -> Vec<CommandDefinition> {
     const NEW_ACCOUNT: &[CommandCondition] = &[CommandCondition {
         predicate: "account_is_new_and_named",
-        check: pre_new_account,
-    }];
-    const SET_OPENING: &[CommandCondition] = &[CommandCondition {
-        predicate: "account_exists_and_opening_has_its_day",
-        check: pre_set_opening,
+        check: |ctx| checked(pre_new_account(ctx)),
     }];
     const EDIT_ACCOUNT: &[CommandCondition] = &[
         STALE_GUARD[0],
         STALE_GUARD[1],
         CommandCondition {
             predicate: "account_edit_is_sound",
-            check: pre_edit_account,
+            check: |ctx| checked(pre_edit_account(ctx)),
         },
     ];
     const LAYOUT: &[CommandCondition] = &[CommandCondition {
@@ -1374,15 +1437,11 @@ pub fn definitions() -> Vec<CommandDefinition> {
     }];
     const PLAN: &[CommandCondition] = &[CommandCondition {
         predicate: "plan_is_for_a_month_and_a_category",
-        check: pre_plan,
-    }];
-    const CARRY: &[CommandCondition] = &[CommandCondition {
-        predicate: "plan_exists",
-        check: pre_carry,
+        check: |ctx| checked(pre_plan(ctx)),
     }];
     const CHECKPOINT: &[CommandCondition] = &[CommandCondition {
         predicate: "checkpoint_is_for_an_account_and_a_day",
-        check: pre_checkpoint,
+        check: |ctx| checked(pre_checkpoint(ctx)),
     }];
     const DELETE_CATEGORY: &[CommandCondition] = &[CommandCondition {
         predicate: "category_holds_no_others",
@@ -1408,7 +1467,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
                 "on_budget": { "type": "boolean" },
                 "external_ref": { "type": "string", "minLength": 1, "maxLength": 64 },
-                "opening_minor": { "type": "integer" },
+                "opening": { "type": "string", "minLength": 1 },
+                "opening_owed": { "type": "boolean" },
                 "opening_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
               }
             }"#,
@@ -1429,6 +1489,9 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "type": { "type": "string", "minLength": 1, "maxLength": 40 },
                 "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
                 "on_budget": { "type": "boolean" },
+                "opening": { "type": "string", "minLength": 1 },
+                "opening_owed": { "type": "boolean" },
+                "opening_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
                 "external_ref": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
                 "expected_rev": { "type": "integer", "minimum": 0 }
               }
@@ -1436,23 +1499,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             EDIT_ACCOUNT,
             edit_account,
-        ),
-        CommandDefinition::plain(
-            "account.set_opening",
-            "account",
-            r#"{
-              "type": "object",
-              "required": ["id", "opening_minor"],
-              "additionalProperties": false,
-              "properties": {
-                "id": { "type": "string", "minLength": 1 },
-                "opening_minor": { "type": "integer" },
-                "opening_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
-              }
-            }"#,
-            Idempotency::Idempotent,
-            SET_OPENING,
-            set_opening,
         ),
         CommandDefinition::plain(
             "account.remember_layout",
@@ -1479,13 +1525,14 @@ pub fn definitions() -> Vec<CommandDefinition> {
             "budget",
             r#"{
               "type": "object",
-              "required": ["month", "category_id", "amount_minor"],
+              "required": ["month", "category_id"],
+              "anyOf": [{ "required": ["amount"] }, { "required": ["carry"] }],
               "additionalProperties": false,
               "properties": {
                 "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
                 "category_id": { "type": "string", "minLength": 1 },
                 "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
-                "amount_minor": { "type": ["integer", "null"], "minimum": 0 },
+                "amount": { "type": ["string", "null"], "minLength": 1 },
                 "carry": { "type": "boolean" }
               }
             }"#,
@@ -1494,34 +1541,16 @@ pub fn definitions() -> Vec<CommandDefinition> {
             set_plan,
         ),
         CommandDefinition::plain(
-            "budget.set_carry",
-            "budget",
-            r#"{
-              "type": "object",
-              "required": ["month", "category_id", "carry"],
-              "additionalProperties": false,
-              "properties": {
-                "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
-                "category_id": { "type": "string", "minLength": 1 },
-                "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
-                "carry": { "type": "boolean" }
-              }
-            }"#,
-            Idempotency::Idempotent,
-            CARRY,
-            set_carry,
-        ),
-        CommandDefinition::plain(
-            "checkpoint.record",
+            "checkpoint.add",
             "checkpoint",
             r#"{
               "type": "object",
-              "required": ["account_id", "day", "balance_minor"],
+              "required": ["account_id", "day", "balance"],
               "additionalProperties": false,
               "properties": {
                 "account_id": { "type": "string", "minLength": 1 },
                 "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-                "balance_minor": { "type": ["integer", "null"] }
+                "balance": { "type": ["string", "null"], "minLength": 1 }
               }
             }"#,
             Idempotency::Idempotent,

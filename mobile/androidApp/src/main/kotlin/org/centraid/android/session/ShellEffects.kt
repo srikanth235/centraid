@@ -1,5 +1,6 @@
 package org.centraid.android.session
 
+import android.content.pm.PackageManager
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -45,11 +46,13 @@ import org.centraid.android.kit.ClipboardSensitivity
 import org.centraid.android.kit.SecretStores
 import org.centraid.android.kit.ChatModelStore
 import org.centraid.android.kit.ModelFileTransfer
+import org.centraid.android.kit.OwnerPrompt
 import org.centraid.android.kit.effectAttempt
 import org.centraid.android.screens.ShareCopyFailed
 import org.centraid.android.screens.shareCopy
 import org.centraid.android.notify.Notify
 import org.centraid.core.CentraidCore
+import org.centraid.core.CoreOutcome
 import org.centraid.core.Screens
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -81,6 +84,7 @@ internal interface UiHost {
     suspend fun askStorePermission(system: String, askPermission: Boolean): Boolean
     suspend fun askMedia()
     suspend fun ask(permission: String): Boolean
+    suspend fun askAny(permissions: List<String>): Boolean
 }
 
 internal data class FollowFolderPick(val grant: FollowGrant, val uri: String = "")
@@ -108,6 +112,10 @@ internal class ShellEffects(
         Unavailable("vault.unavailable"),
         PartialDamage("vault.partial-damage"),
         PartialUnavailable("vault.partial-unavailable"),
+        ;
+
+        /** Another vault is open beside the one that is not. */
+        val partial get() = this == PartialDamage || this == PartialUnavailable
     }
 
     data class VaultPrompt(val issue: VaultIssue, val proceed: () -> Unit, val restoreCopy: (() -> Unit)? = null)
@@ -156,6 +164,7 @@ internal class ShellEffects(
         org.centraid.android.kit.FilesToRead.removeAbandoned(context)
         ShareCopyCache.sweep(context)
         ShareCopyCache.captures(context).deleteRecursively()
+        ShareCopyCache.edits(context).deleteRecursively()
         scope.launch {
             screens.views.collect { browsing.retain(screens.views.value.keys) }
         }
@@ -168,13 +177,23 @@ internal class ShellEffects(
 
     suspend fun performShell(effect: ShellEffect): ShellEffectResult = roomShellEffectPerformer.perform(effect)
 
-    suspend fun performFollow(effect: ShellEffect): FollowRequest {
-        val activeUi = ui
+    suspend fun performFollow(effect: ShellEffect, pending: PendingFolderGrant): FollowRequest {
         val read = requireNotNull(effect.store_read)
+        suspend fun current() = effect.isCurrentRead { query ->
+            val outcome = core.call(centraid.core.v1.Envelope(request = centraid.core.v1.Request(follow = query)))
+            (outcome as? CoreOutcome.Answered)?.value?.response?.follow
+        }
+        fun cancelled() = FollowRequest(
+            verb = FollowVerb.FOLLOW_VERB_PASS, system = read.system, ask_id = effect.effect_id,
+            grant = FollowGrant.FOLLOW_GRANT_CANCELLED,
+        )
+        if (!current()) return cancelled()
+        val activeUi = ui
         var healthGranted: Set<String>? = null
         var healthRefused = emptyList<String>()
         var healthBackgroundRefused = false
         var folderRefs = read.folder_refs
+        var previousFolder: String? = null
         val pickedFolder = if (read.system == "files" && read.ask_permission) activeUi?.pickFollowFolder()
             ?: FollowFolderPick(FollowGrant.FOLLOW_GRANT_UNAVAILABLE) else null
         val grant = when (read.system) {
@@ -203,10 +222,29 @@ internal class ShellEffects(
                     pickedFolder?.grant ?: FollowGrant.FOLLOW_GRANT_UNAVAILABLE
                 read.ask_permission -> {
                     val pickedUri = pickedFolder!!.uri.takeIf(String::isNotBlank)?.let(Uri::parse)
-                    val ref = pickedUri?.let { FollowFolderGrants.create(context, core, it) }
-                    if (ref == null) FollowGrant.FOLLOW_GRANT_UNAVAILABLE else {
-                        folderRefs = listOf(ref)
-                        FollowGrant.FOLLOW_GRANT_GRANTED
+                    val picked = pickedUri?.let { uri ->
+                        currentCoroutineContext().ensureActive()
+                        withContext(NonCancellable) {
+                            FollowFolderGrants.create(context, core, uri, read.folder_refs, ::current)?.also { selection ->
+                                pending.track(selection.ref, read.folder_refs) { ref ->
+                                    val discarded = effectAttempt {
+                                        FollowFolderGrants.release(context, core, ref, remember = false)
+                                    }.getOrDefault(false)
+                                    if (!discarded) {
+                                        android.util.Log.w("Centraid", "Unable to discard a provisional folder grant")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    when {
+                        picked == null -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
+                        picked.ref in read.folder_refs -> FollowGrant.FOLLOW_GRANT_CANCELLED
+                        else -> {
+                            folderRefs = listOf(picked.ref)
+                            previousFolder = picked.previousRef
+                            FollowGrant.FOLLOW_GRANT_GRANTED
+                        }
                     }
                 }
                 else -> FollowGrant.FOLLOW_GRANT_GRANTED
@@ -240,6 +278,9 @@ internal class ShellEffects(
             "reminders" -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
             else -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
         }
+        // The permission sheet may have outlived the connection or its owner.
+        if (read.ask_permission && grantAllowsSnapshot(read.system, grant) && !current()) return cancelled()
+        val mediaAtStart = if (read.system == "camera_roll") context.grantedMedia() else emptySet()
         var answerGrant = grant
         val snapshot = try {
             when {
@@ -248,7 +289,9 @@ internal class ShellEffects(
                 read.system == "calendar" -> withContext(Dispatchers.IO) {
                     FollowReaders.calendar(context, read, java.time.ZoneId.systemDefault())
                 }
-                read.system == "files" -> withContext(Dispatchers.IO) { FollowReaders.files(context, core, read, folderRefs) }
+                read.system == "files" -> withContext(Dispatchers.IO) {
+                    FollowReaders.files(context, core, read, folderRefs, previousFolder)
+                }
                 read.system == "camera_roll" -> withContext(Dispatchers.IO) {
                     val gone = rollScan.gone(
                         ask = effect.effect_id,
@@ -272,18 +315,31 @@ internal class ShellEffects(
             answerGrant = FollowGrant.FOLLOW_GRANT_UNAVAILABLE
             ""
         }
-        return org.centraid.core.ShellEffectAnswers.coreAnswer(
-            effect,
-            FollowRequest(
-                verb = FollowVerb.FOLLOW_VERB_PASS,
-                system = read.system,
-                ask_id = effect.effect_id,
-                grant = answerGrant,
-                input_json = snapshot,
-                refused = healthRefused,
-                background_refused = healthBackgroundRefused,
-            ),
+        val answer = FollowRequest(
+            verb = FollowVerb.FOLLOW_VERB_PASS,
+            system = read.system,
+            ask_id = effect.effect_id,
+            grant = answerGrant,
+            input_json = snapshot,
+            refused = healthRefused,
+            background_refused = healthBackgroundRefused,
         )
+        val checked = when {
+            !grantAllowsSnapshot(read.system, answerGrant) -> answer
+            read.system == "contacts" || read.system == "calendar" ->
+                answer.checkedAgainst(existingStoreGrant(context, read.system))
+            read.system == "camera_roll" -> {
+                val now = context.grantedMedia()
+                answer.checkedAgainst(mediaGrant(now), lostPermission = !now.containsAll(mediaAtStart))
+            }
+            read.system == "health" -> {
+                val used = requireNotNull(healthGranted).intersect(HealthFollowReader.permissions(read))
+                val now = HealthFollowReader.granted(context)
+                answer.checkedAgainst(answerGrant, lostPermission = now == null || !now.containsAll(used))
+            }
+            else -> answer
+        }
+        return org.centraid.core.ShellEffectAnswers.coreAnswer(effect, checked)
     }
 
     fun followAccepted(answer: FollowRequest) {
@@ -319,6 +375,13 @@ internal class ShellEffects(
 
     private suspend fun performShellVariant(effect: ShellEffect): ShellEffectResult {
         val outcome = when {
+            effect.pin_widget != null -> {
+                if (org.centraid.android.glance.MemberWidgets.pin(context, effect.pin_widget!!)) {
+                    ShellEffectResult(done = ShellDone())
+                } else {
+                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+                }
+            }
             effect.open_settings != null -> {
                 if (effect.open_settings!!.choose) {
                     val page = ui ?: return ShellEffectResult(
@@ -329,12 +392,15 @@ internal class ShellEffects(
                     return ShellEffectResult(effect_id = effect.effect_id, done = ShellDone())
                 }
                 val system = effect.open_settings!!.system
-                val intent = if (system == "notifications") {
-                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                val intent = settingsIntent(system, context.packageName)
+                val opened = start(intent)
+                if (opened.done == null && system == "screen_lock") {
+                    asShell(start(Intent(Settings.ACTION_SETTINGS)))
+                } else if (opened.done == null && intent.action != Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+                    asShell(start(appDetailsIntent(context.packageName)))
                 } else {
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    asShell(opened)
                 }
-                asShell(start(intent))
             }
             effect.open_url != null -> {
                 val address = effect.open_url!!.url
@@ -346,6 +412,19 @@ internal class ShellEffects(
             }
             effect.clipboard_copy != null -> copyToClipboard(effect.clipboard_copy!!)
             effect.permission_status != null -> permissionStatus(effect.permission_status!!.kind)
+            effect.current_location != null -> {
+                val request = effect.current_location!!
+                val result = currentLocation(
+                    context,
+                    request,
+                    OwnerPrompt.resumed,
+                    openSettings = { start(appDetailsIntent(context.packageName)) },
+                ) { ui?.askAny(it) }
+                if (request.ask_permission) {
+                    scope.launch { Notify.launched(context, core) { ui?.ask(Manifest.permission.POST_NOTIFICATIONS) } }
+                }
+                result
+            }
             effect.phone_watch != null -> phoneWatch(
                 effect.phone_watch!!.system,
                 effect.phone_watch!!.on,
@@ -392,8 +471,8 @@ internal class ShellEffects(
     }
 
     private suspend fun openAddress(address: Uri): ShellEffectResult {
-        val uid = address.getQueryParameter("uid")
-        val target = if (address.authority == CALENDAR_AUTHORITY && uid != null) {
+        val uid = calendarUid(address)
+        val target = if (uid != null) {
             val row = withContext(Dispatchers.IO) {
                 calendarRowOf({ u, p, sel, args, sort -> context.contentResolver.query(u, p, sel, args, sort) }, uid)
             }
@@ -469,25 +548,8 @@ internal class ShellEffects(
         return ShellEffectResult(done = ShellDone())
     }
 
-    private fun permissionStatus(kind: String): ShellEffectResult {
-        val permission = when (kind) {
-            "contacts" -> Manifest.permission.READ_CONTACTS
-            "calendar" -> Manifest.permission.READ_CALENDAR
-            "camera" -> Manifest.permission.CAMERA
-            "photos", "camera_roll" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
-            "notifications" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
-            else -> null
-        }
-        val grant = when {
-            kind == "reminders" || permission == null -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
-            context.has(permission) -> FollowGrant.FOLLOW_GRANT_GRANTED
-            (kind == "photos" || kind == "camera_roll") && Build.VERSION.SDK_INT >= 34 &&
-                context.has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ->
-                FollowGrant.FOLLOW_GRANT_LIMITED
-            else -> FollowGrant.FOLLOW_GRANT_REFUSED
-        }
-        return ShellEffectResult(grant = ShellGrant(grant = grant))
-    }
+    private fun permissionStatus(kind: String): ShellEffectResult =
+        ShellEffectResult(grant = ShellGrant(grant = existingStoreGrant(context, kind)))
 
     private suspend fun phoneWatch(system: String, on: Boolean, folderRefs: List<String>): ShellEffectResult = watchChanges.withLock {
         if (!on && system == "camera_roll") resetThumbnails()
@@ -500,16 +562,19 @@ internal class ShellEffects(
                     android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                     android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 )
-                "files" -> folderRefs.map { ref ->
-                    FollowFolderGrants.resolve(core, ref)
-                        ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+                "files" -> {
+                    val held = context.contentResolver.persistedUriPermissions
+                        .filter { it.isReadPermission }.mapTo(mutableSetOf()) { it.uri }
+                    folderRefs.mapNotNull { ref ->
+                        effectAttempt { FollowFolderGrants.resolve(core, ref) }.getOrNull()?.takeIf { it in held }
+                    }
                 }
                 // Health Connect 1.1 has no shell notification registration API; the core still
                 // requests a fresh read whenever the app comes forward.
                 else -> return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
             }
             if (uris.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
-            val watching = watches.start(system, uris) {
+            val watching = watches.start(system, uris, independent = system == "files") {
                 if (system == "camera_roll") {
                     rollScan.changed()
                     observedReset.ask()
@@ -728,6 +793,7 @@ internal class ShellEffects(
                     },
                 )
                 pendingVault.value = prompt
+                if (!issue.partial) withContext(Dispatchers.IO) { AppSession.vaultUnread(context) }
                 null
             }
             effect.select_tab != null -> done
@@ -757,6 +823,8 @@ internal class ShellEffects(
         EffectResult(done = EffectDone())
     } catch (_: ActivityNotFoundException) {
         failed(EffectReason.UNAVAILABLE)
+    } catch (_: SecurityException) {
+        failed(EffectReason.UNAVAILABLE)
     }
 
     private fun clipboard(): ClipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -765,6 +833,21 @@ internal class ShellEffects(
 }
 
 private const val CALENDAR_AUTHORITY = "com.android.calendar"
+
+private fun appDetailsIntent(packageName: String) =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+
+internal fun settingsIntent(system: String, packageName: String): Intent = when {
+    system == "location_services" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+    system == "screen_lock" -> Intent(Settings.ACTION_SECURITY_SETTINGS)
+    system == "autofill" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+        Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.fromParts("package", packageName, null))
+    system == "exact_alarms" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null))
+    system == "notifications" ->
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+    else -> appDetailsIntent(packageName)
+}
 
 /** The row of the phone Calendar event with this iCalendar UID, or null when it is gone or unreadable. */
 internal fun calendarRowOf(query: PhoneStoreQuery, uid: String): Long? = try {
@@ -780,6 +863,14 @@ internal fun calendarRowOf(query: PhoneStoreQuery, uid: String): Long? = try {
 }
 
 /** The addresses a room may open in the phone's own apps: the web, Mail, and Calendar's events. */
+/** The event a calendar address names. `tel:`, `sms:` and `mailto:` throw when asked for a query. */
+internal fun calendarUid(address: Uri): String? =
+    if (address.authority == CALENDAR_AUTHORITY) address.getQueryParameter("uid") else null
+
+internal fun closedSchemes(packages: PackageManager): List<String> = listOf("tel", "sms", "mailto").filter { scheme ->
+    Intent(Intent.ACTION_VIEW, Uri.parse("$scheme:0")).resolveActivity(packages) == null
+}
+
 internal fun phoneOpenable(address: String): Boolean {
     // A phone number keeps its spaces, which `java.net.URI` refuses.
     if (address.substringBefore(':', "").lowercase() in setOf("tel", "sms")) return true
@@ -836,7 +927,7 @@ internal class PhoneWatches(
     }
 
     @Synchronized
-    fun start(system: String, uris: List<Uri>, changed: () -> Unit): Boolean {
+    fun start(system: String, uris: List<Uri>, independent: Boolean = false, changed: () -> Unit): Boolean {
         if (closed) return false
         val observer = object : ContentObserver(null) {
             override fun onChange(selfChange: Boolean) {
@@ -844,7 +935,18 @@ internal class PhoneWatches(
             }
         }
         return try {
-            uris.distinct().forEach { register(it, observer) }
+            // A folder has its own grant. A provider failure for one must not
+            // unregister the other folders or disable media permission checks.
+            var registered = false
+            for (uri in uris.distinct()) {
+                if (independent) {
+                    if (effectAttempt { register(uri, observer) }.isFailure) continue
+                } else {
+                    register(uri, observer)
+                }
+                registered = true
+            }
+            if (!registered) return false
             active[system] = observer
             true
         } finally {

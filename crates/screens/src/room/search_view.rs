@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_search::runner::HOME_ROWS_PER_APP;
-pub use centraid_search::snippet::unlinked;
 use centraid_search::{Answer, SearchRequest};
 
 use super::blocks;
@@ -73,7 +72,6 @@ fn load_inner(
                 if kinds == ["locker_item"] {
                     batch.scope = "locker".to_owned();
                 }
-                keep_tagged(&mut batch.page.rows, term);
                 if kinds.contains(&"person") {
                     let best = usize::from(ui.search_after().is_none());
                     in_name_order(&mut batch.page.rows, best);
@@ -88,35 +86,6 @@ fn load_inner(
         }
     }
     Ok(())
-}
-
-/// "#lisbon" finds what wears a tag that starts so, not every text with the word.
-fn keep_tagged(rows: &mut Vec<centraid_search::Target>, term: &str) {
-    let Some(wanted) = term
-        .trim()
-        .strip_prefix('#')
-        .map(centraid_vault::model::fold_label)
-        .filter(|wanted| !wanted.is_empty())
-    else {
-        return;
-    };
-    let length = u32::try_from(wanted.encode_utf16().count()).unwrap_or_default();
-    rows.retain_mut(|hit| {
-        let summary: serde_json::Value = serde_json::from_str(&hit.summary).unwrap_or_default();
-        let tag = summary["tags"].as_array().and_then(|tags| {
-            tags.iter()
-                .filter_map(serde_json::Value::as_str)
-                .find(|tag| centraid_vault::model::fold_label(tag).starts_with(&wanted))
-        });
-        let Some(tag) = tag else {
-            return false;
-        };
-        hit.snippet = tag.to_owned();
-        hit.snippet_highlights = vec![centraid_search::Highlight { start: 0, length }];
-        hit.matched_in = centraid_search::MatchedIn::Tag;
-        hit.title_highlights.clear();
-        true
-    });
 }
 
 /// The best names stay first; the rest read as a list of names does.
@@ -227,24 +196,32 @@ pub fn page(
     Some(frame.ready(content).build())
 }
 
+// Containers have navigation links above the results and no selection controls.
+fn row_hits(ui: &Ui) -> impl Iterator<Item = &centraid_search::Target> {
+    ui.search_hits()
+        .iter()
+        .filter(|hit| !is_container(&hit.entity))
+}
+
+pub(super) fn selectable_ids(ui: &Ui) -> Vec<String> {
+    row_hits(ui).map(|hit| hit.id.clone()).collect()
+}
+
 /// An app's own results: each kind under its name, each row as the app's list draws it.
 pub fn rows(b: &mut Build<'_>, selecting: bool) -> Vec<wire::RoomBlock> {
     let mut by_kind = BTreeMap::new();
-    for target in b.ui.search_hits().iter().cloned() {
-        if is_container(&target.entity) {
-            continue;
-        }
+    for target in row_hits(b.ui).cloned() {
         by_kind
             .entry(target.entity.clone())
             .or_insert_with(Vec::new)
             .push(target);
     }
-    let more = b.ui.search_next().is_some();
+    let more = b.ui.has_more_search_hits();
     let sections = by_kind.len();
     if sections == 0 && more {
         return vec![
             blocks::section(&mut b.sel, "search/section/containers", "")
-                .next_page(&mut b.sel, "search/more")
+                .next_page(&mut b.sel, "search/section/containers/more")
                 .into_block(),
         ];
     }
@@ -289,10 +266,10 @@ pub fn rows(b: &mut Build<'_>, selecting: bool) -> Vec<wire::RoomBlock> {
                     blocks::block(wire::room_block::Kind::Row(Box::new(row)))
                 })
                 .collect::<Vec<_>>();
-            let section = blocks::section(&mut b.sel, &format!("search/section/{kind}"), &heading)
-                .blocks(rows);
+            let id = format!("search/section/{kind}");
+            let section = blocks::section(&mut b.sel, &id, &heading).blocks(rows);
             let section = if index + 1 == sections && more {
-                section.next_page(&mut b.sel, "search/more")
+                section.next_page(&mut b.sel, &format!("{id}/more"))
             } else {
                 section
             };
@@ -366,12 +343,14 @@ pub(crate) fn kind_icon(kind: &str) -> &'static str {
         "photo" => "Image",
         "locker_item" => "Key",
         "txn" | "account" => "Coin",
+        "goal" => "Flag",
         "workout" => "Gym",
         "folder" => "Folder",
         "album" => "Image",
         "notebook" => "FileText",
         "calendar" => "CalendarBlank",
         "task_list" | "list" => "CheckCircle",
+        "task_filter" => "SortFilter",
         "thread" => "MessageCircle",
         _ => "Search",
     }

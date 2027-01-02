@@ -18,7 +18,7 @@ pub const LOOKUP_TABLES: [&str; 13] = [
     "vocab",
 ];
 
-codes! { Kind, 25;
+codes! { Kind, 31;
     Person => "person",
     Place => "place",
     Event => "event",
@@ -30,6 +30,7 @@ codes! { Kind, 25;
     Document => "document",
     Photo => "photo",
     Account => "account",
+    Goal => "goal",
     Txn => "txn",
     Thread => "thread",
     LockerItem => "locker_item",
@@ -43,7 +44,12 @@ codes! { Kind, 25;
     Album => "album",
     List => "list",
     TaskList => "task_list",
+    Medicine => "medicine",
+    CycleDay => "cycle_day",
+    FoodEntry => "food_entry",
     Calendar => "calendar",
+    TaskFilter => "task_filter",
+    Widget => "widget",
 }
 
 pub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = [
@@ -58,6 +64,7 @@ pub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = [
     KindSpec::new(Kind::Document, KindGroup::Own, true, true, true, false),
     KindSpec::new(Kind::Photo, KindGroup::Own, true, true, true, true),
     KindSpec::new(Kind::Account, KindGroup::Own, true, true, true, true),
+    KindSpec::new(Kind::Goal, KindGroup::Own, false, false, true, false),
     KindSpec::new(Kind::Txn, KindGroup::Own, true, true, true, true),
     KindSpec::new(Kind::Thread, KindGroup::Own, false, true, true, false),
     KindSpec::new(Kind::LockerItem, KindGroup::Own, true, true, true, true),
@@ -92,6 +99,9 @@ pub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = [
         true,
         true,
     ),
+    KindSpec::new(Kind::Medicine, KindGroup::Own, false, true, true, false),
+    KindSpec::new(Kind::CycleDay, KindGroup::Own, false, true, false, true),
+    KindSpec::new(Kind::FoodEntry, KindGroup::Own, false, true, true, false),
     KindSpec::new(
         Kind::Calendar,
         KindGroup::Container,
@@ -100,7 +110,58 @@ pub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = [
         true,
         true,
     ),
+    KindSpec::new(Kind::TaskFilter, KindGroup::Own, false, true, true, false),
+    KindSpec::new(Kind::Widget, KindGroup::Own, false, true, true, false),
 ];
+impl Kind {
+    #[must_use]
+    pub const fn parent_kinds(self) -> &'static [&'static str] {
+        match self {
+            Self::Category => &["category"],
+            Self::Document => &[
+                "txn", "event", "workout", "note", "task", "person", "folder",
+            ],
+            Self::Event => &["calendar"],
+            Self::Folder => &["folder"],
+            Self::Goal => &["account"],
+            Self::Note => &["notebook"],
+            Self::Notebook => &["notebook"],
+            Self::Photo => &["txn", "event", "workout", "note", "task", "person"],
+            Self::Tag => &["tag"],
+            Self::Task => &["task_list", "task"],
+            Self::TouchKind => &["touch_kind"],
+            Self::WorkoutKind => &["workout_kind"],
+            _ => &[],
+        }
+    }
+    #[must_use]
+    pub const fn shallow_parent_kinds(self) -> &'static [&'static str] {
+        match self {
+            Self::Task => &["task"],
+            _ => &[],
+        }
+    }
+}
+
+pub const PARENT_KINDS: [&str; 15] = [
+    "account",
+    "calendar",
+    "category",
+    "event",
+    "folder",
+    "note",
+    "notebook",
+    "person",
+    "tag",
+    "task",
+    "task_list",
+    "touch_kind",
+    "txn",
+    "workout",
+    "workout_kind",
+];
+
+pub const CONTAINER_PARENT_KINDS: [&str; 2] = ["folder", "notebook"];
 
 codes! { Rel, 8;
     Contains => "contains",
@@ -113,7 +174,14 @@ codes! { Rel, 8;
     Linked => "linked",
 }
 
-pub const TARGET_KINDS: [&str; 5] = ["event", "task", "document", "person", "locker_item"];
+pub const TARGET_KINDS: [&str; 6] = [
+    "event",
+    "task",
+    "document",
+    "person",
+    "locker_item",
+    "medicine",
+];
 
 codes! { PersonDateKind, 3;
     Birthday => "birthday",
@@ -121,7 +189,7 @@ codes! { PersonDateKind, 3;
     Other => "other",
 }
 
-pub const HEALTH_METRICS: [&str; 28] = [
+pub const HEALTH_METRICS: [&str; 30] = [
     "steps",
     "sleep_min",
     "sleep_core_min",
@@ -150,7 +218,49 @@ pub const HEALTH_METRICS: [&str; 28] = [
     "blood_pressure",
     "glucose_mmol",
     "body_temp_c",
+    "water_ml",
+    "water_total_ml",
 ];
+
+pub const DAILY_HEALTH_METRICS: [&str; 17] = [
+    "steps",
+    "sleep_min",
+    "sleep_core_min",
+    "sleep_deep_min",
+    "sleep_rem_min",
+    "sleep_awake_min",
+    "sleep_in_bed_min",
+    "active_energy_kcal",
+    "basal_energy_kcal",
+    "exercise_min",
+    "stand_hours",
+    "flights_climbed",
+    "distance_walk_run_m",
+    "resting_hr_bpm",
+    "lowest_hr_bpm",
+    "highest_hr_bpm",
+    "water_total_ml",
+];
+chat_metrics! { 18;
+    ("steps", "count", false),
+    ("sleep_min", "min", false),
+    ("sleep_core_min", "min", false),
+    ("sleep_deep_min", "min", false),
+    ("sleep_rem_min", "min", false),
+    ("sleep_awake_min", "min", false),
+    ("sleep_in_bed_min", "min", false),
+    ("active_energy_kcal", "kcal", false),
+    ("basal_energy_kcal", "kcal", false),
+    ("exercise_min", "min", false),
+    ("stand_hours", "hr", false),
+    ("flights_climbed", "count", false),
+    ("distance_walk_run_m", "m", false),
+    ("resting_hr_bpm", "bpm", false),
+    ("lowest_hr_bpm", "bpm", false),
+    ("highest_hr_bpm", "bpm", false),
+    ("weight_kg", "kg", true),
+    ("water_total_ml", "ml", false),
+}
 
 codes! { DeviceStore, 6;
     Contacts => "contacts",
@@ -183,7 +293,7 @@ codes! { MessageNotice, 1;
     DocTruncated => "doc_truncated",
 }
 
-pub const ARRIVAL_VIA: [&str; 9] = [
+pub const ARRIVAL_VIA: [&str; 10] = [
     "picker",
     "vcard",
     "markdown",
@@ -193,6 +303,7 @@ pub const ARRIVAL_VIA: [&str; 9] = [
     "share",
     "ics",
     "apple_health",
+    "camera",
 ];
 
 pub const CONTAINER_KIND: [&str; 6] = [
@@ -258,6 +369,21 @@ codes! { RecurrenceAnchor, 2;
     Completion => "completion",
 }
 
+codes! { FilterDue, 6;
+    Any => "any",
+    Overdue => "overdue",
+    Today => "today",
+    Week => "week",
+    Month => "month",
+    None => "none",
+}
+
+codes! { FilterSort, 3;
+    Date => "date",
+    Priority => "priority",
+    Name => "name",
+}
+
 codes! { TxnStatus, 3;
     Pending => "pending",
     Posted => "posted",
@@ -265,7 +391,7 @@ codes! { TxnStatus, 3;
 }
 
 macro_rules! vocab_json {
-    (arrival_via) => { r#"["picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics", "apple_health"]"# };
+    (arrival_via) => { r#"["picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics", "apple_health", "camera"]"# };
     (container_kind) => { r#"["notebook", "folder", "album", "list", "task_list", "calendar"]"# };
     (event_availability) => { r#"["busy", "free", "tentative"]"# };
     (event_guest_role) => { r#"["required", "optional", "non-participant"]"# };
@@ -276,6 +402,8 @@ macro_rules! vocab_json {
     (rule_match_mode) => { r#"["is", "contains", "matches"]"# };
     (rule_scope) => { r#"["txn", "note", "document", "task", "event", "photo"]"# };
     (task_anchor) => { r#"["scheduled", "completion"]"# };
+    (task_filter_due) => { r#"["any", "overdue", "today", "week", "month", "none"]"# };
+    (task_filter_sort) => { r#"["date", "priority", "name"]"# };
 }
 pub(crate) use vocab_json;
 

@@ -32,7 +32,7 @@ fn payment(handle: &centraid_core::Handle, account: &str, title: &str) -> String
     added(
         handle,
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-24", "amount_minor": -8450, "title": title }),
+        json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": title }),
         title,
     )
 }
@@ -107,13 +107,13 @@ fn a_currency_is_chosen_from_a_list_and_a_change_can_be_undone() {
     let wallet = added(
         &handle,
         "account.add",
-        json!({ "title": "Wallet", "type": "cash", "currency": "USD", "opening_minor": 500, "opening_on": "2026-11-01" }),
+        json!({ "title": "Wallet", "type": "cash", "currency": "USD", "opening": "5.00", "opening_on": "2026-11-01" }),
         "wallet",
     );
     added(
         &handle,
         "txn.add",
-        json!({ "account_id": wallet, "posted_on": "2026-11-24", "amount_minor": -1200, "title": "Tea" }),
+        json!({ "account_id": wallet, "posted_on": "2026-11-24", "amount": "12.00", "flow": "out", "title": "Tea" }),
         "tea",
     );
     let page = format!("money/account/{wallet}");
@@ -171,6 +171,141 @@ fn a_new_account_takes_the_phones_currency_until_another_is_chosen() {
     let shown = text(&back);
     assert!(shown.contains("EUR · Euro"), "{shown}");
     assert!(shown.contains("Wallet"), "{shown}");
+}
+
+#[test]
+fn the_first_account_preserves_the_amount_entered_in_the_phones_currency() {
+    for (entered, exact) in [("45", true), ("45.50", false)] {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let handle = phone(dir.path(), "money-first-change");
+        let new = opened_in(&handle, "money/new", "USD");
+        assert!(text(&new).contains("Check the currency (USD)"));
+        change_text(&handle, new.instance, "field/amount", entered);
+        let account = first(tap(&handle, new.instance, "field/add_account"));
+        change_text(&handle, account.instance, "field/title", "Cash");
+        change_option(&handle, account.instance, "field/type", "cash");
+        let list = first(tap(&handle, account.instance, "field/currency"));
+        let account = shown_at(
+            &tap(&handle, list.instance, "currency/JPY"),
+            "money/account/new",
+        );
+        let returned = shown_at(&tap(&handle, account.instance, "form/save"), "money/new");
+        let shown = text(&returned);
+        if exact {
+            assert!(
+                shown.contains("minor=45 ") && !shown.contains("save_disabled"),
+                "{shown}"
+            );
+        } else {
+            assert!(
+                shown.contains("save_disabled") && shown.contains("45.50"),
+                "{shown}"
+            );
+        }
+        tap(&handle, returned.instance, "form/save");
+        let saved = reader(&handle)
+            .run(
+                &centraid_domain::apps::money::TXN_ACTIVITY,
+                &centraid_domain::read::Args::new(),
+            )
+            .expect("ledger")
+            .rows;
+        if exact {
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].amount_minor, -45);
+        } else {
+            assert!(saved.is_empty());
+        }
+    }
+}
+
+#[test]
+fn inexact_and_oversized_amounts_survive_restart_and_switching_back_to_their_account() {
+    for (from, to, typed, expected) in [
+        ("INR", "JPY", "45.50", "minor=4550 "),
+        (
+            "JPY",
+            "INR",
+            "9223372036854775807",
+            "minor=9223372036854775807 ",
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let handle = phone(dir.path(), "money-change-draft");
+        let create = |currency: &str| {
+            added(
+                &handle,
+                "account.add",
+                json!({ "title": currency, "type": "cash", "currency": currency }),
+                currency,
+            )
+        };
+        let (original, other) = (create(from), create(to));
+        let form = open(&handle, "money/new", false).instance;
+        change_option(&handle, form, "field/account/choice", &original);
+        change_text(&handle, form, "field/amount", typed);
+        change_option(&handle, form, "field/account/choice", &other);
+        change_text(&handle, form, "field/title", "Bus");
+        drop(handle);
+        let handle = super::room_support::restarted(dir.path(), "money-change-restart");
+        let restored = open(&handle, "money/new", false);
+        let shown = text(&restored);
+        assert!(
+            shown.contains("save_disabled") && shown.contains(typed) && shown.contains("Bus"),
+            "{shown}"
+        );
+        let fixed = text(&first(change_option(
+            &handle,
+            restored.instance,
+            "field/account/choice",
+            &original,
+        )));
+        assert!(
+            fixed.contains(expected) && !fixed.contains("save_disabled"),
+            "{fixed}"
+        );
+    }
+}
+
+#[test]
+fn moving_a_transaction_between_currencies_keeps_the_entered_amount_and_its_parts() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-change-splits");
+    let cash = account(&handle, "Cash");
+    let yen = added(
+        &handle,
+        "account.add",
+        json!({ "title": "Yen", "type": "cash", "currency": "JPY" }),
+        "yen",
+    );
+    let bus = added(&handle, "category.add", json!({ "title": "Bus" }), "bus");
+    let tea = added(&handle, "category.add", json!({ "title": "Tea" }), "tea");
+    let txn = added(
+        &handle,
+        "txn.add",
+        json!({"account_id": cash, "posted_on": "2026-11-24", "amount": "11.00", "flow": "out", "splits": [
+            {"category_id": bus, "amount": "6.00", "flow": "out"},
+            {"category_id": tea, "amount": "5.00", "flow": "out"},
+        ]}),
+        "trip",
+    );
+    for (id, parts) in [(&yen, [-6, -5]), (&cash, [-600, -500])] {
+        let form = open(&handle, &format!("money/txn/{txn}/edit"), false).instance;
+        change_option(&handle, form, "field/account/choice", id);
+        tap(&handle, form, "form/save");
+        let mut amounts = reader(&handle)
+            .run(
+                &centraid_domain::apps::money::TXN_SPLITS,
+                &centraid_domain::read::Args::new().text("txn", &txn),
+            )
+            .expect("splits")
+            .rows
+            .into_iter()
+            .map(|row| row.amount_minor)
+            .collect::<Vec<_>>();
+        amounts.sort_unstable();
+        assert_eq!(amounts, parts);
+    }
 }
 
 #[test]
@@ -243,7 +378,7 @@ fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
                 &handle,
                 "txn.add",
                 json!({
-                    "account_id": id, "posted_on": format!("2026-11-2{day}"), "amount_minor": -18_800,
+                    "account_id": id, "posted_on": format!("2026-11-2{day}"), "amount": "188.00", "flow": "out",
                     "title": "Food", "category_id": groceries,
                 }),
                 &format!("{title}-{day}"),
@@ -254,7 +389,7 @@ fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
         command(
             &handle,
             "budget.set",
-            json!({ "category_id": groceries, "month": "2026-11", "currency": currency, "amount_minor": amount }),
+            json!({ "category_id": groceries, "month": "2026-11", "currency": currency, "amount": centraid_vault::commands::money::decimal(amount, currency)}),
             &format!("budget-{currency}"),
         );
     }
@@ -308,7 +443,7 @@ fn two_sides_of_a_transfer_are_linked_by_hand_and_leave_spending() {
         added(
             &handle,
             "txn.add",
-            json!({ "account_id": account, "posted_on": day, "amount_minor": amount, "title": title }),
+            json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount), "title": title }),
             title,
         )
     };

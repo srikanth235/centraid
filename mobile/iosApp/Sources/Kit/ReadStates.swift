@@ -358,21 +358,12 @@ struct EmptyStateView: View {
             if let actionSlot {
                 actionSlot
             } else if !empty.actionLabel.isEmpty, let onAction {
-                Group {
-                    if quietAction {
-                        Button(action: onAction) {
-                            Text(empty.actionLabel)
-                                .kitType(.key)
-                                .foregroundStyle(Surface.ink)
-                                .padding(.horizontal, 20)
-                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                                .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        KitPillButton(label: empty.actionLabel, iconKey: actionIconKey, action: onAction)
-                    }
-                }
+                KitPillButton(
+                    label: empty.actionLabel,
+                    iconKey: quietAction ? "" : actionIconKey,
+                    quiet: quietAction,
+                    action: onAction
+                )
                 .accessibilityIdentifier(actionIdentifier)
                 .padding(.top, 16)
             }

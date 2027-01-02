@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import XCTest
 import os
 
@@ -6,6 +7,32 @@ import os
 
 @MainActor
 final class NotificationHandoffTests: XCTestCase {
+    func testOnlyNotificationSettingsPreferTheDedicatedPageAndFallBackIfUnavailable() async {
+        var destinations: [String] = []
+        let direct = await ScreenStore.openSettings(for: "notifications") { url in
+            destinations.append(url.absoluteString)
+            return true
+        }
+        XCTAssertTrue(direct)
+        XCTAssertEqual(destinations, [UIApplication.openNotificationSettingsURLString])
+
+        destinations.removeAll()
+        let fallback = await ScreenStore.openSettings(for: "notifications") { url in
+            destinations.append(url.absoluteString)
+            return destinations.count == 2
+        }
+        XCTAssertTrue(fallback)
+        XCTAssertEqual(destinations, [UIApplication.openNotificationSettingsURLString, UIApplication.openSettingsURLString])
+
+        destinations.removeAll()
+        let contacts = await ScreenStore.openSettings(for: "contacts") { url in
+            destinations.append(url.absoluteString)
+            return false
+        }
+        XCTAssertFalse(contacts)
+        XCTAssertEqual(destinations, [UIApplication.openSettingsURLString])
+    }
+
     func testBackgroundResponseCompletesOnceOnMainAfterSuspendingAnswer() async {
         let started = expectation(description: "Notification answer suspended")
         let events = OSAllocatedUnfairLock(initialState: [String]())

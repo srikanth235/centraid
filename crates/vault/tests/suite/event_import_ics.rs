@@ -15,14 +15,14 @@ fn event(uid: &str, title: &str, description: &str) -> Value {
     })
 }
 
-fn file(events: Vec<Value>, calendar_id: Option<&str>) -> Value {
+fn file(events: Vec<Value>, parent_id: Option<&str>) -> Value {
     let mut input = json!({
         "events": events,
         "arrived_label": "calendar.ics",
         "arrived_via": "ics"
     });
-    if let Some(calendar_id) = calendar_id {
-        input["calendar_id"] = json!(calendar_id);
+    if let Some(parent_id) = parent_id {
+        input["parent_id"] = json!(parent_id);
     }
     input
 }
@@ -37,10 +37,7 @@ fn event_id(world: &World, title: &str) -> String {
 #[test]
 fn import_is_atomic_has_no_source_and_uid_retries_do_not_update_arrivals() {
     let w = World::new("ics-batch");
-    let selected = w.ok(
-        "container.create",
-        json!({"kind":"calendar","title":"Work"}),
-    )["id"]
+    let selected = w.ok("container.add", json!({"kind":"calendar","title":"Work"}))["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -144,15 +141,12 @@ fn import_is_atomic_has_no_source_and_uid_retries_do_not_update_arrivals() {
 #[test]
 fn uid_retry_does_not_overwrite_member_edits_or_move_the_event_home() {
     let w = World::new("ics-member-edit");
-    let selected = w.ok(
-        "container.create",
-        json!({"kind":"calendar","title":"Work"}),
-    )["id"]
+    let selected = w.ok("container.add", json!({"kind":"calendar","title":"Work"}))["id"]
         .as_str()
         .unwrap()
         .to_owned();
     let moved_home = w.ok(
-        "container.create",
+        "container.add",
         json!({"kind":"calendar","title":"Personal"}),
     )["id"]
         .as_str()
@@ -167,7 +161,7 @@ fn uid_retry_does_not_overwrite_member_edits_or_move_the_event_home() {
     );
     let id = event_id(&w, "Planning");
     w.ok("entity.retitle", json!({"id":id,"title":"My Planning"}));
-    w.ok("entity.move", json!({"id":id,"parent":moved_home}));
+    w.ok("entity.move", json!({"id":id,"parent_id":moved_home}));
     let retry = w.ok(
         "event.import_ics",
         file(
@@ -216,4 +210,27 @@ fn import_defaults_to_vault_calendar_and_does_not_recreate_a_trashed_arrival() {
             .is_some(),
         "retry does not resurrect a member-trashed event"
     );
+}
+
+#[test]
+fn a_partial_calendar_preview_and_import_agree_and_only_valid_events_get_keys() {
+    let world = World::new("ics-share-partial");
+    let good = event("weekly-a", "Weekly Planning", "");
+    let mut missing = event("weekly-b", "Visit", "");
+    missing.as_object_mut().unwrap().remove("uid");
+    let reviewed = file(vec![good, missing], None);
+    let mut preview = reviewed.clone();
+    preview["dry_run"] = json!(true);
+    let before = world.one::<i64>("SELECT writes FROM vault", &[]);
+    let planned = world.ok("event.import_ics", preview);
+    assert_eq!(planned["readable"], json!([1]));
+    assert_eq!(world.one::<i64>("SELECT writes FROM vault", &[]), before);
+    let accepted = world.ok("event.import_ics", reviewed.clone());
+    assert_eq!(accepted["imported"], 1);
+    assert_eq!(accepted["skipped"], 1);
+    assert_eq!(accepted["skip_reasons"][0]["reason"], "missing_uid");
+    let id = event_id(&world, "Weekly Planning");
+    let retry = world.ok("event.import_ics", reviewed);
+    assert_eq!(retry["imported"], 0);
+    assert_eq!(event_id(&world, "Weekly Planning"), id);
 }

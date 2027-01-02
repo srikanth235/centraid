@@ -49,7 +49,7 @@ fn seeded(dir: &std::path::Path, clock: Arc<FixedClock>) -> Handle {
         &handle,
         "locker.add_item",
         json!({
-            "item_id": ITEM, "type": "login", "title": "Bank",
+            "id": ITEM, "type": "login", "title": "Bank",
             "fields": [{
                 "field_id": field, "field_key": "password", "label": "Password",
                 "kind": "sealed", "value": ciphertext, "key_id": key_id
@@ -101,7 +101,7 @@ fn a_locked_locker_seals_reveals_and_compares_nothing() {
         &handle,
         "locker.set_field",
         json!({
-            "item_id": ITEM, "field_id": field, "field_key": "password", "label": "Password",
+            "id": ITEM, "field_id": field, "field_key": "password", "label": "Password",
             "kind": "sealed", "changed": true, "value": "plaintext", "key_id": key_id
         }),
         "plaintext-write",
@@ -177,7 +177,7 @@ fn a_one_time_code_seed_never_leaves_through_the_reveal_path() {
         &handle,
         "locker.add_item",
         json!({
-            "item_id": OTP_ITEM, "type": "login", "title": "Mail",
+            "id": OTP_ITEM, "type": "login", "title": "Mail",
             "fields": [{
                 "field_id": OTP_FIELD, "label": "One-time code", "kind": "otp",
                 "value": ciphertext, "key_id": key_id

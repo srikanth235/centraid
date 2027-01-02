@@ -1,5 +1,12 @@
 //! Health: workouts and readings.
 
+pub mod cycle;
+pub mod food;
+pub mod gym;
+pub mod medicine;
+pub mod water;
+
+use centraid_vault::commands::measurement::{MeasurementState, STATE_SQL};
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
@@ -13,18 +20,22 @@ pub struct DayTotalRow {
     pub metric: String,
     pub value: f64,
     pub origin_id: Option<String>,
-    pub stated: Option<f64>,
+    pub stated_value: Option<f64>,
     pub unit: String,
 }
 
 impl DayTotalRow {
+    pub fn follows_source(&self) -> bool {
+        self.stated_value == Some(self.value)
+    }
+
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             day: row.get("day")?,
             metric: row.get("metric")?,
             value: row.get("value")?,
             origin_id: opt_id(row, "origin_id")?,
-            stated: row.get("stated")?,
+            stated_value: row.get("stated_value")?,
             unit: row.get("unit")?,
         })
     }
@@ -80,7 +91,7 @@ pub struct WorkoutSummary {
     pub id: String,
     pub title: String,
     pub type_id: String,
-    pub type_title: String,
+    pub kind: String,
     pub starts: String,
     pub ends: Option<String>,
     pub offset_min: Option<i64>,
@@ -98,7 +109,7 @@ impl WorkoutSummary {
             id: id(row, "id")?,
             title: row.get("title")?,
             type_id: id(row, "type_id")?,
-            type_title: row.get("type_title")?,
+            kind: row.get("kind")?,
             starts: instant(row, "starts")?,
             ends: opt_instant(row, "ends")?,
             offset_min: row.get("offset_min")?,
@@ -117,6 +128,7 @@ pub struct WorkoutDetail {
     pub id: String,
     pub title: String,
     pub type_id: String,
+    pub kind: String,
     pub starts: String,
     pub ends: Option<String>,
     pub offset_min: Option<i64>,
@@ -140,6 +152,7 @@ impl WorkoutDetail {
             id: id(row, "id")?,
             title: row.get("title")?,
             type_id: id(row, "type_id")?,
+            kind: row.get("kind")?,
             starts: instant(row, "starts")?,
             ends: opt_instant(row, "ends")?,
             offset_min: row.get("offset_min")?,
@@ -267,7 +280,7 @@ pub const DAY_TOTALS: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.day_totals",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value, hm.unit \
               FROM measurement m JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.person_id = :person AND m.day = :day \
               ORDER BY m.metric ASC LIMIT 21",
@@ -284,7 +297,7 @@ pub const METRIC_TREND: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.metric_trend",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value, hm.unit \
               FROM measurement m INDEXED BY measurement_by_metric \
               JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.metric = :metric AND m.person_id = :person \
@@ -309,13 +322,16 @@ pub const METRIC_TREND: Read<DayTotalRow> = read(
 pub struct MetricSpan {
     pub total: f64,
     pub days: i64,
+    /// At least one day's figure depends on the store.
+    pub includes_store: bool,
 }
 
 pub const METRIC_SPAN: Read<MetricSpan> = read(
     ReadDecl {
         name: "health.metric_span",
         shape: Shape::Aggregate,
-        sql: "SELECT coalesce(sum(m.value), 0.0) AS total, count(*) AS days \
+        sql: "SELECT coalesce(sum(m.value), 0.0) AS total, count(*) AS days, \
+                     coalesce(max(m.value = m.stated_value), 0) AS includes_store \
               FROM measurement m INDEXED BY measurement_by_metric \
               WHERE m.metric = :metric AND m.person_id = :person \
                 AND m.day >= :from_day AND m.day <= :to_day",
@@ -334,7 +350,55 @@ pub const METRIC_SPAN: Read<MetricSpan> = read(
         Ok(MetricSpan {
             total: row.get("total")?,
             days: row.get("days")?,
+            includes_store: row.get("includes_store")?,
         })
+    },
+);
+
+/// One metric over the twelve months up to `to_day`'s, the newest first: each month's sum and how
+/// many days it has.
+pub type MetricMonths = [(f64, i64); 12];
+
+macro_rules! metric_months {
+    ($($back:literal),+) => {
+        concat!($(
+            ", SUM(m.value) FILTER (WHERE m.day >= date(:to_day,'start of month','-", $back,
+            " months') AND m.day < date(:to_day,'start of month','-", $back,
+            " months','+1 month')), COUNT(*) FILTER (WHERE m.day >= date(:to_day,'start of month','-",
+            $back, " months') AND m.day < date(:to_day,'start of month','-", $back,
+            " months','+1 month'))"
+        ),+)
+    };
+}
+
+pub const METRIC_MONTHS: Read<MetricMonths> = read(
+    ReadDecl {
+        name: "health.metric_months",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT COUNT(*)",
+            metric_months!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
+            " FROM measurement m INDEXED BY measurement_by_metric \
+              WHERE m.metric = :metric AND m.person_id = :person \
+                AND m.day >= date(:to_day,'start of month','-11 months') AND m.day <= :to_day"
+        ),
+        params: &[
+            param("metric", ParamTy::Text),
+            param("person", ParamTy::Id),
+            param("to_day", ParamTy::Day),
+        ],
+        reads: &["measurement"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        let mut months = [(0.0, 0); 12];
+        for (back, month) in months.iter_mut().enumerate() {
+            let sum: Option<f64> = row.get(1 + 2 * back)?;
+            *month = (sum.unwrap_or(0.0), row.get(2 + 2 * back)?);
+        }
+        Ok(months)
     },
 );
 
@@ -342,7 +406,7 @@ pub const WORKOUTS: Read<WorkoutSummary> = read(
     ReadDecl {
         name: "health.workouts",
         shape: Shape::PagedList,
-        sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
+        sql: "SELECT w.id, e.title, w.type_id, te.title AS kind, w.starts, w.ends, w.offset_min, \
                      w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
               FROM activity w INDEXED BY activity_by_start \
               JOIN entity e ON e.id = w.id \
@@ -364,7 +428,7 @@ pub const WORKOUTS_FILTERED: Read<WorkoutSummary> = read(
     ReadDecl {
         name: "health.workouts_filtered",
         shape: Shape::PagedList,
-        sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
+        sql: "SELECT w.id, e.title, w.type_id, te.title AS kind, w.starts, w.ends, w.offset_min, \
                      w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
               FROM activity w INDEXED BY activity_by_start \
               JOIN entity e ON e.id = w.id \
@@ -391,7 +455,7 @@ pub const WORKOUTS_IN_RANGE: Read<WorkoutSummary> = read(
     ReadDecl {
         name: "health.workouts_in_range",
         shape: Shape::PagedList,
-        sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
+        sql: "SELECT w.id, e.title, w.type_id, te.title AS kind, w.starts, w.ends, w.offset_min, \
                      w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
               FROM activity w INDEXED BY activity_by_start \
               JOIN entity e ON e.id = w.id \
@@ -415,7 +479,7 @@ pub const WORKOUT_BY_ID: Read<WorkoutDetail> = read(
     ReadDecl {
         name: "health.workout_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT activity.id, entity.title, activity.type_id, activity.starts, activity.ends, activity.offset_min, \
+        sql: "SELECT activity.id, entity.title, activity.type_id, (SELECT title FROM entity WHERE id = activity.type_id) AS kind, activity.starts, activity.ends, activity.offset_min, \
                      activity.place_id, activity.recorded_by, activity.moving_s, activity.distance_m, \
                      activity.energy_kcal, activity.heart_bpm, activity.climb_m, activity.notes, \
                      entity.starred_at, entity.arrived_via, entity.arrived_label, entity.updated_at \
@@ -435,7 +499,7 @@ pub const WORKOUT_NAMING: Read<WorkoutNaming> = read(
     ReadDecl {
         name: "health.workout_naming",
         shape: Shape::ByKey,
-        sql: "SELECT entity.title AS title, activity.type_id AS type_id, activity.starts AS starts, \
+        sql: "SELECT entity.title AS title, (SELECT title FROM entity WHERE id = activity.type_id) AS kind, activity.starts AS starts, \
                      activity.offset_min AS offset_min \
               FROM activity JOIN entity ON entity.id = activity.id \
               WHERE activity.kind = 'workout' AND activity.id = :id",
@@ -451,7 +515,7 @@ pub const WORKOUT_NAMING: Read<WorkoutNaming> = read(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkoutNaming {
     pub title: String,
-    pub type_id: String,
+    pub kind: String,
     pub starts: String,
     pub offset_min: Option<i64>,
 }
@@ -460,7 +524,7 @@ impl WorkoutNaming {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             title: row.get("title")?,
-            type_id: id(row, "type_id")?,
+            kind: row.get("kind")?,
             starts: instant(row, "starts")?,
             offset_min: row.get("offset_min")?,
         })
@@ -553,12 +617,13 @@ pub const READING_BY_ID: Read<ReadingDetail> = read(
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrashedHealth {
     pub id: String,
+    pub entity_kind: String,
     pub title: String,
     pub metric: Option<String>,
     pub value: Option<f64>,
     pub value2: Option<f64>,
     pub unit: Option<String>,
-    pub workout_kind: Option<String>,
+    pub kind: Option<String>,
     pub starts: Option<String>,
     pub offset_min: Option<i64>,
     pub deleted_at: String,
@@ -569,12 +634,13 @@ impl TrashedHealth {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
+            entity_kind: row.get("entity_kind")?,
             title: row.get("title")?,
             metric: row.get("metric")?,
             value: row.get("value")?,
             value2: row.get("value2")?,
             unit: row.get("unit")?,
-            workout_kind: row.get("workout_kind")?,
+            kind: row.get("kind")?,
             starts: opt_instant(row, "starts")?,
             offset_min: row.get("offset_min")?,
             deleted_at: instant(row, "deleted_at")?,
@@ -588,16 +654,17 @@ pub const TRASH_NAMES: Read<TrashedHealth> = read(
     ReadDecl {
         name: "health.trash_names",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
+        sql: "SELECT e.id, e.kind AS entity_kind, coalesce(c.day, e.title) AS title, r.metric, r.value, r.value2, m.unit, k.title AS kind, \
                      a.starts, a.offset_min, e.deleted_at, e.n \
               FROM entity e INDEXED BY entity_trashed \
               LEFT JOIN reading r ON r.id = e.id LEFT JOIN health_metric m ON m.code = r.metric \
+              LEFT JOIN cycle_day c INDEXED BY sqlite_autoindex_cycle_day_1 ON c.id = e.id \
               LEFT JOIN activity a ON a.id = e.id LEFT JOIN entity k ON k.id = a.type_id \
               WHERE e.deleted_at IS NOT NULL AND e.trashed_by IS NULL \
-                AND e.kind IN ('reading', 'workout') AND (e.deleted_at, e.n) < (:a, :b) \
+                AND e.kind IN ('reading', 'food_entry', 'cycle_day', 'medicine', 'workout') AND (e.deleted_at, e.n) < (:a, :b) \
               ORDER BY e.deleted_at DESC, e.n DESC LIMIT :n",
         params: &[],
-        reads: &["reading", "health_metric", "activity"],
+        reads: &["reading", "health_metric", "activity", "cycle_day"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("deleted_at", "a"), desc_int("n", "b")],
@@ -609,14 +676,15 @@ pub const TRASHED_NAME: Read<TrashedHealth> = read(
     ReadDecl {
         name: "health.trashed_name",
         shape: Shape::BoundedChild,
-        sql: "SELECT e.id, e.title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
+        sql: "SELECT e.id, e.kind AS entity_kind, coalesce(c.day, e.title) AS title, r.metric, r.value, r.value2, m.unit, k.title AS kind, \
                      a.starts, a.offset_min, e.deleted_at, e.n \
               FROM entity e \
               LEFT JOIN reading r ON r.id = e.id LEFT JOIN health_metric m ON m.code = r.metric \
+              LEFT JOIN cycle_day c INDEXED BY sqlite_autoindex_cycle_day_1 ON c.id = e.id \
               LEFT JOIN activity a ON a.id = e.id LEFT JOIN entity k ON k.id = a.type_id \
               WHERE e.id = :id AND +e.deleted_at IS NOT NULL ORDER BY e.n LIMIT 2",
         params: &[param("id", ParamTy::Id)],
-        reads: &["reading", "health_metric", "activity"],
+        reads: &["reading", "health_metric", "activity", "cycle_day"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -662,34 +730,16 @@ pub const WORKOUT_KIND_USE: Read<WorkoutKindUse> = read(
     WorkoutKindUse::of,
 );
 
-pub const TRASH: Read<Trashed> = trash!("health.trash", "'workout', 'reading'");
-
-/// One day's figure of one metric as an assistant preview keeps it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MeasurementState {
-    pub value: Option<f64>,
-    pub manual_value: Option<f64>,
-    pub stated_value: Option<f64>,
-    pub origin_id: Option<String>,
-}
-
-impl MeasurementState {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            value: row.get("value")?,
-            manual_value: row.get("manual_value")?,
-            stated_value: row.get("stated_value")?,
-            origin_id: opt_id(row, "origin_id")?,
-        })
-    }
-}
+pub const TRASH: Read<Trashed> = trash!(
+    "health.trash",
+    "'workout', 'food_entry', 'cycle_day', 'medicine', 'reading'"
+);
 
 pub const MEASUREMENT_STATE: Read<MeasurementState> = read(
     ReadDecl {
         name: "health.measurement_state",
         shape: Shape::ByKey,
-        sql: "SELECT value, manual_value, stated_value, origin_id FROM measurement \
-              WHERE person_id = :person AND day = :day AND metric = :metric",
+        sql: STATE_SQL,
         params: &[
             param("person", ParamTy::Id),
             param("day", ParamTy::Day),
@@ -721,8 +771,8 @@ pub const STATED_SOURCE: Read<StatedSource> = read(
     ReadDecl {
         name: "health.stated_source",
         shape: Shape::ByKey,
-        sql: "SELECT coalesce((SELECT label FROM origin WHERE id = measurement.origin_id), \
-                              'the health store') AS label \
+        sql: "SELECT coalesce((SELECT nullif(label, ref) FROM origin WHERE id = measurement.origin_id), \
+                              'Health') AS label \
               FROM measurement \
               WHERE person_id = :person AND day = :day AND metric = :metric \
                 AND stated_value IS NOT NULL",
@@ -745,6 +795,21 @@ pub const READS: &[ReadDecl] = &[
     DAY_TOTALS.decl,
     METRIC_TREND.decl,
     METRIC_SPAN.decl,
+    METRIC_MONTHS.decl,
+    medicine::DAY.decl,
+    medicine::MEDICINE.decl,
+    cycle::DAYS.decl,
+    cycle::PERIODS.decl,
+    water::DAY.decl,
+    water::WEEK.decl,
+    water::SIZES.decl,
+    food::DAY.decl,
+    food::MEALS.decl,
+    food::ENTRY.decl,
+    food::HISTORY.decl,
+    gym::SESSION.decl,
+    gym::RUNNING.decl,
+    gym::USED.decl,
     WORKOUTS.decl,
     WORKOUTS_FILTERED.decl,
     WORKOUTS_IN_RANGE.decl,
@@ -763,7 +828,7 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "workout",
+        centraid_vault::model::Kind::Workout,
         "health",
         "workout",
         "workouts",
@@ -784,7 +849,31 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "reading",
+        centraid_vault::model::Kind::Medicine,
+        "health",
+        "medicine",
+        "medicines",
+        Trash::Listed("health.trash"),
+    )
+    .exports(Export::Within("workout")),
+    KindDecl::new(
+        centraid_vault::model::Kind::CycleDay,
+        "health",
+        "cycle day",
+        "cycle days",
+        Trash::Listed("health.trash"),
+    )
+    .exports(Export::Within("workout")),
+    KindDecl::new(
+        centraid_vault::model::Kind::FoodEntry,
+        "health",
+        "food entry",
+        "food entries",
+        Trash::Listed("health.trash"),
+    )
+    .exports(Export::Within("workout")),
+    KindDecl::new(
+        centraid_vault::model::Kind::Reading,
         "health",
         "reading",
         "readings",
@@ -793,13 +882,12 @@ pub const KINDS: &[KindDecl] = &[
     .footers(&[Footer::Origin, Footer::Says])
     .exports(Export::Within("workout")),
     KindDecl::new(
-        "workout_kind",
+        centraid_vault::model::Kind::WorkoutKind,
         "health",
         "workout type",
         "workout types",
         Trash::Purged("a type is purged outright; no workout can sit on one that is gone"),
-    )
-    .sits_in(&["workout_kind"]),
+    ),
 ];
 
 #[cfg(test)]

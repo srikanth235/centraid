@@ -1540,6 +1540,7 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
 
     // THE REQUEST'S OWN REFUSALS: a hash that is not 32 bytes.
     let door = wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+        paint_marks: false,
         content_hash: vec![0xAB; 3],
     });
     let (code, bytes) = call(opened.handle, &envelope(49, door.clone()));

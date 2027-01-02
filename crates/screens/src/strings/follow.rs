@@ -4,13 +4,33 @@
 //! the phone app's own name with the phone's in front, so it is not taken for Centraid's own app.
 
 catalog! {
+    plain location = ("Location", "Location");
+    plain location_connect = ("Connect location", "Connect location");
+    plain location_disconnect = ("Disconnect location", "Disconnect location");
+    plain location_saved = ("Location when saved", "Location when saved");
+    plain location_open = ("Open in Maps", "Open in Maps");
+    plain location_remove = ("Remove location", "Remove location");
+    plain location_remove_sure = ("Remove this location?", "Remove this location?");
+    plain location_gone = ("Location removed", "Location removed");
+    plain location_accuracy = ("Approximate location when you saved this item.", "Approximate location when you saved this item.");
+    plain location_for = ("Save your approximate location with new notes, scans, photos you take here, expenses, workouts and interactions as you record them.", "Save your approximate location with new notes, scans, photos you take here, expenses, workouts and interactions as you record them.");
+    plain location_scope = ("Only while Centraid is open. If your phone has no location, your item still saves. Imported items and later edits stay as they are.", "Only while Centraid is open. If your phone has no location, your item still saves. Imported items and later edits stay as they are.");
+    plain location_kept = ("Disconnecting leaves saved locations on your items. Remove a location from the item itself.", "Disconnecting leaves saved locations on your items. Remove a location from the item itself.");
+    plain location_disabled = ("Location access is off", "Location access is off");
+    plain location_unavailable = ("Location is off on this phone", "Location is off on this phone");
+    plain location_device = ("Couldn’t save this choice. Try again.", "Couldn’t save this choice. Try again.");
+    plain location_map_error = ("Couldn’t open the map.", "Couldn’t open the map.");
+
     plain connection_details = ("Connection details", "Connection details");
     plain follow_row = ("Connect {store}", "Connect {store}");
+    plain calendar_meta = (
+        "Events load as you browse dates. Changes on your phone come in. Nothing is sent back.",
+        "Events load as you browse dates. Changes on your phone come in. Nothing is sent back."
+    );
     plain follow_meta = (
         "Changes on your phone come in. Nothing is sent back.",
         "Changes on your phone come in. Nothing is sent back."
     );
-    plain connect_meta = ("Brings in {items}. Nothing is sent back.", "Brings in {items}. Nothing is sent back.");
     plain bring_in = ("Bring in {source}.", "Bring in {source}.");
     plain bring_in_folder = ("Bring in a folder.", "Bring in a folder.");
     plain bring_in_body = ("Once connected, new and changed {items} come in. Nothing is sent back.", "Once connected, new and changed {items} come in. Nothing is sent back.");
@@ -28,7 +48,6 @@ catalog! {
     plain held_reminders = ("Reminders", "Reminders");
     plain held_lists = ("Lists", "Lists");
     plain held_workouts = ("Workouts", "Workouts");
-    plain following_meta = ("Changes on your phone come in.", "Changes on your phone come in.");
     plain stop_row = ("Disconnect {store}", "Disconnect {store}");
     plain stopped_status = ("{store} disconnected. What’s here stays.", "{store} disconnected. What’s here stays.");
     plain stop_title = ("Disconnect {store}?", "Disconnect {store}?");
@@ -39,11 +58,11 @@ catalog! {
     plain stop_folder_body = ("Docs stops reading {store} on this phone. The documents already here stay.", "Docs stops reading {store} on this phone. The documents already here stay.");
     plain stop_confirm = ("Disconnect", "Disconnect");
     plain off_row = ("{store} is off", "{store} is off");
+    plain files_off_row = ("Folder access is off", "Folder access is off");
     plain open_settings_row = ("Open Settings", "Open Settings");
     plain unavailable_row = ("{store} isn’t on this phone", "{store} isn’t on this phone");
+    plain files_unavailable_row = ("Can’t read folders right now", "Can’t read folders right now");
     plain restricted_row = ("Your phone doesn’t allow {store}", "Your phone doesn’t allow {store}");
-    plain follow_files_row = ("Choose a folder", "Choose a folder");
-    plain following_files_row = ("Connected folders", "Connected folders");
     plain asking_status = ("Waiting for your phone.", "Waiting for your phone.");
 
     plain doubted_status = (
@@ -56,6 +75,14 @@ catalog! {
     );
 
     plain phone_unchecked = ("Couldn’t check your phone’s contacts for changes.", "Couldn’t check your phone’s contacts for changes.");
+    plain contacts_limited = (
+        "Only selected contacts can update from your phone. Other contacts stay saved here.",
+        "Only selected contacts can update from your phone. Other contacts stay saved here."
+    );
+    plain contacts_incomplete = (
+        "Some contacts couldn’t be checked. Previously saved contacts are still here.",
+        "Some contacts couldn’t be checked. Previously saved contacts are still here."
+    );
 
     plain store_contacts = ("iPhone Contacts", "iPhone Contacts");
     plain store_contacts_android = ("Phone Contacts", "Phone Contacts");

@@ -3,7 +3,7 @@ use serde_json::json;
 use centraid_domain::apps::money as reads;
 use centraid_domain::read::Args;
 
-use super::room_support::{command, first, open, phone, reader, status_of, tap, text};
+use super::room_support::{change_text, command, first, open, phone, reader, status_of, tap, text};
 
 fn seeded_transaction(handle: &centraid_core::Handle) -> String {
     let account = command(
@@ -18,7 +18,7 @@ fn seeded_transaction(handle: &centraid_core::Handle) -> String {
     command(
         handle,
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-24", "amount_minor": -8450, "title": "Market Fresh" }),
+        json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": "Market Fresh" }),
         "add-txn",
     )["id"]
         .as_str()
@@ -33,6 +33,45 @@ fn lines_under<'a>(rendered: &'a str, header: &str) -> Vec<&'a str> {
         .skip(1)
         .take_while(|line| line.starts_with("    "))
         .collect()
+}
+
+#[test]
+fn a_cleared_memo_stays_empty_after_reopening_and_undo_recovers_the_previous_memo() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-clear-memo");
+    let id = seeded_transaction(&handle);
+    let memo = || {
+        reader(&handle)
+            .run(&reads::TXN_BY_ID, &Args::new().text("id", &id))
+            .expect("payment")
+            .rows
+            .remove(0)
+            .memo
+    };
+    let detail = || open(&handle, &format!("money/txn/{id}"), false);
+    let edit = |key: &str, value: &str| {
+        let form = first(tap(&handle, detail().instance, "key/edit"));
+        change_text(&handle, form.instance, key, value);
+        first(tap(&handle, form.instance, "form/save"))
+    };
+    command(
+        &handle,
+        "txn.edit",
+        json!({"id":id,"memo":" Original "}),
+        "memo",
+    );
+    edit("field/title", "Corner shop");
+    assert_eq!(memo().as_deref(), Some(" Original "));
+    edit("field/memo", "Replacement");
+    assert_eq!(memo().as_deref(), Some("Replacement"));
+    let cleared = edit("field/memo", "");
+    assert_eq!(memo(), None);
+    let undo = &status_of(&cleared).expect("undo").action_selector_id;
+    tap(&handle, cleared.instance, undo);
+    assert_eq!(memo().as_deref(), Some("Replacement"));
+    edit("field/memo", "   ");
+    assert_eq!(memo(), None);
+    assert!(!text(&detail()).contains("Replacement"));
 }
 
 #[test]
@@ -91,17 +130,42 @@ fn a_new_transaction_opens_on_the_amount_and_an_edit_does_not() {
 }
 
 #[test]
-fn the_filter_key_opens_the_filters_and_the_more_key_holds_select() {
+fn activity_offers_selection_and_filters_beside_add_and_keeps_row_selection() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-select");
-    seeded_transaction(&handle);
-    let rendered = text(&open(&handle, "money", true));
-
-    for old in ["#filter/select", "#filter/open"] {
+    let txn = seeded_transaction(&handle);
+    let activity = open(&handle, "money", true);
+    let rendered = text(&activity);
+    let header = activity
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("activity header");
+    assert!(header.filter.is_some(), "{rendered}");
+    assert_eq!(header.keys.len(), 1, "{rendered}");
+    assert_eq!(header.keys[0].selector_id, "key/add");
+    let menu = header
+        .filter
+        .as_ref()
+        .and_then(|f| f.menu.as_ref())
+        .expect("selection and filter menu");
+    let items: Vec<_> = menu
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .map(|item| item.selector_id.as_str())
+        .collect();
+    assert_eq!(items, ["filter/select", "filter/open"]);
+    for old in ["#menu/select", "#key/menu"] {
         assert!(!rendered.contains(old), "{rendered}");
     }
     assert!(rendered.contains("show=\"Show 1\""), "{rendered}");
-    assert!(rendered.contains("#menu/select"), "{rendered}");
+    assert!(
+        rendered.contains(&format!("#row/{txn}/menu/select")),
+        "{rendered}"
+    );
+    let selecting = text(&first(tap(&handle, activity.instance, "filter/select")));
+    assert!(selecting.contains("#selection/categorize"), "{selecting}");
     for one_name in ["Uncategorized", "Need a category"] {
         assert!(!rendered.contains(one_name), "{rendered}");
     }
@@ -122,7 +186,7 @@ fn rules_are_listed_with_the_deciding_rule_first_and_counted_from_one() {
         command(
             &handle,
             "rule.add",
-            json!({ "match": mode, "text": words, "category_id": category }),
+            json!({ "match_mode": mode, "match_text": words, "category_id": category }),
             words,
         )["id"]
             .as_str()
@@ -180,7 +244,7 @@ fn spending_and_cash_flow_add_and_cash_flow_follows_the_account_and_month() {
         command(
             &handle,
             "txn.add",
-            json!({ "account_id": account, "posted_on": day, "amount_minor": amount }),
+            json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount)}),
             key,
         );
     }
@@ -227,7 +291,7 @@ fn categorize_asks_first_and_files_the_whole_selection_with_one_undo() {
     let second_txn = command(
         &handle,
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-23", "amount_minor": -300, "title": "Coffee" }),
+        json!({ "account_id": account, "posted_on": "2026-11-23", "amount": "3.00", "flow": "out", "title": "Coffee" }),
         "coffee",
     )["id"]
         .as_str()
@@ -252,7 +316,13 @@ fn categorize_asks_first_and_files_the_whole_selection_with_one_undo() {
     };
 
     let list = open(&handle, "money", true).instance;
-    let selecting = text(&first(tap(&handle, list, "menu/select")));
+    let selected = text(&first(tap(
+        &handle,
+        list,
+        &format!("row/{first_txn}/menu/select"),
+    )));
+    assert!(selected.contains("1 selected"), "{selected}");
+    let selecting = text(&first(tap(&handle, list, &format!("row/{first_txn}"))));
     let key = selecting
         .lines()
         .find(|line| line.contains("#selection/categorize"))

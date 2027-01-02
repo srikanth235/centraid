@@ -293,6 +293,41 @@ fn home_scopes_app_nouns_with_literal_fallback_and_groups_older_apps() {
 }
 
 #[test]
+fn a_rare_whole_word_is_not_replaced_by_a_similar_prefix_of_a_common_title() {
+    let f = Fixture::new();
+    let willow = f.note("Willowfield Hill", "");
+    for place in ["Tree", "Aqua", "Bell", "Lane"] {
+        f.note(&format!("Willowfield {place}"), "");
+    }
+    let river = f.note("River Hill", "");
+    f.note("River Willowfield", "");
+    for (query, id) in [
+        ("Willowfield Hill", &willow),
+        ("River Hill", &river),
+        ("notes River Hill", &river),
+        ("WILLOWFIELD HÍLL", &willow),
+    ] {
+        let batch = f.home(query);
+        assert_eq!(batch.corrected, "", "{query}");
+        assert_eq!(batch.page.rows.len(), 1, "{query}");
+        assert_eq!(&batch.page.rows[0].id, id, "{query}");
+    }
+}
+
+#[test]
+fn a_rare_whole_word_is_not_expanded_to_a_common_word_containing_it() {
+    let f = Fixture::new();
+    let screen = f.note("Desk screen", "");
+    for title in ["Desk supplies", "Travel supplies"] {
+        f.note(title, "sunscreen");
+    }
+    let batch = f.home("Desk screen");
+    assert_eq!(batch.corrected, "");
+    assert_eq!(batch.page.rows.len(), 1);
+    assert_eq!(batch.page.rows[0].id, screen);
+}
+
+#[test]
 fn corrected_home_groups_rank_literal_hits_first_and_share_each_apps_slots() {
     let f = Fixture::new();
     let literal = f.note("Satrun", "Travel");
@@ -1116,4 +1151,35 @@ fn background_worker_reads_a_protected_vault_and_its_index() {
         panic!("worker did not return its batch")
     };
     assert!(result.unwrap().page.rows.iter().any(|t| t.id == id));
+}
+
+#[test]
+fn only_the_link_picker_searches_live_note_text() {
+    let f = Fixture::new();
+    let id = f.note("Ruby Journal", "DeepQuartz");
+    let other = f.note("Ruby Journal", "Café");
+    let links = |query: &str| f.search(&SearchRequest::link_picker(query, 20));
+    for query in ["R", "Ruby Jour", "Jour"] {
+        assert_eq!(links(query).len(), 2);
+    }
+    for query in ["DeepQuartz", "deepqu", "Ruby DeepQuartz", "quartz"] {
+        let found = links(query);
+        assert_eq!(found.len(), 1, "{query}");
+        assert_eq!(found[0].id, id);
+        assert!(f.search(&SearchRequest::mentions(query, 8)).is_empty());
+    }
+    assert_eq!(links("cafe")[0].id, other);
+    f.edit(&id, "Turquoise");
+    assert!(links("DeepQuartz").is_empty());
+    assert_eq!(links("turq")[0].id, id);
+    Connection::open(f.vault.path())
+        .expect("writer")
+        .execute(
+            "INSERT INTO search_owed(n) SELECT n FROM entity WHERE id=?1",
+            [centraid_vault::id::parse_id_bytes(&id).expect("note id")],
+        )
+        .expect("pending");
+    for query in ["", "R", "Ruby", "turq"] {
+        assert!(links(query).iter().all(|row| row.id != id));
+    }
 }

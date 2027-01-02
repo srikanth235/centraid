@@ -809,6 +809,78 @@ fn the_pass_collects_what_it_released_after_its_last_batch_in_pieces() {
 }
 
 #[test]
+fn a_fresh_pass_finishes_an_interrupted_collection_without_another_due_record() {
+    let w = World::new();
+    let (id, _) = w.document("Expired", "gone");
+    let (_, live) = w.document("Kept", "keep");
+    // Unclaimed originals exceed one bounded collection. The first pass answers "more",
+    // but a cold launch has lost that progress and starts at the beginning.
+    let stale: Vec<_> = (0..301).map(|i| w.put(&format!("orphan {i}"))).collect();
+    w.ok("entity.trash", json!({ "id": id }));
+    w.later(31);
+    let vault = &w.scratch.vault;
+    let first = vault.empty_overdue_trash(&w.registry, 3).unwrap();
+    assert_eq!(first.purged, 1);
+    assert!(first.more && first.collecting);
+    assert!(stale.iter().any(|hash| w.on_disk(hash)));
+
+    let resumed = vault.empty_overdue_trash(&w.registry, 3).unwrap();
+    assert_eq!(resumed.purged, 0);
+    assert!(!resumed.more);
+    assert!(
+        stale
+            .iter()
+            .all(|hash| !w.on_disk(hash) && !w.has_row(hash))
+    );
+    assert!(w.has_row(&live) && w.on_disk(&live));
+}
+
+#[test]
+fn restoring_the_last_due_row_keeps_its_bytes_but_releases_the_previous_batch() {
+    let w = World::new();
+    let (expired, old) = w.document("Expired", "discard this file");
+    let (returned, live) = w.document("Returned", "keep this file");
+    for id in [expired, returned.clone()] {
+        w.ok("entity.trash", json!({ "id": id }));
+    }
+    w.later(31);
+    let vault = &w.scratch.vault;
+    let first = vault.empty_overdue_trash(&w.registry, 1).unwrap();
+    assert_eq!(first.purged, 1);
+    assert!(first.more && !first.collecting);
+    w.ok("entity.restore", json!({ "id": returned }));
+    let last = vault.empty_overdue_trash(&w.registry, 1).unwrap();
+    assert_eq!(last.purged, 0);
+    assert!(!last.more);
+    assert!(!w.has_row(&old) && !w.on_disk(&old));
+    assert!(w.has_row(&live) && w.on_disk(&live));
+}
+
+#[test]
+fn a_new_import_can_stage_the_same_bytes_while_a_deferred_collection_is_pending() {
+    let w = World::new();
+    let (expired, staged) = w.document("Old", "same bytes");
+    let (second, gone) = w.document("Other", "other bytes");
+    for id in [expired, second] {
+        w.ok("entity.trash", json!({ "id": id }));
+    }
+    w.later(31);
+    let vault = &w.scratch.vault;
+    let first = vault.empty_overdue_trash(&w.registry, 1).unwrap();
+    assert_eq!(first.purged, 1);
+    assert_eq!(w.store("same bytes"), staged);
+    let last = vault.empty_overdue_trash(&w.registry, 1).unwrap();
+    assert_eq!(last.purged, 1);
+    assert!(!w.on_disk(&gone));
+    assert!(w.on_disk(&staged));
+    w.ok(
+        "document.add",
+        json!({ "title": "New", "blob": staged, "media_type": "application/pdf", "size": 10 }),
+    );
+    assert!(w.has_row(&staged) && w.on_disk(&staged));
+}
+
+#[test]
 fn collecting_with_a_limit_takes_a_piece_and_says_when_more_is_left() {
     let w = World::new();
     for n in 0..5 {

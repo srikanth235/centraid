@@ -766,8 +766,7 @@ impl ScreenCtx for HandleState {
 
 impl crate::rooms::RoomCtx for HandleState {
     fn now_ms(&self) -> i64 {
-        ScreenCtx::now_ms(self)
-            .unwrap_or_else(|| centraid_vault::Clock::now_ms(&centraid_vault::SystemClock))
+        self.room_now_ms()
     }
 
     fn hour_cycle_12(&self) -> bool {
@@ -865,52 +864,6 @@ impl crate::rooms::RoomCtx for HandleState {
                             }
                         }
                     }
-                    if let Some(passkeys) = item
-                        .get_mut("passkeys")
-                        .and_then(serde_json::Value::as_array_mut)
-                    {
-                        for passkey in passkeys {
-                            let sealed = passkey
-                                .get("private_key")
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::to_owned);
-                            let key_id = passkey
-                                .get("key_id")
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::to_owned);
-                            let passkey_id = passkey
-                                .get("passkey_id")
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::to_owned);
-                            if let (Some(ct), Some(kid), Some(pid)) = (sealed, key_id, passkey_id) {
-                                if kid != expected_key_id {
-                                    return Err(crate::error::CoreError::InvalidRequest {
-                                        detail: "a Locker passkey belongs to a different key"
-                                            .to_owned(),
-                                    });
-                                }
-                                let plaintext =
-                                    centraid_vault::custody::locker_key::decrypt_under_locker_key(
-                                        key.as_bytes(),
-                                        &kid,
-                                        &pid,
-                                        &ct,
-                                    )
-                                    .map_err(|error| {
-                                        crate::error::CoreError::InvalidRequest {
-                                            detail: error.to_string(),
-                                        }
-                                    })?;
-                                if let Some(obj) = passkey.as_object_mut() {
-                                    obj.remove("key_id");
-                                    obj.insert(
-                                        "private_key".to_owned(),
-                                        serde_json::Value::String(plaintext),
-                                    );
-                                }
-                            }
-                        }
-                    }
                 }
             }
             if let Some(passphrase) = input.get("passphrase").and_then(serde_json::Value::as_str) {
@@ -998,6 +951,23 @@ impl crate::rooms::RoomCtx for HandleState {
             return front.device_core_write(key, value);
         }
         HandleState::device_core_write(self, key, value)
+    }
+
+    fn set_creation_place(
+        &self,
+        owner: &str,
+        id: &str,
+        place: Option<centraid_vault::creation_place::CreationPlace>,
+    ) -> Result<bool> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::set_creation_place(&*front, owner, id, place);
+        }
+        if owner.is_empty() || self.device_vault_id() != owner {
+            return Ok(false);
+        }
+        let result = self.with_vault(|vault| Ok(vault.set_creation_place(id, place)?))?;
+        crate::events::ChangeFeed::new(self.events()).committed(&result.tables);
+        Ok(result.value)
     }
 
     fn vault_id(&self) -> String {
@@ -1177,6 +1147,27 @@ impl crate::rooms::RoomCtx for HandleState {
         })
     }
 
+    fn alerting(&self, ids: &[String]) -> Result<Vec<String>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::alerting(&*front, ids);
+        }
+        self.with_vault(|vault| {
+            Ok(vault.read(|connection| centraid_vault::alerts::alerting(connection, ids))?)
+        })
+    }
+
+    fn place_turn(&self, task_id: &str) -> Result<centraid_vault::alerts::places::Turn> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::place_turn(&*front, task_id);
+        }
+        let most = self.screen_place_cap();
+        self.with_vault(|vault| {
+            Ok(vault.read(|connection| {
+                centraid_vault::alerts::places::turn(connection, task_id, most)
+            })?)
+        })
+    }
+
     fn locker_shared_password_items(&self) -> Result<Vec<String>> {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_shared_password_items(&*front);
@@ -1260,6 +1251,14 @@ impl crate::rooms::RoomCtx for HandleState {
             return crate::rooms::RoomCtx::locker_epoch(&*front);
         }
         self.locker_epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn locker_activity(&self) {
+        if let Some(front) = self.foreground_if_shelved() {
+            crate::rooms::RoomCtx::locker_activity(&*front);
+            return;
+        }
+        self.locker_session_live(true);
     }
 
     fn locker_locks_in_ms(&self) -> u64 {
@@ -1549,7 +1548,7 @@ impl crate::rooms::RoomCtx for HandleState {
         let outcome = HandleState::command(
             self,
             "locker.mark_used",
-            &serde_json::json!({ "item_id": item_id }),
+            &serde_json::json!({ "id": item_id }),
             &invoke_key,
         )?;
         if outcome.status != centraid_vault::CommandStatus::Executed {
@@ -1608,6 +1607,73 @@ impl crate::rooms::RoomCtx for HandleState {
             });
         }
         Ok(plaintext)
+    }
+
+    fn painted_pdf(&self, hash: &str) -> Option<String> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return HandleState::painted_pdf(&front, hash);
+        }
+        HandleState::painted_pdf(self, hash)
+    }
+
+    fn pdf_form(&self, id: &str) -> Result<centraid_vault::pdf::Form> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::pdf_form(&*front, id);
+        }
+        let args = centraid_domain::read::Args::new().text("id", id);
+        let rev = self
+            .reader()?
+            .run(&centraid_domain::apps::docs::PDF_FORM, &args)
+            .map_err(|_| CoreError::Unavailable {
+                reason: "The PDF couldn’t be opened.".to_owned(),
+            })?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| CoreError::Refused {
+                sentence: "Open a live PDF in Docs.".to_owned(),
+            })?;
+        self.with_vault(|vault| Ok(vault.pdf_form(id, rev)?))
+    }
+
+    fn pdf_signature(&self) -> Result<centraid_vault::pdf::SavedSignature> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::pdf_signature(&*front);
+        }
+        let key = self.pdf_signature_key()?;
+        let rev = self
+            .reader()?
+            .run(
+                &centraid_domain::apps::docs::PDF_SIGNATURE,
+                &centraid_domain::read::Args::new(),
+            )
+            .map_err(|_| CoreError::Unavailable {
+                reason: "The saved signature couldn’t be opened.".to_owned(),
+            })?
+            .rows
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        self.with_vault(|vault| {
+            let saved = vault.pdf_signature(&key)?;
+            if saved.rev != rev {
+                return Err(CoreError::Refused {
+                    sentence: "The saved signature changed while you were opening it.".to_owned(),
+                });
+            }
+            Ok(saved)
+        })
+    }
+
+    fn seal_pdf_signature(&self, drawing: &centraid_vault::pdf::Drawing) -> Result<String> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::seal_pdf_signature(&*front, drawing);
+        }
+        self.pdf_signature_key()?
+            .seal(drawing)
+            .map_err(|e| CoreError::Refused {
+                sentence: e.to_string(),
+            })
     }
 
     fn live_state(&self, id: &str) -> Result<serde_json::Value> {
@@ -1834,6 +1900,67 @@ impl crate::rooms::RoomCtx for HandleState {
         })
     }
 
+    fn locker_file_sealed(
+        &self,
+        item_id: &str,
+        path: &std::path::Path,
+        name: &str,
+        media_type: &str,
+    ) -> Result<serde_json::Value> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_file_sealed(
+                &*front, item_id, path, name, media_type,
+            );
+        }
+        crate::locker_files::sealed(self, item_id, path, name, media_type)
+    }
+
+    fn locker_file_note(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<crate::locker_files::FileNote> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_file_note(&*front, item_id, field_id);
+        }
+        crate::locker_files::note(self, item_id, field_id)
+    }
+
+    fn locker_file_renamed(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        name: &str,
+    ) -> Result<serde_json::Value> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_file_renamed(&*front, item_id, field_id, name);
+        }
+        crate::locker_files::renamed(self, item_id, field_id, name)
+    }
+
+    fn locker_file_opened(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<crate::locker_files::OpenedFile> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_file_opened(&*front, item_id, field_id);
+        }
+        crate::locker_files::opened(self, item_id, field_id)
+    }
+
+    fn locker_fill(&self) -> Option<crate::locker_fill::Desk> {
+        let front = match self.foreground_if_shelved() {
+            Some(front) => front,
+            None if self.vaults().is_none() => Handle::of(self)?,
+            None => return None,
+        };
+        front
+            .path()
+            .exists()
+            .then(|| crate::locker_fill::Desk::of(front))
+    }
+
     fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)> {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_seal_field(&*front, field_id, plaintext);
@@ -1938,7 +2065,7 @@ impl HandleState {
         true
     }
 
-    fn locker_open_live_field(
+    pub(crate) fn locker_open_live_field(
         &self,
         item_id: &str,
         field_id: &str,
@@ -1976,7 +2103,7 @@ impl HandleState {
             let outcome = HandleState::command(
                 self,
                 "locker.mark_used",
-                &serde_json::json!({ "item_id": item_id }),
+                &serde_json::json!({ "id": item_id }),
                 &invoke_key,
             )?;
             if outcome.status != centraid_vault::CommandStatus::Executed {

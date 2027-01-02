@@ -30,7 +30,7 @@ fn fixture() -> Connection {
         .replace("CREATE INDEX ", "CREATE INDEX ix.")
         .replace("CREATE VIEW ", "CREATE VIEW ix.");
     connection.execute_batch(&ddl).expect("index schema");
-    let tx = connection.transaction().expect("transaction");
+    let tx = connection.transaction().expect("txn");
     {
         let mut entity = tx
             .prepare("INSERT INTO entity VALUES(?1,?2,?3,?4)")

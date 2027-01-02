@@ -69,8 +69,40 @@ def pair_of(rec: dict) -> str:
     return ""
 
 
+def head_of(rec: dict[str, object]) -> str:
+    explicit = rec.get("head")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    raw = rec.get("target_ir")
+    if not isinstance(raw, str):
+        return "OTHER"
+    text = raw.lstrip()
+    for head, prefix in (
+        ("SELECT", "SELECT "),
+        ("do", "do("),
+        ("OPEN", "OPEN("),
+        ("MORE", "MORE("),
+        ("CHAT", "CHAT("),
+        ("CLARIFY", "CLARIFY("),
+        ("UNDO", "UNDO("),
+        ("CANCEL", "CANCEL("),
+        ("EVAL", "EVAL "),
+        ("EVAL", "$1 = "),
+    ):
+        if text.startswith(prefix):
+            return head
+    return "OTHER"
+
+
+def slice_of(rec: dict[str, object]) -> str:
+    raw = rec.get("slice")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return ""
+
+
 def encode(rec: dict) -> dict:
-    """One record to {id, input_ids, labels, weights, pair}; RecordError when it breaks the contract."""
+    """One record to {id, input_ids, labels, weights, pair, slice, head}; RecordError when it breaks the contract."""
     rid = rec.get("id", "?")
     render = rec.get("render")
     if not isinstance(render, dict):
@@ -90,7 +122,15 @@ def encode(rec: dict) -> dict:
     if not any(x > 0.0 for x in weights[1:]):
         raise RecordError("%s: no token carries loss (every weight after the first is 0)" % rid)
     labels = [t if x > 0.0 else IGNORE for t, x in zip(ids, weights)]
-    result = {"id": rid, "input_ids": ids, "labels": labels, "weights": weights, "pair": pair_of(rec)}
+    result = {
+        "id": rid,
+        "input_ids": ids,
+        "labels": labels,
+        "weights": weights,
+        "pair": pair_of(rec),
+        "slice": slice_of(rec),
+        "head": head_of(rec),
+    }
     if rec.get("image_png"):
         result["image_png"] = rec["image_png"]
     if rec.get("image_path"):

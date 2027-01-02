@@ -55,9 +55,14 @@ fn notes_and_home_agree_on_starters_after_saves_and_same_title_creates() {
             .map_or(0, |row| row.count);
         assert_eq!(notes, expected);
         let list = rendered(&open(&handle, "notes"));
-        assert_eq!(
-            list.contains("section #section/starters"),
-            expected == 0,
+        assert!(list.contains("section #section/starters"), "{list}");
+        let examples = list.split_once("section #section/starters").unwrap().1;
+        assert!(
+            examples.contains("Examples · Edit to count as notes"),
+            "{list}"
+        );
+        assert!(
+            examples.contains(centraid_core::starters::NOTES[1].0),
             "{list}"
         );
         assert_eq!(
@@ -81,7 +86,7 @@ fn notes_and_home_agree_on_starters_after_saves_and_same_title_creates() {
     check(0);
     let own = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":title,"body":body}),
         "mine",
     );
@@ -95,6 +100,85 @@ fn notes_and_home_agree_on_starters_after_saves_and_same_title_creates() {
         "edit-body",
     );
     check(1);
+}
+
+#[test]
+fn an_unwritten_checklist_stays_in_the_editor_until_there_are_words() {
+    use centraid_domain::apps::notes;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "checklist-first-open");
+    open(&handle, "notes");
+    for body in ["- [ ] ", "   ", "  - [ ]\r\n\n* [ ] \n+ [ ]"] {
+        let new = push(&handle, "notes/new");
+        let draft = last(send(&handle, &new, note_edit("", body, 1)));
+        let editor = note_editor(&draft);
+        assert_eq!(editor.body, body);
+        assert_eq!(editor.accepted_seq, 1);
+        assert!(editor.focused && editor.autosave.is_none());
+        let list = last(send(&handle, &draft, tap("back")));
+        assert_eq!(list.room.as_ref().unwrap().key, "notes");
+        assert!(read(&handle, &notes::LIST, &Args::new()).is_empty());
+    }
+    let new = push(&handle, "notes/new");
+    let draft = last(send(&handle, &new, note_edit("", "- [ ] ", 1)));
+    let body = "- [ ] **Milk**\n- [x] Oats";
+    let saved = last(send(&handle, &draft, note_edit("", body, 2)));
+    assert_eq!(note_editor(&saved).body, body);
+    let page = rendered(&last(send(&handle, &saved, tap("back"))));
+    assert!(
+        page.contains("\"Milk\"") && page.contains("1 of 2 done"),
+        "{page}"
+    );
+    assert!(!page.contains("- [ ]") && !page.contains("- [x]"), "{page}");
+    drop(handle);
+
+    let handle = super::room_support::restarted(dir.path(), "checklist-reopen");
+    for list in [&notes::LIST, &notes::LIST_BY_TITLE] {
+        let rows = read(&handle, list, &Args::new());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "Milk");
+        assert_eq!(rows[0].head, body);
+    }
+}
+
+#[test]
+fn a_checklist_keeps_checked_items_titles_tags_and_files() {
+    use centraid_domain::apps::notes;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "checklist-content");
+    for (title, body) in [("", "- [x] "), ("Today", "- [ ] "), ("", "- [ ] #food")] {
+        let new = open(&handle, "notes/new");
+        let saved = last(send(&handle, &new, note_edit(title, body, 1)));
+        assert!(note_editor(&saved).autosave.is_some());
+    }
+    let rows = read(&handle, &notes::LIST, &Args::new());
+    assert_eq!(rows.len(), 3);
+    let id = &rows.iter().find(|row| row.title == "Today").unwrap().id;
+    let blob = stage_bytes(&handle, "text/plain", b"Remember the list");
+    command(
+        &handle,
+        "note.asset_add",
+        json!({"id":id,"name":"List.txt","media_type":"text/plain","blob":blob.content_hash}),
+        "file",
+    );
+    command(
+        &handle,
+        "tag.add",
+        json!({"ids":[id],"label":"home"}),
+        "tag",
+    );
+    let key = format!("notes/note/{id}");
+    let note = open(&handle, &key);
+    let saved = last(send(&handle, &note, note_edit("", "- [ ] ", 1)));
+    assert!(note_editor(&saved).autosave.is_some());
+    let reopened = open(&handle, &key);
+    assert_eq!(note_editor(&reopened).title, "");
+    assert_eq!(note_editor(&reopened).body, "- [ ] ");
+    assert!(rendered(&reopened).contains("#home"));
+    assert_eq!(
+        read(&handle, &notes::ASSETS, &Args::new().text("id", id)).len(),
+        1
+    );
 }
 
 #[test]
@@ -250,7 +334,7 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
     let id = "01900000-0000-7000-8000-000000000402";
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": id, "title": "Trip plan", "body_text": "Lisbon, 12 December.", "media_type": "text/plain" }),
         "create-doc",
     );
@@ -475,19 +559,19 @@ fn note_rich_links_distinguish_live_missing_and_trashed_targets() {
     let handle = phone(dir.path(), "rich-target-states");
     let live = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title": "Live plan", "body": "Here", "format": "markdown"}),
         "live",
     );
     let old = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title": "Old plan", "body": "Before", "format": "markdown"}),
         "old",
     );
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title": "Trip", "body": "Read [[Live plan]], [[Old plan]], and [[Unwritten]].\n- [ ] Pack", "format": "markdown"}),
         "trip",
     );
@@ -532,6 +616,38 @@ fn note_rich_links_distinguish_live_missing_and_trashed_targets() {
     send(&handle, &shown, tap(&checkbox.toggle_selector_id));
     let reopened = open(&handle, &route);
     assert!(editor(&reopened).rich.iter().any(|line| line.done));
+}
+
+#[test]
+fn imported_text_opens_with_its_words_and_an_unavailable_body_cannot_replace_the_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "document-text-open");
+    let id = doc_with_bytes(&handle, "Contents.txt", "words");
+    let page = open(&handle, &format!("docs/doc/{id}"));
+    assert!(rendered(&page).contains("Passport"));
+    let edited = last(send(&handle, &page, tap("header/menu/edit")));
+    assert!(rendered(&edited).contains("Charger"));
+
+    for (key, bytes) in [
+        ("legacy", b"Unreadable original".to_vec()),
+        ("long", b"Large file\n".repeat(7000)),
+    ] {
+        let blob = stage_bytes(&handle, "text/plain", &bytes);
+        let mut input = json!({"title":key,"blob":blob.content_hash,"size":blob.byte_size,"media_type":"text/plain"});
+        if key == "legacy" {
+            input["extracted_text"] = json!("");
+        }
+        let added = command(&handle, "document.add", input, key);
+        let id = added["id"].as_str().expect("document");
+        for suffix in ["", "/edit"] {
+            let view = rendered(&open(&handle, &format!("docs/doc/{id}{suffix}")));
+            assert!(view.contains("doc/open"), "{view}");
+            assert!(
+                !view.contains("header/menu/edit") && !view.contains("body/open"),
+                "{view}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -628,7 +744,7 @@ fn starred_says_the_same_date_as_recents() {
 
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon trip", "body": "Flights" }),
         "note-star-date",
     );
@@ -710,9 +826,9 @@ fn a_folder_is_renamed_from_its_page_and_its_row_and_names_its_path_only_when_ne
     let folder = |title: &str, parent: Option<&str>, key: &str| {
         let mut input = json!({ "kind": "folder", "title": title });
         if let Some(parent) = parent {
-            input["parent"] = json!(parent);
+            input["parent_id"] = json!(parent);
         }
-        command(&handle, "container.create", input, key)["id"]
+        command(&handle, "container.add", input, key)["id"]
             .as_str()
             .expect("folder id")
             .to_owned()
@@ -767,7 +883,7 @@ fn a_tap_on_the_words_opens_the_editor_at_that_place() {
     let body = "# Trip\n\n- [ ] Pack **the** 👋 charger\nLast words";
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": id, "title": "Trip.md", "body_text": body, "media_type": "text/markdown" }),
         "doc-trip",
     );
@@ -806,6 +922,66 @@ fn byline_of(page: &str) -> Option<String> {
 }
 
 #[test]
+fn notes_roll_over_in_place_without_editing_or_replacing_the_draft() {
+    use super::promise_support::{clock, phone_at};
+    let dir = tempfile::tempdir().expect("dir");
+    let clock = clock();
+    let handle = phone_at(dir.path(), "notes-midnight", clock.clone());
+    let id = command(
+        &handle,
+        "note.add",
+        json!({"title":"Spring","body":"Seedlings"}),
+        "garden",
+    )["id"]
+        .as_str()
+        .expect("note")
+        .to_owned();
+    let key = format!("notes/note/{id}");
+    let shown = open(&handle, &key);
+    let tick = |page: &wire::RoomShown| {
+        send(
+            &handle,
+            page,
+            wire::room_event::Kind::Minute(wire::RoomMinute {}),
+        )
+    };
+    assert_eq!(note_editor(&shown).byline, "Edited today");
+    assert!(shown.room.as_ref().expect("room").tells_time);
+    assert!(tick(&shown).shown.is_empty());
+    let mut expected = note_editor(&shown).clone();
+    clock.advance_days(1);
+    let older = last(tick(&shown));
+    expected.byline = "Edited yesterday".into();
+    assert_eq!(older.instance, shown.instance);
+    assert_eq!(note_editor(&older), &expected);
+    assert!(tick(&older).shown.is_empty());
+
+    let saved = last(send(
+        &handle,
+        &older,
+        note_edit("Spring", "Green shoots", 1),
+    ));
+    assert_eq!(note_editor(&saved).byline, "Edited today");
+    let edit = note_editor(&saved).clone();
+    assert_eq!(edit.body, "Green shoots");
+    let mut expected = edit.clone();
+    expected.byline = "Edited yesterday".into();
+    clock.advance_days(1);
+    let next = last(tick(&saved));
+    assert_eq!(note_editor(&next), &expected);
+    assert!(tick(&next).shown.is_empty());
+    let list = open(&handle, "notes");
+    assert!(rendered(&list).contains("Edited yesterday"));
+    assert!(list.room.as_ref().expect("room").tells_time);
+    clock.advance_days(1);
+    let relabeled = last(tick(&list));
+    assert!(!rendered(&relabeled).contains("Edited yesterday"));
+    assert_eq!(list.instance, relabeled.instance);
+    assert!(tick(&relabeled).shown.is_empty());
+    assert_eq!(note_editor(&open(&handle, &key)).body, edit.body);
+}
+
+#[test]
 fn a_note_says_where_it_lives_and_when_it_was_edited() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "notes-byline");
@@ -838,13 +1014,13 @@ fn notes_after_starred_are_headed_notes_and_alone_they_have_no_heading() {
     let handle = phone(dir.path(), "notes-heading");
     let first = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Lisbon trip","body":"Flights"}),
         "note-1",
     );
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Groceries","body":"Milk"}),
         "note-2",
     );
@@ -875,7 +1051,7 @@ fn a_long_text_document_shows_a_short_card_that_opens_its_editor() {
     let id = "01900000-0000-7000-8000-000000000403";
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": id, "title": "Long.txt", "body_text": long_line, "media_type": "text/plain" }),
         "doc-long",
     );
@@ -896,7 +1072,7 @@ fn a_long_text_document_shows_a_short_card_that_opens_its_editor() {
     let items = format!("- {}\n- Milk and eggs\n- Bread", "word ".repeat(95).trim());
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": listed, "title": "Shopping", "body_text": items, "media_type": "text/plain" }),
         "doc-listed",
     );
@@ -910,7 +1086,7 @@ fn a_long_text_document_shows_a_short_card_that_opens_its_editor() {
     let short = "01900000-0000-7000-8000-000000000404";
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": short, "title": "Short.txt", "body_text": "Passport\nCharger", "media_type": "text/plain" }),
         "doc-short",
     );
@@ -1036,4 +1212,396 @@ fn note_editor(shown: &wire::RoomShown) -> &wire::RoomNoteEditor {
             _ => None,
         })
         .expect("editor")
+}
+
+#[test]
+fn a_note_and_its_attachments_page_both_show_files_beyond_the_first_fifty() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-asset-pages");
+    let id = command(
+        &handle,
+        "note.add",
+        json!({"title":"Charts","body":"At sea"}),
+        "new-note",
+    )["id"]
+        .as_str()
+        .expect("note")
+        .to_owned();
+    let bytes = stage_bytes(&handle, "text/plain", b"Compass directions");
+    for index in 0..51 {
+        let name = format!("Points {index:02}.txt");
+        command(
+            &handle,
+            "note.asset_add",
+            json!({
+                "id":id,
+                "name":name,
+                "blob":bytes.content_hash,
+                "media_type":"text/plain"
+            }),
+            &name,
+        );
+    }
+    for key in [
+        format!("notes/note/{id}"),
+        format!("notes/note/{id}/attachments"),
+    ] {
+        let shown = rendered(&open(&handle, &key));
+        let first = shown.find("Points 00").expect("the first file");
+        let last = shown.find("Points 50").expect("the last file");
+        assert!(first < last, "{key}");
+    }
+}
+
+#[test]
+fn inline_and_list_note_files_open_the_owned_bytes_and_handle_preview_results() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-file-open");
+    let note = command(
+        &handle,
+        "note.add",
+        json!({"title":"Charts","body":"Anchor"}),
+        "note",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let add = |name: &str, media: &str, bytes: &[u8]| {
+        let staged = stage_bytes(&handle, media, bytes);
+        let added = command(
+            &handle,
+            "note.asset_add",
+            json!({"id":note,"name":name,"media_type":media,"blob":staged.content_hash}),
+            name,
+        );
+        (
+            added["asset_id"].as_str().unwrap().to_owned(),
+            staged.content_hash,
+        )
+    };
+    let (file, text) = add("File 050.txt", "text/plain", b"Compass directions");
+    let (_, pdf) = add("Map.pdf", "application/pdf", b"%PDF-1.4");
+    let (_, image) = add("Coast.png", "image/png", b"\x89PNG\r\n\x1a\n");
+    add("Chart.zip", "application/zip", b"PK\x03\x04");
+    let key = format!("notes/note/{note}");
+    let inline = open(&handle, &key);
+    let media = &note_editor(&inline).assets;
+    assert_eq!(media.len(), 4);
+    let thumb = |index: usize| media[index].thumb.as_ref().expect("thumbnail");
+    assert_eq!(thumb(0).content_hash, text);
+    assert_eq!(thumb(0).media_type, "text/plain");
+    assert!(thumb(0).r#ref.is_empty());
+    assert_eq!(thumb(1).content_hash, pdf);
+    assert_eq!(thumb(1).media_type, "application/pdf");
+    assert!(thumb(1).r#ref.is_empty());
+    assert_eq!(thumb(2).r#ref, image);
+    assert!(thumb(3).r#ref.is_empty() && thumb(3).content_hash.is_empty());
+    for (route, selector, cancelled) in [
+        (key.clone(), format!("asset/{file}"), true),
+        (format!("{key}/attachments"), format!("att/{file}"), false),
+    ] {
+        let page = open(&handle, &route);
+        let reply = send(&handle, &page, tap(&selector));
+        assert_eq!(reply.effects.len(), 1);
+        let effect = &reply.effects[0];
+        let Some(wire::shell_effect::Kind::PreviewFile(preview)) = &effect.kind else {
+            panic!("file preview")
+        };
+        assert_eq!(preview.name, "File 050.txt");
+        assert_eq!(preview.media_type, "text/plain");
+        assert_eq!(std::fs::read(&preview.path).unwrap(), b"Compass directions");
+        let answer = send(
+            &handle,
+            &page,
+            wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                effect_id: effect.effect_id,
+                outcome: Some(wire::shell_effect_result::Outcome::Failed(
+                    wire::ShellFailed {
+                        cancelled,
+                        ..Default::default()
+                    },
+                )),
+            }),
+        );
+        assert!(answer.effects.is_empty());
+        assert_eq!(status_sentence(&answer).is_empty(), cancelled);
+    }
+}
+
+#[test]
+fn note_files_must_still_belong_to_the_open_live_note() {
+    use centraid_domain::apps::notes;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-file-owner");
+    let create = |name: &str| {
+        command(
+            &handle,
+            "note.add",
+            json!({"title":name,"body":"Anchor"}),
+            name,
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let note = create("East");
+    let other = create("West");
+    let staged = stage_bytes(&handle, "text/plain", b"Directions");
+    let file = command(
+        &handle,
+        "note.asset_add",
+        json!({"id":note,"name":"Wind.txt","media_type":"text/plain","blob":staged.content_hash}),
+        "file",
+    )["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let assets = |owner: &str| {
+        read(
+            &handle,
+            &notes::ASSET,
+            &Args::new().text("id", owner).text("asset", &file),
+        )
+    };
+    assert_eq!(assets(&note).len(), 1);
+    assert!(assets(&other).is_empty());
+    let key = format!("notes/note/{note}");
+    let page = open(&handle, &key);
+    command(&handle, "entity.trash", json!({"ids":[note]}), "trash");
+    assert!(assets(&note).is_empty());
+    assert!(read(&handle, &notes::ASSETS, &Args::new().text("id", &note)).is_empty());
+    assert!(
+        send(&handle, &page, tap(&format!("asset/{file}")))
+            .effects
+            .is_empty()
+    );
+    command(&handle, "entity.restore", json!({"id":note}), "restore");
+    let sheet = open(&handle, &format!("{key}/attachments"));
+    assert_eq!(assets(&note).len(), 1);
+    command(
+        &handle,
+        "note.asset_remove",
+        json!({"id":note,"asset_id":file}),
+        "remove",
+    );
+    assert!(
+        send(&handle, &sheet, tap(&format!("att/{file}")))
+            .effects
+            .is_empty()
+    );
+    assert!(assets(&note).is_empty());
+}
+
+#[test]
+fn the_first_page_identifies_the_pdf_reader_without_starting_playback() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "docs-pdf-preview");
+    let staged = stage_bytes(&handle, "application/pdf", b"%PDF-1.4");
+    let id = command(
+        &handle,
+        "document.add",
+        json!({
+            "title":"Annual.pdf", "media_type":"application/pdf",
+            "blob":staged.content_hash, "size":staged.byte_size
+        }),
+        "pdf",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let detail = last(send(
+        &handle,
+        &open(&handle, "docs"),
+        tap(&format!("doc/{id}")),
+    ));
+    assert!(
+        rendered(&detail).contains("open=\"Open PDF\""),
+        "{}",
+        rendered(&detail)
+    );
+    let response = send(&handle, &detail, tap("doc/preview"));
+    let Some(wire::shell_effect::Kind::PreviewFile(preview)) = &response.effects[0].kind else {
+        panic!("expected PDF reader")
+    };
+    assert_eq!(preview.kind(), wire::ShellPreviewKind::Pdf);
+    assert!(!preview.play_on_open);
+}
+
+#[test]
+fn a_tap_plays_local_media_from_the_document_list_and_keeps_details_and_selection_separate() {
+    use wire::shell_effect::Kind::PreviewFile;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-direct");
+    let folder = command(
+        &handle,
+        "container.add",
+        json!({"kind":"folder","title":"Studio"}),
+        "studio",
+    )["id"]
+        .as_str()
+        .expect("folder")
+        .to_owned();
+    for (title, media_type, kind, nested) in [
+        (
+            "Workshop.mp3",
+            "audio/mpeg",
+            wire::ShellPreviewKind::Audio,
+            false,
+        ),
+        (
+            "Movie.mp4",
+            "video/mp4",
+            wire::ShellPreviewKind::Video,
+            true,
+        ),
+        (
+            "Books.xlsx",
+            "application/octet-stream",
+            wire::ShellPreviewKind::Office,
+            true,
+        ),
+        (
+            "Notes.doc",
+            "application/msword",
+            wire::ShellPreviewKind::Office,
+            false,
+        ),
+        (
+            "Practice.WAV",
+            "application/octet-stream",
+            wire::ShellPreviewKind::Audio,
+            true,
+        ),
+    ] {
+        let bytes = [b"\x00\xff\x80\x00".as_slice(), title.as_bytes()].concat();
+        let staged = stage_bytes(&handle, media_type, &bytes);
+        let mut input = json!({"title":title,"media_type":media_type,"blob":staged.content_hash,"size":staged.byte_size});
+        if nested {
+            input["parent_id"] = json!(folder);
+        }
+        let id = command(&handle, "document.add", input, title)["id"]
+            .as_str()
+            .expect("doc")
+            .to_owned();
+        command(
+            &handle,
+            "flag.set",
+            json!({"flag":"starred","ids":[id]}),
+            &format!("star {title}"),
+        );
+        let row = format!("doc/{id}");
+        let check = |page: &wire::RoomShown, selector: &str| {
+            let response = send(&handle, page, tap(selector));
+            let [effect] = response.effects.as_slice() else {
+                panic!("expected one effect for {selector} on {}", rendered(page))
+            };
+            let Some(PreviewFile(file)) = &effect.kind else {
+                panic!("expected file preview")
+            };
+            assert_eq!(file.kind(), kind);
+            assert_eq!(file.name, title);
+            assert!(file.play_on_open);
+            if title == "Books.xlsx" {
+                assert_eq!(
+                    file.media_type,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                );
+            }
+            assert_eq!(std::fs::read(&file.path).unwrap(), bytes);
+            assert!(
+                response
+                    .shown
+                    .iter()
+                    .all(|shown| shown.instance == page.instance)
+            );
+            let answer = send(
+                &handle,
+                page,
+                wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                    effect_id: effect.effect_id,
+                    outcome: Some(wire::shell_effect_result::Outcome::Done(wire::ShellDone {})),
+                }),
+            );
+            assert!(answer.effects.is_empty());
+            assert!(
+                answer
+                    .shown
+                    .iter()
+                    .all(|shown| shown.instance == page.instance)
+            );
+        };
+        let docs = open(&handle, "docs");
+        check(&docs, &row);
+        let leave_player = |page: &wire::RoomShown, open_details| {
+            let playback = send(&handle, page, tap(&row));
+            send(
+                &handle,
+                page,
+                wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                    effect_id: playback.effects[0].effect_id,
+                    outcome: Some(wire::shell_effect_result::Outcome::PreviewClosed(
+                        wire::ShellPreviewClosed { open_details },
+                    )),
+                }),
+            )
+        };
+        let details = last(leave_player(&docs, true));
+        assert_eq!(details.room.as_ref().unwrap().key, format!("docs/doc/{id}"));
+        let docs = open(&handle, "docs");
+        let closed = leave_player(&docs, false);
+        assert!(
+            closed
+                .shown
+                .iter()
+                .all(|shown| shown.instance == docs.instance)
+        );
+        let list = last(send(&handle, &docs, tap("view/list")));
+        check(&list, &row);
+        let grid = last(send(&handle, &list, tap("view/grid")));
+        let page = last(send(&handle, &grid, tap(&format!("{row}/menu/details"))));
+        assert_eq!(
+            page.room.as_ref().expect("details").key,
+            format!("docs/doc/{id}")
+        );
+        assert!(rendered(&page).contains("#doc/open"));
+        check(&open(&handle, "docs/starred"), &row);
+        let browse = if nested {
+            format!("docs/folder/{folder}")
+        } else {
+            "docs/folders".to_owned()
+        };
+        check(&open(&handle, &browse), &row);
+        let results = super::search_rows::results_from(
+            &handle,
+            &open(&handle, "docs"),
+            title.split('.').next().unwrap(),
+        );
+        check(&results, &format!("search/hit/{id}"));
+        let picking = last(send(
+            &handle,
+            &open(&handle, "docs"),
+            tap(&format!("{row}/menu/select")),
+        ));
+        let picked = send(&handle, &picking, tap(&row));
+        assert!(picked.effects.is_empty());
+    }
+}
+
+#[test]
+fn unavailable_media_still_opens_its_download_action() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone_without_bytes(dir.path(), "docs-away");
+    let id = command(
+        &handle,
+        "document.add",
+        json!({"title":"Away.mp4","media_type":"video/mp4","size":1024,"blob":"a".repeat(64)}),
+        "away",
+    )["id"]
+        .as_str()
+        .expect("doc")
+        .to_owned();
+    let response = send(&handle, &open(&handle, "docs"), tap(&format!("doc/{id}")));
+    assert!(response.effects.is_empty());
+    assert!(rendered(&last(response)).contains("#bar/download"));
 }

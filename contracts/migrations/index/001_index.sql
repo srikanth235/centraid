@@ -109,14 +109,16 @@ SELECT d.rowid, d.entity_n, d.revision_seq, d.scope, d.title, d.facets,
 -- `fire_key`, the moment of its next firing, at every commit that touches the item, so the
 -- notification service reads "the next 48" off `alert_by_fire` whatever the vault's size. `timing`
 -- says how `fire_key` reads: 'fixed' is a UTC instant, 'floating' a wall clock. A repeating item holds
--- its NEXT firing and the launch and idle passes move it on. A snoozed task's one alert is its snooze.
+-- its NEXT firing and the launch and idle passes move it on. A snoozed one fires at its snooze. A
+-- medicine holds one row per dose still to record, so a phone left closed for days still rings each.
 CREATE TABLE alert (
-  reminder_id BLOB NOT NULL PRIMARY KEY CHECK (length(reminder_id) = 16),
+  reminder_id BLOB NOT NULL CHECK (length(reminder_id) = 16),
   -- The owning entity's `n` (never reused, A18): a purge leaves no reminder to name, only the number.
   n           INTEGER NOT NULL,
   timing      TEXT NOT NULL CHECK (timing IN ('fixed','floating')),
   fire_key    TEXT NOT NULL CHECK (CASE timing WHEN 'fixed' THEN strftime('%Y-%m-%dT%H:%M:%fZ', fire_key) IS fire_key ELSE strftime('%Y-%m-%dT%H:%M', fire_key) IS fire_key END),
-  repeats     INTEGER NOT NULL DEFAULT 0 CHECK (repeats IN (0,1))
+  repeats     INTEGER NOT NULL DEFAULT 0 CHECK (repeats IN (0,1)),
+  PRIMARY KEY (reminder_id, fire_key)
 ) STRICT, WITHOUT ROWID;
 -- Reader: the notification service's "next firings".
 CREATE INDEX alert_by_fire ON alert(timing, fire_key, reminder_id);

@@ -4,7 +4,7 @@
 mod common;
 
 mod assist_mock;
-mod assist_v0;
+mod assist_session;
 mod assist_vault;
 mod backup_check;
 mod backup_fake;
@@ -23,6 +23,8 @@ mod device;
 mod drafts;
 mod follow;
 mod library_assets;
+mod locker_fill;
+mod locker_fill_copy;
 mod locker_history_reveal;
 mod locker_import;
 mod locker_session;

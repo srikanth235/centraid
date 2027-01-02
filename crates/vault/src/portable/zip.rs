@@ -307,6 +307,14 @@ impl<W: Write + Seek> ZipWriter<W> {
     }
 }
 
+impl ZipWriter<io::BufWriter<std::fs::File>> {
+    pub(crate) fn finish_file(self) -> io::Result<()> {
+        let mut writer = self.finish()?;
+        let end = writer.stream_position()?;
+        writer.get_ref().set_len(end)
+    }
+}
+
 fn u16_at(bytes: &[u8], at: usize) -> io::Result<u16> {
     bytes
         .get(at..at + 2)

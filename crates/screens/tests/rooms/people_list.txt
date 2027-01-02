@@ -16,12 +16,13 @@ room app_place key="people"
           item "Overdue" #filter/overdue
   band home=#band/home search=#band/search more=#band/more
     tab "People" sym="User" selected #tab/people
-    tab "Touch" sym="Activity" #tab/touch
+    tab "Activity" sym="Activity" #tab/touch
     menu title="People" sheet #band/more/menu
       section
         item "Connect iPhone Contacts" secondary="Not connected" sym="Refresh" chevron #more/follow-contacts
         item "Lists" sym="List" chevron #more/lists
         item "Relations" sym="Users" chevron #more/relations
+        item "Birthdays" sym="Gift" chevron #more/birthdays
         item "Import" secondary="A contact file or CSV" sym="Download" chevron #more/import
         item "Export" secondary="People as a contact file" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
@@ -35,11 +36,12 @@ room app_place key="people"
           item "Link to…" sym="Link" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/link-to
           item "New note" sym="FileText" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/note
           item "Merge" sym="Copy" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/merge
+          item "Add as widget" sym="Grid" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/widget
           item "History" sym="History" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/versions
           item "Select" sym="CheckCircle" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/select
         section
           item "Move to trash" sym="Trash" destructive #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/trash
-    row #reconnect "1 to reconnect · Priya Nair is 26 days over" trailing="Touch":accent mark=glyph:Activity
+    row #reconnect "1 to reconnect · Priya Nair is 26 days over" trailing="Activity":accent mark=glyph:Activity
     section #section/letter/P "P" rail
       row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect" chips="Overdue":alert mark=initials:PN/rose/round a11y="Priya Nair, Architect, Birthday in 5 days, Overdue, Starred" starred meta_accent="Birthday in 5 days" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
         menu #row/01900000-0000-7000-8000-000000000010/menu
@@ -50,6 +52,7 @@ room app_place key="people"
             item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000010/menu/link-to
             item "New note" sym="FileText" #row/01900000-0000-7000-8000-000000000010/menu/note
             item "Merge" sym="Copy" #row/01900000-0000-7000-8000-000000000010/menu/merge
+            item "Add as widget" sym="Grid" #row/01900000-0000-7000-8000-000000000010/menu/widget
             item "History" sym="History" #row/01900000-0000-7000-8000-000000000010/menu/versions
             item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000010/menu/select
           section
@@ -64,6 +67,7 @@ room app_place key="people"
             item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000020/menu/link-to
             item "New note" sym="FileText" #row/01900000-0000-7000-8000-000000000020/menu/note
             item "Merge" sym="Copy" #row/01900000-0000-7000-8000-000000000020/menu/merge
+            item "Add as widget" sym="Grid" #row/01900000-0000-7000-8000-000000000020/menu/widget
             item "History" sym="History" #row/01900000-0000-7000-8000-000000000020/menu/versions
             item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000020/menu/select
           section
@@ -78,6 +82,7 @@ room app_place key="people"
             item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000030/menu/link-to
             item "New note" sym="FileText" #row/01900000-0000-7000-8000-000000000030/menu/note
             item "Merge" sym="Copy" #row/01900000-0000-7000-8000-000000000030/menu/merge
+            item "Add as widget" sym="Grid" #row/01900000-0000-7000-8000-000000000030/menu/widget
             item "History" sym="History" #row/01900000-0000-7000-8000-000000000030/menu/versions
             item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000030/menu/select
           section

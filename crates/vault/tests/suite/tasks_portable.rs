@@ -43,6 +43,33 @@ fn has(lines: &[String], line: &str) -> bool {
 }
 
 #[test]
+fn all_task_priorities_round_trip_without_losing_intermediate_levels() {
+    let w = World::new("ics_priorities");
+    for priority in 0..=9 {
+        id(
+            &w,
+            "task.add",
+            json!({"title":format!("Task {priority}"),"priority":priority}),
+        );
+    }
+    let (_, text) = file(&w, json!({}));
+    let tasks: Vec<_> = text.split("BEGIN:VTODO").skip(1).collect();
+    assert_eq!(tasks.len(), 10);
+    for priority in 0..=9 {
+        let task = tasks
+            .iter()
+            .find(|s| s.contains(&format!("SUMMARY:Task {priority}")))
+            .unwrap();
+        let saved = task
+            .lines()
+            .find_map(|s| s.strip_prefix("PRIORITY:"))
+            .unwrap_or("0");
+        assert_eq!(saved, priority.to_string());
+        assert_eq!(task.contains("PRIORITY:"), priority != 0);
+    }
+}
+
+#[test]
 fn a_reminder_is_a_todo_with_its_due_status_priority_rule_and_alerts() {
     let w = World::new("ics_tasks");
     let errands = w.container("task_list", "Errands");
@@ -73,7 +100,7 @@ fn a_reminder_is_a_todo_with_its_due_status_priority_rule_and_alerts() {
     assert!(has(&l, "DUE;VALUE=DATE:20260305"));
     assert!(has(&l, "DESCRIPTION:semi\\; skimmed"));
     assert!(has(&l, "RRULE:FREQ=WEEKLY"));
-    assert!(has(&l, "PRIORITY:1"));
+    assert!(has(&l, "PRIORITY:3"));
     assert!(has(&l, "STATUS:NEEDS-ACTION"));
     assert!(has(&l, "STATUS:COMPLETED"));
     assert!(

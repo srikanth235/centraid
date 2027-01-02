@@ -1,6 +1,5 @@
 //! The device store (app-plane §10): the key registry, drafts, the deep link and the share-in
-//! inbox. The inbox drains against a recording filer, so its mapping and idempotence are the
-//! drain's own and no vault is needed.
+//! inbox. Exercise the route mapping and the actual writes to a newly founded vault.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -201,6 +200,34 @@ fn malformed_ics_dates_and_extreme_alarm_durations_are_refused_without_panicking
 }
 
 #[test]
+fn every_alert_of_an_ics_event_is_read_before_or_after_its_start() {
+    let file = |start: &str, triggers: &[&str]| {
+        let alarms: String = triggers
+            .iter()
+            .map(|at| format!("BEGIN:VALARM\r\nTRIGGER:{at}\r\nEND:VALARM\r\n"))
+            .collect();
+        let text = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n{start}\r\n{alarms}END:VEVENT\r\nEND:VCALENDAR"
+        );
+        inbox::parse_ics_events(&text).remove(0)["reminders"].clone()
+    };
+    assert_eq!(
+        file(
+            "DTSTART:20260615T180000Z",
+            &["-PT15M", "PT0S", "-P1D", "PT5M", "-PT15M"]
+        ),
+        json!([1440, 15, 0])
+    );
+    assert_eq!(
+        file(
+            "DTSTART;VALUE=DATE:20260615",
+            &["-PT15H", "PT12H", "PT0S", "P1D"]
+        ),
+        json!([1440, 540, -180])
+    );
+}
+
+#[test]
 fn ics_projection_keeps_uid_sequence_and_reports_unsupported_batch_semantics() {
     let publish = "BEGIN:VCALENDAR\r\nMETHOD:PUBLISH\r\nBEGIN:VEVENT\r\nUID:stable-1\r\nSEQUENCE:7\r\nDTSTART:20260615T180000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART:20260616T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR";
     let calendar = inbox::parse_ics_calendar(publish);
@@ -297,10 +324,15 @@ struct Recorder {
     staged: Mutex<Vec<String>>,
     known: Mutex<BTreeSet<String>>,
     fail: Mutex<bool>,
+    partial: bool,
 }
 
 impl Filer for Recorder {
-    fn command(&self, name: &str, input: &Value, _: &str) -> Result<Value, String> {
+    fn recipient(&self) -> (String, i64) {
+        ("one".to_owned(), 1)
+    }
+
+    fn command(&self, name: &str, input: &Value, _: &str) -> Result<inbox::Completion, String> {
         if *self.fail.lock().unwrap() {
             return Err("the vault is busy".into());
         }
@@ -311,14 +343,18 @@ impl Filer for Recorder {
             .lock()
             .unwrap()
             .push((name.to_owned(), input.clone()));
-        Ok(json!({}))
+        Ok(if self.partial {
+            inbox::Completion::Partial
+        } else {
+            inbox::Completion::Complete
+        })
     }
 
-    fn stage(&self, path: &Path, media_type: &str) -> Result<String, String> {
+    fn stage(&self, path: &Path, media_type: &str) -> Result<(String, u64), String> {
         self.staged.lock().unwrap().push(media_type.to_owned());
-        Ok(format!(
-            "hash-of-{}",
-            path.file_name().unwrap().to_string_lossy()
+        Ok((
+            format!("hash-of-{}", path.file_name().unwrap().to_string_lossy()),
+            path.metadata().unwrap().len(),
         ))
     }
 
@@ -431,15 +467,11 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
             ("a-csv", Fate::Filed(Route::CsvPeople)),
             (
                 "a-bank",
-                Fate::Kept(
-                    "Open Money or Locker to import this and choose which column is which.".into()
-                )
+                Fate::Kept("Open Money or Locker to import this and choose which column is which.")
             ),
             (
                 "a-password-export",
-                Fate::Kept(
-                    "Open Money or Locker to import this and choose which column is which.".into()
-                )
+                Fate::Kept("Open Money or Locker to import this and choose which column is which.")
             ),
             ("an-ics", Fate::Filed(Route::Ics)),
             ("a-link", Fate::Filed(Route::Note)),
@@ -477,12 +509,12 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
     assert_eq!(commands[5].1["events"].as_array().unwrap().len(), 1);
     assert_eq!(commands[5].1["events"][0]["uid"], "party-1");
     assert_eq!(commands[5].1["events"][0]["sequence"], "2");
-    assert!(
-        commands[0].1["files"][0]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("# Buy flour")
+    assert_eq!(
+        commands[0].1["files"][0]["text"],
+        "---\ntitle: \"Buy flour\"\n---\nBuy flour\nand eggs"
     );
+    assert_eq!(commands[1].1["size"], 9);
+    assert_eq!(commands[2].1["size"], 4);
     drop(commands);
 
     assert!(!inbox.join(U1).exists() && !inbox.join(U2).exists());
@@ -538,6 +570,51 @@ fn a_refused_filing_keeps_the_item_for_the_next_open() {
     *filer.fail.lock().unwrap() = false;
     assert_eq!(drain(inbox, &filer).filed(), 1);
     assert!(!inbox.join(U1).exists());
+}
+
+#[test]
+fn overlapping_drains_skip_only_the_item_being_filed() {
+    struct First<'a>(&'a Path);
+
+    impl Filer for First<'_> {
+        fn recipient(&self) -> (String, i64) {
+            ("one".to_owned(), 1)
+        }
+
+        fn command(&self, name: &str, _: &Value, key: &str) -> Result<inbox::Completion, String> {
+            assert_eq!(name, "note.import");
+            assert_eq!(key, format!("share-in:{U1}"));
+            let next = Recorder::default();
+            let overlap = drain(&self.0.join("."), &next);
+            assert_eq!(
+                overlap.items,
+                [(U2.to_owned(), Fate::Filed(Route::Document))]
+            );
+            assert_eq!(next.commands.lock().unwrap().len(), 1);
+            assert!(self.0.join(U1).join("payload").exists());
+            assert!(!self.0.join(U2).exists());
+            Ok(inbox::Completion::Complete)
+        }
+
+        fn stage(&self, _: &Path, _: &str) -> Result<(String, u64), String> {
+            panic!("the second drain already filed the document")
+        }
+
+        fn exists(&self, _: &str) -> Result<bool, String> {
+            panic!("the second drain already filed the document")
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path();
+    share(inbox, U1, "text", "text/plain", "", 1, b"first");
+    share(inbox, U2, "file", "application/pdf", "two.pdf", 2, b"%PDF");
+    let report = drain(inbox, &First(inbox));
+    assert_eq!(report.items, [(U1.to_owned(), Fate::Filed(Route::Note))]);
+    let ledger: Value =
+        serde_json::from_slice(&std::fs::read(inbox.join("drained.json")).unwrap()).unwrap();
+    assert_eq!(ledger["uuids"], json!([U2, U1]));
+    assert!(inbox::list(inbox).unwrap().is_empty());
 }
 
 #[test]
@@ -598,4 +675,639 @@ fn drained_ledger_writes_v1_and_preserves_unreadable_ledgers_and_pending_shares(
     }
     std::fs::write(inbox.join("drained.json"), ledger.to_string()).unwrap();
     assert_eq!(drain(inbox, &filer).filed(), 1);
+}
+
+#[test]
+fn a_real_inbox_drains_to_the_right_apps_once() {
+    use centraid_api_proto::core_v1 as wire;
+    use centraid_domain::apps::{docs, notes, photos};
+    use centraid_domain::read::{Args, Reader};
+    let temp = tempfile::tempdir().expect("temporary phone");
+    let phone = crate::common::phone(&temp.path().join("data"));
+    let dir = temp.path().join("inbox");
+    let inbox = &dir;
+    let drain = || deliver(&phone, inbox);
+    share(inbox, U1, "text", "text/plain", "", 1, b"Pie for Friday");
+    share(
+        inbox,
+        U2,
+        "file",
+        "image/png",
+        "lake.png",
+        2,
+        include_bytes!("../../../../assets/assist/bundle-health/blue.png"),
+    );
+    share(
+        inbox,
+        U3,
+        "file",
+        "application/pdf",
+        "Read me.pdf",
+        3,
+        b"%PDF-1.4\n%%EOF",
+    );
+    share(
+        inbox,
+        "0192f0a0-0000-7000-8000-000000000004",
+        "url",
+        "text/plain",
+        "",
+        4,
+        b"https://example.invalid/a/path?one=two",
+    );
+    share(
+        inbox,
+        "0192f0a0-0000-7000-8000-000000000005",
+        "text",
+        "text/plain",
+        "",
+        5,
+        b"Pie for Friday\nDifferent filling",
+    );
+    share(
+        inbox,
+        "0192f0a0-0000-7000-8000-000000000006",
+        "text",
+        "text/plain",
+        "",
+        6,
+        &vec![b'a'; 70 * 1024],
+    );
+    share(
+        inbox,
+        "0192f0a0-0000-7000-8000-000000000007",
+        "file",
+        "audio/wav",
+        "bad.png",
+        7,
+        b"wrong media",
+    );
+    let items = drain();
+    let reader = Reader::open(temp.path().join("data/vault.db")).expect("inbox vault");
+    let args = Args::new();
+    let notes = reader.run(&notes::LIST, &args).unwrap().rows;
+    assert_eq!(notes.len(), 3, "{items:?}");
+    assert!(notes.iter().all(|note| note.parent_id.is_none()));
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|note| note.title == "Pie for Friday")
+            .count(),
+        2
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.title == "https://example.invalid/a/path?one=two")
+    );
+    assert!(
+        reader
+            .run(&notes::NOTEBOOKS, &args)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    assert_eq!(
+        reader.run(&photos::LIBRARY_COUNT, &args).unwrap().rows[0].count,
+        1
+    );
+    assert_eq!(reader.run(&docs::LIBRARY_COUNT, &args).unwrap().rows, [1]);
+    assert_eq!(items.len(), 7);
+    assert!(
+        items[..5]
+            .iter()
+            .all(|i| i.fate == wire::ShareInFate::Filed as i32),
+        "{items:?}"
+    );
+    for retry in [&items[5..], drain().as_slice()] {
+        assert_eq!(retry.len(), 2);
+        for item in retry {
+            assert_eq!(item.fate, wire::ShareInFate::Kept as i32);
+            assert!(inbox.join(&item.uuid).join("payload").exists());
+        }
+    }
+}
+
+#[test]
+fn invalid_contact_files_are_kept_alongside_rejected_events() {
+    use centraid_api_proto::core_v1 as wire;
+    let temp = tempfile::tempdir().expect("temporary phone");
+    let phone = crate::common::phone(&temp.path().join("data"));
+    let dir = temp.path().join("inbox");
+    let files: &[(&str, &str, &[u8])] = &[
+        ("valid.vcf", "text/vcard", b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Lake Place\r\nEMAIL:lake@sample.invalid\r\nEND:VCARD\r\n"),
+        ("valid.csv", "text/csv", b"Name,Email\nBrook Falls,brook@sample.invalid\n"),
+        ("valid.ics", "text/calendar", b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:lunch@sample.invalid\r\nDTSTART:20270321T120000Z\r\nSUMMARY:Picnic\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"),
+        ("repeated.ics", "text/calendar", b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:lunch@sample.invalid\r\nDTSTART:20270321T120000Z\r\nSUMMARY:Picnic\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"),
+        ("missing.vcf", "text/vcard", b"No card here"),
+        ("header.csv", "text/csv", b"Name,Email\n"),
+        ("no-uid.ics", "text/calendar", b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270321T120000Z\r\nSUMMARY:Odd\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"),
+    ];
+    for (i, (name, mime, bytes)) in files.iter().enumerate() {
+        share(
+            &dir,
+            &format!("0192f0a0-0000-7000-8000-00000000001{i}"),
+            "file",
+            mime,
+            name,
+            i64::try_from(i).unwrap(),
+            bytes,
+        );
+    }
+    let items = deliver(&phone, &dir);
+    assert_eq!(items.len(), files.len());
+    for (i, item) in items.iter().enumerate() {
+        let expected = if i < 4 {
+            wire::ShareInFate::Filed
+        } else {
+            wire::ShareInFate::Kept
+        };
+        assert_eq!(item.fate, expected as i32, "{:?}", items);
+        assert_eq!(dir.join(&item.uuid).join("payload").exists(), i >= 4);
+    }
+}
+
+fn deliver(
+    handle: &centraid_core::Handle,
+    inbox: &Path,
+) -> Vec<centraid_api_proto::core_v1::ShareInItem> {
+    share_report(handle, inbox).items
+}
+
+fn share_report(
+    handle: &centraid_core::Handle,
+    inbox: &Path,
+) -> centraid_api_proto::core_v1::ShareInResponse {
+    use centraid_api_proto::core_v1 as wire;
+    let response = crate::common::ask(
+        handle,
+        wire::request::Kind::ShareIn(wire::ShareInRequest {
+            inbox_dir: inbox.display().to_string(),
+        }),
+    );
+    let wire::response::Kind::ShareIn(report) = response else {
+        panic!("share report")
+    };
+    report
+}
+
+#[test]
+fn retry_notices_distinguish_partial_success_from_a_prior_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let inbox = temp.path().join("inbox");
+    let payload = b"BEGIN:VCARD\nFN:Maple\nEND:VCARD\nBEGIN:VCARD\n";
+    share(&inbox, U1, "file", "text/vcard", "maple.vcf", 1, payload);
+    let busy = Recorder::default();
+    *busy.fail.lock().unwrap() = true;
+    let first = drain(&inbox, &busy);
+    assert!(!first.notice.is_empty());
+    assert!(drain(&inbox, &busy).notice.is_empty());
+
+    let phone = crate::common::phone(&temp.path().join("data"));
+    let partial = share_report(&phone, &inbox);
+    assert_ne!(partial.notice, first.notice);
+    assert_eq!(partial.notice, partial.items[0].detail);
+    assert!(partial.notice.contains("contacts"));
+    assert!(share_report(&phone, &inbox).notice.is_empty());
+    assert_eq!(imported(&phone, "person").len(), 1);
+    assert_eq!(
+        std::fs::read(inbox.join(U1).join("payload")).unwrap(),
+        payload
+    );
+}
+
+#[test]
+fn cancellation_defers_the_partial_notice_until_its_owner_returns() {
+    let temp = tempfile::tempdir().unwrap();
+    let inbox = temp.path().join("inbox");
+    share(&inbox, U1, "file", "text/vcard", "one.vcf", 1, b"contact");
+    let filer = Recorder {
+        partial: true,
+        ..Recorder::default()
+    };
+    let cancelled = inbox::drain(&inbox, &filer, || {
+        if filer.commands.lock().unwrap().is_empty() {
+            Ok(())
+        } else {
+            Err(CoreError::Cancelled { request_id: 41 })
+        }
+    });
+    assert!(matches!(cancelled, Err(CoreError::Cancelled { .. })));
+    // The owner and durable result can be read even when payload access is unavailable.
+    let payload = inbox.join(U1).join("payload");
+    let held = temp.path().join("held");
+    std::fs::rename(&payload, &held).unwrap();
+    let other = crate::common::phone(&temp.path().join("other"));
+    let report = share_report(&other, &inbox);
+    assert!(report.notice.is_empty() && report.items[0].detail.is_empty());
+    assert!(drain(&inbox, &filer).notice.contains("contacts"));
+    std::fs::rename(&held, &payload).unwrap();
+    assert!(drain(&inbox, &filer).notice.is_empty());
+    assert_eq!(filer.commands.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn notices_remember_each_item_even_when_several_share_the_same_sentence() {
+    let temp = tempfile::tempdir().unwrap();
+    let inbox = temp.path();
+    let pending = |id| share(inbox, id, "file", "text/csv", "sample.csv", 1, b"Amount");
+    pending(U1);
+    let original = std::fs::read(inbox.join(U1).join("manifest.json")).unwrap();
+    // An older phone recorded this failure before the core took over reporting.
+    std::fs::write(inbox.join(U1).join(".reported"), b"").unwrap();
+    let filer = Recorder::default();
+    assert!(drain(inbox, &filer).notice.is_empty());
+    pending(U2);
+    let first = drain(inbox, &filer);
+    assert_eq!(first.kept(), 2);
+    assert_eq!(first.notice.lines().count(), 1);
+    assert!(drain(inbox, &filer).notice.is_empty());
+    pending(U3);
+    assert_eq!(drain(inbox, &filer).notice, first.notice);
+    assert!(drain(inbox, &filer).notice.is_empty());
+    assert_eq!(
+        std::fs::read(inbox.join(U1).join("manifest.json")).unwrap(),
+        original
+    );
+    assert_eq!(
+        std::fs::read(inbox.join(U1).join("payload")).unwrap(),
+        b"Amount"
+    );
+}
+
+fn imported(handle: &centraid_core::Handle, kind: &str) -> Vec<(String, String)> {
+    use centraid_domain::apps::entity;
+    use centraid_domain::read::{Args, Reader};
+
+    let reader = Reader::open(handle.path()).expect("inbox vault");
+    let owner = reader
+        .run(&centraid_domain::apps::people::SELF_ID, &Args::new())
+        .unwrap()
+        .rows
+        .remove(0)
+        .0;
+    reader
+        .run(&entity::BY_KIND_RECENT, &Args::new().text("kind", kind))
+        .unwrap()
+        .rows
+        .into_iter()
+        .filter(|row| row.id != owner)
+        .map(|row| (row.title, row.id))
+        .collect()
+}
+
+#[test]
+fn partial_contact_files_and_interrupted_events_survive_retry_after_reopen() {
+    use centraid_api_proto::core_v1 as wire;
+
+    let temp = tempfile::tempdir().expect("temporary phone");
+    let database = temp.path().join("data/vault.db");
+    let phone = crate::common::phone(&temp.path().join("data"));
+    let inbox = temp.path().join("inbox");
+    const NEIGHBOR: &str = "0192f0a0-0000-7000-8000-000000000004";
+    share(
+        &inbox,
+        NEIGHBOR,
+        "file",
+        "text/vcard",
+        "separate.vcf",
+        0,
+        b"BEGIN:VCARD\r\nFN:Meadow Stand\r\nEND:VCARD\r\n",
+    );
+    let files = [
+        (
+            U1,
+            "text/vcard",
+            "contacts.vcf",
+            concat!(
+                "\u{feff}BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Lake P\r\n lace\r\nEMAIL:lake@sample.invalid\r\nEND:VCARD\r\n",
+                "BEGIN:VCARD\r\nFN:Missing End\r\n",
+            ),
+        ),
+        (
+            U2,
+            "text/csv",
+            "contacts.csv",
+            "Name,Email\nBrook Falls,\n,orphan@sample.invalid\n",
+        ),
+        (
+            U3,
+            "text/calendar",
+            "weekly.ics",
+            concat!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:lost@sample.invalid\r\nSUMMARY:Missing End\r\n",
+                "BEGIN:VEVENT\r\nUID:visit@sample.invalid\r\nSUMMARY:Weekly Visit\r\nDTSTART:20270321T120000Z\r\n",
+                "RRULE:FREQ=WEEKLY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            ),
+        ),
+    ];
+    for (id, mime, name, body) in files {
+        share(&inbox, id, "file", mime, name, 1, body.as_bytes());
+    }
+    let check = |handle: &centraid_core::Handle, first: bool| {
+        let report = share_report(handle, &inbox);
+        let items = report.items;
+        assert_eq!(items.len(), files.len() + usize::from(first));
+        if first {
+            let notices: Vec<_> = report.notice.lines().collect();
+            assert_eq!(notices.len(), 2);
+            assert!(notices[0].contains("contacts") && notices[1].contains("events"));
+            let item = items
+                .iter()
+                .find(|i| i.uuid == NEIGHBOR)
+                .expect("separate file");
+            assert_eq!(item.fate(), wire::ShareInFate::Filed);
+            assert!(!inbox.join(NEIGHBOR).exists());
+        } else {
+            assert!(report.notice.is_empty());
+        }
+        for (id, _, _, body) in files {
+            let item = items.iter().find(|i| i.uuid == id).expect("receipt");
+            assert_eq!(item.fate(), wire::ShareInFate::Kept, "{item:?}");
+            let noun = if id == U3 { "events" } else { "contacts" };
+            assert!(
+                item.detail.contains(noun) && item.detail.contains("rest"),
+                "{item:?}"
+            );
+            assert_eq!(
+                std::fs::read(inbox.join(id).join("payload")).unwrap(),
+                body.as_bytes()
+            );
+        }
+        let mut rows = imported(handle, "person");
+        rows.extend(imported(handle, "event"));
+        rows.sort();
+        rows
+    };
+    let ids = check(&phone, true);
+    assert_eq!(
+        ids.iter()
+            .map(|(title, _)| title.as_str())
+            .collect::<Vec<_>>(),
+        ["Brook Falls", "Lake Place", "Meadow Stand", "Weekly Visit"]
+    );
+    assert_eq!(check(&phone, false), ids);
+    drop(phone);
+    let other = crate::common::phone_with(&temp.path().join("other"), |config| {
+        config.with_seed(crate::common::seed(), 1)
+    });
+    let receipts = deliver(&other, &inbox);
+    assert_eq!(receipts.len(), files.len());
+    assert!(
+        receipts
+            .iter()
+            .all(|item| item.fate() == wire::ShareInFate::Kept && item.detail.is_empty()),
+        "{receipts:?}"
+    );
+    assert!(imported(&other, "person").is_empty());
+    assert!(imported(&other, "event").is_empty());
+    assert_eq!(check(&crate::common::reopen(&database), false), ids);
+}
+
+#[test]
+fn an_interrupted_partial_import_keeps_the_original_without_resurrecting_trash() {
+    use centraid_api_proto::core_v1 as wire;
+    use centraid_vault::clock::{FixedClock, SeededIds};
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().expect("temporary phone");
+    let clock = Arc::new(FixedClock::frozen());
+    let phone = crate::common::phone_with(&temp.path().join("data"), |config| {
+        config.with_clock(clock.clone(), Arc::new(SeededIds::new("partial")))
+    });
+    let inbox = temp.path().join("inbox");
+    let contact = b"BEGIN:VCARD\nFN:Garden Walk\nEND:VCARD\nBEGIN:VCARD\n";
+    let event = b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:visit\nDTSTART:20270112\nSUMMARY:Visit\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART:20270201\nEND:VEVENT\nEND:VCALENDAR";
+    share(&inbox, U1, "file", "text/vcard", "one.vcf", 1, contact);
+    share(&inbox, U2, "file", "text/calendar", "one.ics", 2, event);
+    for interrupted in [true, false] {
+        let items = deliver(&phone, &inbox);
+        assert_eq!(items.len(), 2);
+        assert!(
+            items
+                .iter()
+                .all(|i| i.fate() == wire::ShareInFate::Kept && i.detail.contains("rest")),
+            "{items:?}"
+        );
+        if interrupted {
+            for kind in ["person", "event"] {
+                let rows = imported(&phone, kind);
+                assert_eq!(rows.len(), 1);
+                crate::common::command(&phone, "entity.trash", &json!({"id":rows[0].1}), kind);
+            }
+            for id in [U1, U2] {
+                std::fs::rename(
+                    inbox.join(id).join("partial"),
+                    inbox.join(id).join("recipient"),
+                )
+                .unwrap();
+            }
+        }
+    }
+    let uid = centraid_vault::commands::event::ics_uid_key("visit");
+    let known = || {
+        phone
+            .with_vault(|vault| Ok(vault.recall_key(&uid)?.is_some()))
+            .unwrap()
+    };
+    assert!(known());
+    clock.advance_days(29);
+    crate::common::command(&phone, "task.add", &json!({"title":"Tomorrow"}), "later");
+    clock.advance_days(2);
+    share(&inbox, U3, "text", "text/plain", "", 3, b"Another share");
+    let items = deliver(&phone, &inbox);
+    assert_eq!(
+        items
+            .iter()
+            .filter(|i| i.fate() == wire::ShareInFate::Filed)
+            .count(),
+        1
+    );
+    assert_eq!(
+        std::fs::read(inbox.join(U1).join("payload")).unwrap(),
+        contact
+    );
+    assert_eq!(
+        std::fs::read(inbox.join(U2).join("payload")).unwrap(),
+        event
+    );
+    assert!(!known());
+    assert!(
+        deliver(&phone, &inbox)
+            .iter()
+            .all(|item| item.fate() == wire::ShareInFate::Kept)
+    );
+    assert!(imported(&phone, "person").is_empty());
+    assert!(imported(&phone, "event").is_empty());
+}
+
+#[test]
+fn a_fully_unreadable_share_can_be_retried_after_correction() {
+    use centraid_api_proto::core_v1 as wire;
+
+    let temp = tempfile::tempdir().unwrap();
+    let phone = crate::common::phone(&temp.path().join("data"));
+    let inbox = temp.path().join("inbox");
+    share(
+        &inbox,
+        U1,
+        "file",
+        "text/vcard",
+        "test.vcf",
+        1,
+        b"BEGIN:VCARD\n",
+    );
+    assert_eq!(deliver(&phone, &inbox)[0].fate(), wire::ShareInFate::Kept);
+    std::fs::write(
+        inbox.join(U1).join("payload"),
+        b"BEGIN:VCARD\nFN:Maple\nEND:VCARD\n",
+    )
+    .unwrap();
+    assert_eq!(deliver(&phone, &inbox)[0].fate(), wire::ShareInFate::Filed);
+    assert_eq!(imported(&phone, "person")[0].0, "Maple");
+    assert!(!inbox.join(U1).exists());
+}
+
+#[test]
+fn contacts_over_the_limit_leave_the_file_and_only_the_allowed_cards() {
+    use centraid_api_proto::core_v1 as wire;
+    let temp = tempfile::tempdir().unwrap();
+    let phone = crate::common::phone(&temp.path().join("data"));
+    let inbox = temp.path().join("inbox");
+    let csv = format!(
+        "Name,Email\n{}Last,last@sample.invalid\n",
+        "Maple,maple@sample.invalid\n".repeat(20_000)
+    );
+    share(
+        &inbox,
+        U1,
+        "file",
+        "text/csv",
+        "many.csv",
+        1,
+        csv.as_bytes(),
+    );
+    let receipt = deliver(&phone, &inbox).remove(0);
+    assert_eq!(receipt.fate(), wire::ShareInFate::Kept);
+    assert!(receipt.detail.contains("rest"), "{receipt:?}");
+    assert_eq!(
+        std::fs::read_to_string(inbox.join(U1).join("payload")).unwrap(),
+        csv
+    );
+    let people = imported(&phone, "person");
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0].0, "Maple");
+}
+
+#[test]
+fn unsafe_calendar_shares_refuse_the_whole_file_even_when_a_row_is_unreadable() {
+    let temp = tempfile::tempdir().unwrap();
+    let inbox = temp.path();
+    let filer = Recorder::default();
+    let unsafe_rows = [
+        "METHOD:REQUEST",
+        "METHOD:",
+        "METHOD:PUBLISH\nBEGIN:VEVENT\nUID:broken\nEND:VCALENDAR\nBEGIN:VCALENDAR\nMETHOD:CANCEL\nBEGIN:VEVENT\nUID:other\nDTSTART:20270102\nEND:VEVENT",
+        "BEGIN:VEVENT\nUID:broken\nBEGIN:VALARM\nmEtHoD:REQUEST\nMETHOD:PUBLISH",
+        "BEGIN:VEVENT\nUID:visit\nEND:VEVENT",
+        "BEGIN:VEVENT\nUID:other\nRECURRENCE-ID:20270101",
+    ];
+    for (index, unsafe_row) in unsafe_rows.iter().enumerate() {
+        let contents = format!(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:visit\nDTSTART:20270101\nEND:VEVENT\n{unsafe_row}\nEND:VCALENDAR"
+        );
+        share(
+            inbox,
+            &index.to_string(),
+            "file",
+            "text/calendar",
+            "test.ics",
+            1,
+            contents.as_bytes(),
+        );
+    }
+    assert_eq!(drain(inbox, &filer).kept(), unsafe_rows.len());
+    assert!(filer.commands.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_calendar_boundary_ends_an_interrupted_event_without_filing_it() {
+    let calendar = inbox::parse_ics_calendar(concat!(
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:broken\nDTSTART:20270101\nBEGIN:VALARM\n",
+        "END:VCALENDAR\nBEGIN:VCALENDAR\nMETHOD:PUBLISH\nEND:VEVENT\n",
+        "BEGIN:VEVENT\nUID:visit\nDTSTART:20270102\nEND:VEVENT\nEND:VCALENDAR",
+    ));
+    assert_eq!(calendar.invalid_event_count, 1);
+    assert_eq!(calendar.method.as_deref(), Some("PUBLISH"));
+    assert_eq!(calendar.events.len(), 1);
+    assert_eq!(calendar.events[0]["uid"], "visit");
+}
+
+#[test]
+fn retrying_a_name_only_contact_after_commit_does_not_duplicate_or_change_owner() {
+    use centraid_api_proto::core_v1 as wire;
+    use centraid_domain::apps::entity;
+    use centraid_domain::read::{Args, Reader};
+    let temp = tempfile::tempdir().expect("temporary phone");
+    let database = temp.path().join("phone/vault.db");
+    let phone = crate::common::phone(&temp.path().join("phone"));
+    let inbox = temp.path().join("inbox");
+    let publish = || {
+        share(
+            &inbox,
+            U1,
+            "file",
+            "text/vcard",
+            "one.vcf",
+            1,
+            b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Mango Heights\r\nEND:VCARD\r\n",
+        )
+    };
+    let file = |phone: &centraid_core::Handle| {
+        let items = deliver(phone, &inbox);
+        assert_eq!(items.len(), 1);
+        items[0].fate()
+    };
+    let ids = || {
+        Reader::open(&database)
+            .expect("vault")
+            .run(&entity::BY_KIND_RECENT, &Args::new().text("kind", "person"))
+            .unwrap()
+            .rows
+            .into_iter()
+            .filter(|r| r.title == "Mango Heights")
+            .map(|r| r.id)
+            .collect::<Vec<_>>()
+    };
+    publish();
+    assert_eq!(file(&phone), wire::ShareInFate::Filed);
+    let expected = ids();
+    assert_eq!(expected.len(), 1);
+    let owner = phone.vault_hex().unwrap();
+    drop(phone);
+    std::fs::remove_file(inbox.join("drained.json")).unwrap();
+    publish();
+    let recipient = inbox.join(U1).join("recipient");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let phone = crate::common::reopen(&database);
+    for marker in [
+        format!("different {now}"),
+        format!("{owner} 0"),
+        "damaged".to_owned(),
+    ] {
+        std::fs::write(&recipient, &marker).unwrap();
+        assert_eq!(file(&phone), wire::ShareInFate::Kept);
+        assert_eq!(std::fs::read_to_string(&recipient).unwrap(), marker);
+        assert_eq!(ids(), expected);
+    }
+    std::fs::write(&recipient, format!("{owner} {now}")).unwrap();
+    assert_eq!(file(&phone), wire::ShareInFate::Filed);
+    assert_eq!(ids(), expected);
+    assert!(!inbox.join(U1).exists());
+    publish();
+    assert_eq!(file(&phone), wire::ShareInFate::Already);
+    assert_eq!(ids(), expected);
 }

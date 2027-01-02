@@ -200,20 +200,19 @@ fn unused(core: &Handle) -> bool {
 
 fn held(core: &Handle) -> Vec<wire::HeldCount> {
     core.with_vault(|vault| {
-        vault
-            .read(|connection| {
-                Ok::<_, VaultError>(run_on(
-                    connection,
-                    &entity::LIVE_COUNTS_BY_KIND,
-                    &Args::new(),
-                ))
-            })?
-            .map_err(unreadable)
+        let (shown, other) = vault.read(|connection| {
+            Ok((
+                run_on(connection, &entity::LIVE_COUNTS_BY_KIND, &Args::new()),
+                run_on(connection, &entity::OTHER_LIVE_COUNTS_BY_KIND, &Args::new()),
+            ))
+        })?;
+        let mut rows = shown.map_err(unreadable)?.rows;
+        rows.extend(other.map_err(unreadable)?.rows);
+        rows.sort_unstable_by(|a, b| a.kind.cmp(&b.kind));
+        Ok(rows)
     })
-    .map(|answer| {
-        answer
-            .rows
-            .into_iter()
+    .map(|rows| {
+        rows.into_iter()
             .filter_map(|row| {
                 Some(wire::HeldCount {
                     kind: row.kind,
@@ -568,6 +567,8 @@ impl Shelf {
         inner.room = None;
         inner.holdings.remove(at);
         files::delete_vault(front.dir(), &path);
+        self.filling()
+            .erased(self.secrets.identity_of(&aside.vault_id).as_deref());
         self.secrets.forget_identity(&aside.vault_id);
         Ok(self.set_foreground(inner, Some(incoming.to_owned())))
     }

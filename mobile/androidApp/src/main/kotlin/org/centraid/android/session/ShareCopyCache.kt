@@ -11,10 +11,13 @@ internal object ShareCopyCache {
 
     private fun root(context: Context) = File(context.applicationContext.cacheDir, "shared-copies")
 
-    fun create(context: Context): File {
+    fun create(context: Context, retainUntilReturn: Boolean = false): File {
         sweep(context)
-        return File(root(context), UUID.randomUUID().toString()).apply {
-            check(mkdirs()) { "could not create a share copy directory" }
+        return synchronized(lock) {
+            File(root(context), UUID.randomUUID().toString()).apply {
+                check(mkdirs()) { "could not create a share copy directory" }
+                if (retainUntilReturn) retained += absolutePath
+            }
         }
     }
 
@@ -23,6 +26,9 @@ internal object ShareCopyCache {
      * so no sweep of the copies on their way out may reach it.
      */
     fun captures(context: Context): File = File(context.applicationContext.cacheDir, "camera-captures")
+
+    /** Where an edited copy is written before the vault takes it. A share during the writing must not reach it. */
+    fun edits(context: Context): File = File(context.applicationContext.cacheDir, "photo-edits")
 
     fun retain(directory: File) {
         synchronized(lock) { retained += directory.absolutePath }
@@ -35,12 +41,10 @@ internal object ShareCopyCache {
 
     /** Called at shell startup and after returning from the Android share target. */
     fun sweep(context: Context, clearRetained: Boolean = false) {
-        val keep = synchronized(lock) {
+        val abandoned = synchronized(lock) {
             if (clearRetained) retained.clear()
-            retained.toSet()
+            root(context).listFiles()?.filterNot { it.absolutePath in retained }
         }
-        root(context).listFiles()?.forEach { child ->
-            if (child.absolutePath !in keep) child.deleteRecursively()
-        }
+        abandoned?.forEach { it.deleteRecursively() }
     }
 }

@@ -27,6 +27,13 @@ pub enum Move {
     Reload,
 }
 
+/// What closes after five idle minutes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Secret {
+    Locker,
+    Fill,
+}
+
 /// The room on top of a tab, as the shell draws it.
 #[derive(Debug, Clone)]
 pub struct Shown {
@@ -102,11 +109,13 @@ const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("txn", "money/new"),
     ("album", "photos/albums/new"),
     ("account", "money/account/new"),
+    ("goal", "money/goals/new"),
     ("checkpoint", "money/account/"),
     ("category", "money/categories/new"),
     ("rule", "money/rules/new"),
     ("list", "people/lists/new"),
     ("task_list", "reminders/lists/new"),
+    ("task_filter", super::reminders_filter::NEW_FILTER),
     ("place", "photos/places/new"),
     ("workout", "health/workouts/new"),
     ("reading", "health/reading/new"),
@@ -243,6 +252,7 @@ struct Entry {
     depth: usize,
     hue_key: String,
     parent: Option<String>,
+    parent_key: Option<String>,
     /// The room under this one is its own app's first page, whose name the room knows itself.
     over_own_root: bool,
     /// Opened from Home's plus: its save closes it onto Home.
@@ -258,6 +268,14 @@ struct Entry {
     restore: Option<Place>,
     status: Option<Status>,
     status_undo_generation: Option<u64>,
+    /// Only an exact repeat of a picker result that just committed can reuse its receipt.
+    committed_moment: Option<Box<(u64, wire::RoomChange)>>,
+    /// A second control can have been tapped before the editor's new revision was drawn.
+    /// Only revisions produced by this page may advance that pending tap.
+    inline_revision: Option<(i64, i64)>,
+    /// Only Undo of the creation that opened this entry can close it. A later star, tag or
+    /// other edit has its own generation, even when its receipt appears in the same viewer.
+    pop_on_undo_generation: Option<u64>,
     /// Shown for as long as the undo it was made at is the current one.
     offer: Option<(u64, Offer)>,
     preserve_status_on_read_failure: bool,
@@ -275,6 +293,7 @@ struct Entry {
 }
 
 pub struct Rooms {
+    locations: super::location::Pending,
     registry: Registry,
     stacks: BTreeMap<String, Vec<Entry>>,
     next: u64,
@@ -287,6 +306,8 @@ pub struct Rooms {
     /// When Centraid went to the background with Locker's lock delay running (the core clock's
     /// milliseconds); the lock is decided when the member returns.
     locker_left_ms: Option<i64>,
+    /// The last room response used a live session. A separate status read can expire it.
+    pub(super) locker_was_open: bool,
 }
 
 /// A question asked in place of the room until it is answered.
@@ -313,6 +334,7 @@ impl Rooms {
     pub fn new(registry: Registry) -> Self {
         Self {
             registry,
+            locations: super::location::Pending::default(),
             stacks: BTreeMap::new(),
             next: 1,
             revisions: AtomicU64::new(0),
@@ -321,6 +343,7 @@ impl Rooms {
             kept: BTreeMap::new(),
             active_tab: None,
             locker_left_ms: None,
+            locker_was_open: false,
         }
     }
 
@@ -337,6 +360,15 @@ impl Rooms {
         root: bool,
     ) -> Result<Shown, Refusal> {
         let source_tab = self.active_tab.clone();
+        if let Some(active) = &source_tab
+            && let Some(entry) = self
+                .stacks
+                .get_mut(active)
+                .and_then(|stack| stack.last_mut())
+            && !finish_inline(entry, door)?
+        {
+            return Ok(self.shown(active, Move::Reload));
+        }
         if self
             .active_tab
             .as_deref()
@@ -368,6 +400,28 @@ impl Rooms {
             }
         }
         Ok(shown)
+    }
+
+    pub(super) fn open_backup_notice(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+    ) -> Result<Shown, Refusal> {
+        let tab = self.active_tab.clone().unwrap_or_else(|| tab.to_owned());
+        let opened = if self.depth(&tab) == 0 {
+            Some(self.open(door, super::shell::HOME, &tab, true)?)
+        } else {
+            None
+        };
+        let entry = self
+            .stacks
+            .get_mut(&tab)
+            .and_then(|stack| stack.last_mut())
+            .ok_or_else(|| Refusal::NoRoom(super::shell::HOME.to_owned()))?;
+        if finish_inline(entry, door)? {
+            take_outcome(entry, super::shell::open_backup(), door);
+        }
+        Ok(opened.unwrap_or_else(|| self.shown(&tab, Move::Reload)))
     }
 
     fn open_with_term(
@@ -424,11 +478,13 @@ impl Rooms {
             .and_then(|room| room.header.as_ref())
             .map(|header| header.title.trim().to_owned())
             .filter(|title| !title.is_empty())
+            .or_else(|| beneath.and_then(canvas_title))
             .or_else(|| {
                 beneath
                     .filter(|room| room.key == super::first::WELCOME)
                     .map(|_| crate::strings::room::home_title(crate::strings::Locale::En))
             });
+        let parent_key = beneath.map(|room| room.key.clone());
         let id = self.next;
         let mut ui = Ui::default();
         if key == super::chat::CHAT
@@ -453,6 +509,7 @@ impl Rooms {
             depth: if replace { 1 } else { held + 1 },
             hue_key,
             parent,
+            parent_key,
             over_own_root,
             from_add: false,
             screen,
@@ -465,6 +522,9 @@ impl Rooms {
             restore: None,
             status: None,
             status_undo_generation: None,
+            committed_moment: None,
+            inline_revision: None,
+            pop_on_undo_generation: None,
             offer: None,
             preserve_status_on_read_failure: false,
             last: None,
@@ -478,6 +538,7 @@ impl Rooms {
             unread: None,
         };
         rebuild(&mut entry, door)?;
+        Self::check_grant(&mut entry, door);
         self.next += 1;
         if !replace && let Some(stack) = self.stacks.get_mut(tab) {
             for old in stack {
@@ -536,6 +597,14 @@ impl Rooms {
         Ok(self.shown(tab, movement))
     }
 
+    fn check_grant(entry: &mut Entry, door: &dyn Door) {
+        let key = entry.screen.key();
+        if let Some(check) = super::location::check(&key, door).or_else(|| super::fill::check(&key))
+        {
+            let _ = take_outcome(entry, check, door);
+        }
+    }
+
     fn shown(&self, tab: &str, movement: Move) -> Shown {
         let stack = &self.stacks[tab];
         self.shown_at(tab, stack.len() - 1, movement)
@@ -577,6 +646,7 @@ impl Rooms {
     /// vault, while `door` already points at the incoming one. Pending exports are only removed
     /// through the core's generated-path cleanup, which checks the owning awake vault.
     pub fn reset_for_vault(&mut self, door: &dyn Door, old_vault_id: &str) -> Vec<Shown> {
+        self.locations = super::location::Pending::default();
         // Draft resumes are a cold-start behavior. A foreground vault switch already owns the
         // Home rebuild and outgoing-vault draft cleanup, so it must not trigger the incoming
         // vault's editor as a navigation side effect.
@@ -600,6 +670,7 @@ impl Rooms {
             }
         }
         self.stacks.clear();
+        self.locker_was_open = false;
 
         let mut shown = Vec::with_capacity(tabs.len());
         for tab in tabs {
@@ -677,6 +748,18 @@ impl Rooms {
         instance: u64,
         event: &wire::RoomEvent,
     ) -> Result<Option<Shown>, Refusal> {
+        let instance = if let Some(E::EffectResult(result)) = &event.kind {
+            if self.locations.accept(door, result) {
+                return Ok(None);
+            }
+            self.stacks
+                .values()
+                .filter_map(|stack| stack.last())
+                .find(|entry| entry.pending.contains_key(&result.effect_id))
+                .map_or(instance, |entry| entry.id)
+        } else {
+            instance
+        };
         let (tab, at) = match self.locate(instance) {
             Ok(located) => located,
             Err(Refusal::NoInstance(_))
@@ -711,6 +794,28 @@ impl Rooms {
         let undo_generation = door.undo_generation();
         let (prior_status, prior_status_generation, undo_tap) = {
             let entry = &self.stacks[&tab][at];
+            // A delayed timer or blur from a field we left must not finish the next one.
+            if let Some(E::Tap(tap)) = &event.kind
+                && tap.selector_id.starts_with("inline/")
+                && !entry.ui.inline.continues(&tap.selector_id)
+            {
+                return Ok(None);
+            }
+            if let Some(E::Change(change)) = &event.kind
+                && entry.ui.inline.active()
+                && repeated_text(entry, change)
+            {
+                return Ok(None);
+            }
+            if let Some(E::Change(change)) = &event.kind
+                && let Some((generation, saved)) = entry.committed_moment.as_deref()
+                && *generation == undo_generation
+                && entry.status_undo_generation == Some(undo_generation)
+                && entry.status.as_ref().is_some_and(|status| status.undo)
+                && saved == change
+            {
+                return Ok(None);
+            }
             let undo_tap = matches!(
                 event.kind.as_ref(),
                 Some(E::Tap(tap))
@@ -720,8 +825,46 @@ impl Rooms {
         };
         let then = {
             let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
-            handle(entry, event, door)
+            let leaving = leaves_inline(entry, event);
+            // The Undo already on screen predates a write caused by losing focus.
+            // Never let that same tap undo the just-finished title.
+            if leaving && entry.ui.inline.refused() && requests_back(entry, event) {
+                // An unchanged retry after a conflict can never succeed. The draft remains
+                // available until the member explicitly discards it.
+                entry.asking = Some(Asking::Discard(Handler::Back));
+                Then::Rebuild
+            } else if leaving
+                && (!finish_inline(entry, door)?
+                    || (undo_tap && door.undo_generation() != undo_generation))
+            {
+                Then::Rebuild
+            } else {
+                let saved = if leaving && door.undo_generation() != undo_generation {
+                    entry.status.clone().zip(entry.status_undo_generation)
+                } else {
+                    None
+                };
+                let updated = after_inline(entry, event);
+                let then = handle(entry, updated.as_ref().unwrap_or(event), door);
+                // Back and opening another control clear old receipts. Keep the one
+                // from this tap unless its action has already replaced the inverse.
+                if entry.status.is_none()
+                    && let Some((status, generation)) = saved
+                    && generation == door.undo_generation()
+                {
+                    entry.status = Some(status);
+                }
+                then
+            }
         };
+        if let Some(entry) = self
+            .stacks
+            .get_mut(&tab)
+            .and_then(|stack| stack.get_mut(at))
+            && let Some(effect) = entry.outbox.last()
+        {
+            self.locations.track(door, effect, &mut entry.pending);
+        }
         let next_undo_generation = door.undo_generation();
         if next_undo_generation != undo_generation {
             let committing = self.stacks[&tab][at].id;
@@ -739,6 +882,15 @@ impl Rooms {
                 .as_ref()
                 .is_some_and(|status| status.undo)
                 .then_some(next_undo_generation);
+            entry.committed_moment = match &event.kind {
+                Some(E::Change(change))
+                    if entry.status_undo_generation.is_some()
+                        && matches!(change.value, Some(wire::room_change::Value::Moment(_))) =>
+                {
+                    Some(Box::new((next_undo_generation, change.clone())))
+                }
+                _ => None,
+            };
         } else if !undo_tap {
             let prior_undo_is_current = prior_status.as_ref().is_some_and(|status| status.undo)
                 && prior_status_generation == Some(undo_generation);
@@ -833,10 +985,13 @@ impl Rooms {
         let last = entry.last.as_mut()?;
         // The member has moved about the page since it came back to its place.
         last.restore = None;
-        let mut told = last.clone();
-        for clock in &entry.clocks {
+        let mut told = std::borrow::Cow::Borrowed(&*last);
+        for clock in &mut entry.clocks {
             clock(door, &mut told);
         }
+        let std::borrow::Cow::Owned(told) = told else {
+            return None;
+        };
         if told == *last {
             return None;
         }
@@ -884,7 +1039,8 @@ impl Rooms {
         // its owned clipboard copy while replacing the stack with the wall). Carry those effects
         // onto the room the shell will actually show; the source entry may be dropped by Replace
         // or Pop before `take_effects` runs.
-        let replace_status = if matches!(&nav, Nav::Replace(_) | Nav::Swap(_)) {
+        let created = matches!(&nav, Nav::SwapCreated(_));
+        let replace_status = if created || matches!(&nav, Nav::Replace(_) | Nav::Swap(_)) {
             self.stacks
                 .get(tab)
                 .and_then(|stack| stack.get(from))
@@ -937,7 +1093,7 @@ impl Rooms {
                 Some(tab),
             )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
-            Nav::Swap(key) => {
+            Nav::Swap(key) | Nav::SwapCreated(key) => {
                 let from_add = self.is_from_add(tab, from);
                 self.swap(door, tab, from, &key, None, from_add)?
             }
@@ -967,6 +1123,10 @@ impl Rooms {
                 .unwrap_or(shown),
             None => shown,
         };
+        if created && let Some(entry) = self.stacks.get_mut(tab).and_then(|stack| stack.last_mut())
+        {
+            entry.pop_on_undo_generation = entry.status_undo_generation;
+        }
         if !effects.is_empty()
             && let Some(entry) = self
                 .stacks
@@ -998,7 +1158,13 @@ impl Rooms {
             .stacks
             .get(tab)
             .and_then(|stack| stack.get(from))
-            .map(|entry| (entry.parent.clone(), entry.over_own_root));
+            .map(|entry| {
+                (
+                    entry.parent.clone(),
+                    entry.parent_key.clone(),
+                    entry.over_own_root,
+                )
+            });
         if words.is_some()
             && let Some((kind, _)) = RESUMABLE_DRAFTS.iter().find(|(_, base)| *base == key)
         {
@@ -1014,8 +1180,9 @@ impl Rooms {
         };
         stack.remove(from);
         if let Some(entry) = stack.last_mut() {
-            if let Some((parent, over_own_root)) = parent {
+            if let Some((parent, parent_key, over_own_root)) = parent {
                 entry.parent = parent;
+                entry.parent_key = parent_key;
                 entry.over_own_root = over_own_root;
             }
             entry.from_add = from_add;
@@ -1141,7 +1308,8 @@ impl Rooms {
                 entry.last.as_ref().is_some_and(|room| {
                     room.kind() == wire::RoomKind::PushedPage
                         || (room.kind() == wire::RoomKind::Sheet
-                            && entry.screen.leaves_for_app_page())
+                            // A confirmed discard leaves the question as the last frame.
+                            && (entry.screen.leaves_for_app_page() || entry.ui.inline.refused()))
                 })
             })
             .and_then(|entry| app_first_page(&entry.screen.key()))
@@ -1308,7 +1476,19 @@ impl Rooms {
         shown
     }
 
+    /// A pending redraw or edit can finish after its deadline. Return only the new wall on
+    /// affected tabs and leave other tabs' updates intact.
+    pub(super) fn retire_expired_locker(&mut self, door: &dyn Door, shown: &mut Vec<Shown>) {
+        if self.locker_was_open && !door.locker_unlocked() {
+            for wall in self.lock_locker(door) {
+                shown.retain(|page| page.tab != wall.tab);
+                shown.push(wall);
+            }
+        }
+    }
+
     fn wipe_locker_rooms(&mut self, door: &dyn Door) -> Vec<String> {
+        self.locker_was_open = false;
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in &tabs {
             let Some(stack) = self.stacks.get_mut(tab) else {
@@ -1338,8 +1518,11 @@ impl Rooms {
                 continue;
             };
             let mut preserved = Vec::new();
-            for removed in suffix.drain(..) {
+            for mut removed in suffix.drain(..) {
                 if !removed.screen.key().starts_with("locker") {
+                    removed.parent =
+                        Some(crate::strings::locker::title(crate::strings::Locale::En));
+                    removed.parent_key = Some(super::locker::LOCKER.to_owned());
                     preserved.push(removed);
                 }
             }
@@ -1408,24 +1591,84 @@ impl Rooms {
             .collect()
     }
 
-    /// Forget what every Locker room revealed, keeping each room where it is: Locker locked
-    /// itself (the idle minutes ran out) while a request was on its way, and the request is
-    /// still handled.
-    pub fn forget_locker_reveals(&mut self, door: &dyn Door) {
-        self.clear_chat_ephemeral(door);
+    /// Whose five idle minutes `event` starts again, if it is the member's own input there.
+    pub(super) fn secret_input(&self, instance: u64, event: &wire::RoomEvent) -> Option<Secret> {
+        let entry = self
+            .active_tab
+            .as_ref()
+            .and_then(|tab| self.stacks.get(tab))
+            .and_then(|stack| stack.last())
+            .filter(|entry| entry.id == instance)?;
+        let room = entry.last.as_ref().filter(|room| room.secure)?;
+        let secret = if room.key.starts_with(centraid_core::locker_fill::ROOM) {
+            Secret::Fill
+        } else if self.locker_left_ms.is_none()
+            && (room.key == super::locker::LOCKER || room.key.starts_with("locker/"))
+        {
+            Secret::Locker
+        } else {
+            return None;
+        };
+        let counts = match &event.kind {
+            Some(E::Tap(tap)) => entry
+                .handlers
+                .get(&tap.selector_id)
+                .is_some_and(|handler| !matches!(handler, Handler::NextPage(_))),
+            Some(E::Change(change)) => matches!(
+                entry.handlers.get(&change.selector_id),
+                Some(Handler::Field(_) | Handler::SearchTerm | Handler::Tag(_))
+            ),
+            _ => false,
+        };
+        counts.then_some(secret)
+    }
+
+    /// Close every page over another app, and give what cancels the owner check one waits on.
+    pub(super) fn close_fill(&mut self) -> Vec<wire::ShellEffect> {
+        let is_fill = |entry: &Entry| {
+            entry
+                .screen
+                .key()
+                .starts_with(centraid_core::locker_fill::ROOM)
+        };
+        let mut cancelled = Vec::new();
         for stack in self.stacks.values_mut() {
-            for entry in stack
-                .iter_mut()
-                .filter(|entry| entry.screen.key().starts_with("locker"))
-            {
-                for tag in entry.pending.values() {
-                    super::export::cleanup_pending(door, tag);
-                }
+            for entry in stack.iter_mut().filter(|entry| is_fill(entry)) {
                 entry.screen.clear_ephemeral();
-                scrub_locker_snapshot(entry);
-                entry.deferred_effect_results.clear();
+                scrub_secret_snapshot(entry);
+                cancelled.extend(cancel_owner_prompts(entry));
             }
+            stack.retain(|entry| !is_fill(entry));
         }
+        self.stacks.retain(|_, stack| !stack.is_empty());
+        if self
+            .active_tab
+            .as_ref()
+            .is_some_and(|tab| !self.stacks.contains_key(tab))
+        {
+            self.active_tab = None;
+        }
+        cancelled
+    }
+
+    /// Draw the pages over another app again.
+    pub(super) fn redraw_fill(&mut self, door: &dyn Door) -> Vec<Shown> {
+        let tabs: Vec<String> = self
+            .stacks
+            .iter_mut()
+            .filter_map(|(tab, stack)| {
+                let entry = stack.last_mut()?;
+                (entry
+                    .screen
+                    .key()
+                    .starts_with(centraid_core::locker_fill::ROOM)
+                    && rebuild(entry, door).is_ok())
+                .then(|| tab.clone())
+            })
+            .collect();
+        tabs.iter()
+            .map(|tab| self.shown(tab, Move::Reload))
+            .collect()
     }
 
     /// Whether a page that shows what an import file holds is still open.
@@ -1508,12 +1751,23 @@ impl Rooms {
         door: &dyn Door,
         lock: impl FnOnce() -> Result<(), E>,
     ) -> Vec<Shown> {
+        self.locations = super::location::Pending::default();
+        // Finish the active field even when the shell was suspended before its debounce fired.
+        // Keep a refused draft in the existing room. Locker must lock regardless of the result.
+        if let Some(entry) = self
+            .active_tab
+            .as_ref()
+            .and_then(|tab| self.stacks.get_mut(tab))
+            .and_then(|stack| stack.last_mut())
+        {
+            let _ = finish_inline(entry, door);
+        }
         let delay = super::shell::locker_lock_delay_ms(door);
         if delay == 0 || !door.locker_unlocked() {
             self.locker_left_ms = None;
             return self.background_lock_locker(door, lock);
         }
-        self.locker_left_ms = Some(door.now_ms());
+        self.locker_left_ms.get_or_insert_with(|| door.now_ms());
         self.clear_chat_ephemeral(door);
         self.clear_locker_ephemeral(door);
         Vec::new()
@@ -1528,7 +1782,10 @@ impl Rooms {
         let expired = self.locker_left_ms.take().is_some_and(|left| {
             door.now_ms().saturating_sub(left) >= super::shell::locker_lock_delay_ms(door)
         });
-        if expired {
+        let removed = door.locker_unlocked()
+            && door.platform() == "android"
+            && door.biometry() == "unsecured";
+        if expired || removed {
             let _ = self.background_lock_locker(door, lock);
         }
         self.foreground(door)
@@ -1563,6 +1820,7 @@ impl Rooms {
                 continue;
             };
             let _ = rebuild(entry, door);
+            Self::check_grant(entry, door);
         }
         tabs.into_iter()
             .filter_map(|tab| {
@@ -1603,6 +1861,116 @@ fn queue_boundary_effect(entry: &mut Entry, kind: wire::shell_effect::Kind) {
     });
 }
 
+/// Reject repeated input before changing focus, including from a tag field.
+/// An inline field may have a new selector since the sequence was acknowledged.
+fn repeated_text(entry: &Entry, change: &wire::RoomChange) -> bool {
+    if !matches!(change.value, Some(wire::room_change::Value::Text(_))) {
+        return false;
+    }
+    let selector = change.selector_id.as_str();
+    let name = match entry.handlers.get(selector) {
+        Some(Handler::Field(name)) => name.as_str(),
+        None if selector.starts_with("field/inline/") => {
+            let Some((name, _)) = selector.trim_start_matches("field/").rsplit_once('/') else {
+                return false;
+            };
+            name
+        }
+        _ => return false,
+    };
+    entry
+        .ui
+        .fields
+        .get(name)
+        .is_some_and(|f| change.seq <= f.seq())
+}
+
+fn requests_back(entry: &Entry, event: &wire::RoomEvent) -> bool {
+    match event.kind.as_ref() {
+        Some(E::Dismissed(_)) => true,
+        Some(E::Tap(tap)) => matches!(entry.handlers.get(&tap.selector_id), Some(Handler::Back)),
+        _ => false,
+    }
+}
+
+fn leaves_inline(entry: &Entry, event: &wire::RoomEvent) -> bool {
+    if !entry.ui.inline.active() || entry.asking.is_some() {
+        return false;
+    }
+    let selector = match &event.kind {
+        Some(E::Dismissed(_)) => return true,
+        Some(E::Tap(tap)) => &tap.selector_id,
+        Some(E::Change(change)) => &change.selector_id,
+        _ => return false,
+    };
+    if entry.ui.inline.continues(selector) {
+        return false;
+    }
+    match entry.handlers.get(selector) {
+        Some(Handler::NextPage(_)) => false,
+        Some(_) => true,
+        // An obsolete callback cannot finish the draft. A picker may still be valid
+        // across revisions written by this editor while the picker was open.
+        None => after_inline(entry, event).is_some(),
+    }
+}
+
+fn remember_inline(entry: &mut Entry, start: Option<i64>) {
+    if let (Some(initial), Some(current)) = (start, entry.ui.inline.revision())
+        && initial != current
+    {
+        entry.inline_revision = Some((initial, current));
+    }
+}
+
+fn finish_inline(entry: &mut Entry, door: &dyn Door) -> Result<bool, Refusal> {
+    let start = entry.ui.inline.initial_revision();
+    let Some(outcome) = super::inline::finish(&mut entry.ui, door) else {
+        return Ok(true);
+    };
+    let refused = outcome.status.as_ref().is_some_and(|status| status.refused);
+    if !refused {
+        remember_inline(entry, start);
+    }
+    if let Some(status) = &outcome.status {
+        entry.status_undo_generation = status.undo.then(|| door.undo_generation());
+    }
+    take_outcome(entry, outcome, door);
+    rebuild(entry, door)?;
+    Ok(!refused)
+}
+
+/// A tap and blur can arrive in either order. Never upgrade a selector to a revision
+/// read from the vault. The latest write from this editor must still be on the page.
+fn after_inline(entry: &Entry, event: &wire::RoomEvent) -> Option<wire::RoomEvent> {
+    let (start, current) = entry.inline_revision?;
+    let selector = match event.kind.as_ref()? {
+        E::Tap(tap) => &tap.selector_id,
+        E::Change(change) => &change.selector_id,
+        _ => return None,
+    };
+    if entry.handlers.get(selector).is_some()
+        || !(selector.starts_with("fact/") || selector.starts_with("field/inline/"))
+    {
+        return None;
+    }
+    let (prefix, token) = selector.rsplit_once('/')?;
+    // Every write in this interval used its predecessor as the expected revision.
+    // A control can have opened between two successful autosaves.
+    if !(start..current).contains(&token.parse::<i64>().ok()?) {
+        return None;
+    }
+    let replacement = format!("{prefix}/{current}");
+    entry.handlers.get(&replacement)?;
+    let mut updated = event.clone();
+    match updated.kind.as_mut()? {
+        E::Tap(tap) => tap.selector_id = replacement,
+        E::Change(change) => change.selector_id = replacement,
+        _ => return None,
+    }
+    Some(updated)
+}
+
 fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
     match &event.kind {
         Some(E::Scrolled(scrolled)) => {
@@ -1635,6 +2003,12 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
         }
         Some(E::Dismissed(_)) => dismiss(entry, door),
         Some(E::Change(change)) => {
+            if entry.handlers.get(&change.selector_id).is_none()
+                && let Some(outcome) = super::inline::stale_text(&mut entry.ui, change)
+            {
+                take_outcome(entry, outcome, door);
+                return Then::Rebuild;
+            }
             let input = match &change.value {
                 Some(wire::room_change::Value::Text(text)) => Input::Text(text.clone()),
                 Some(wire::room_change::Value::Integer(n)) => Input::Integer(*n),
@@ -1794,6 +2168,29 @@ fn question(key: &str, asking: &Asking) -> Result<(wire::Room, HandlerMap), Room
     Ok((room, sel.finish()?))
 }
 
+/// Some detail pages put the title on the page itself and leave the bar empty.
+/// Only use the page heading, never a secondary card or a Locker item.
+fn canvas_title(room: &wire::Room) -> Option<String> {
+    if room.key.starts_with("locker") {
+        return None;
+    }
+    let wire::room::State::Ready(ready) = room.state.as_ref()? else {
+        return None;
+    };
+    ready.blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::NoteEditor(editor)) => Some(super::notes::note_display_title(
+            &editor.title,
+            &editor.body,
+        )),
+        Some(wire::room_block::Kind::Hero(hero))
+            if hero.leading && !hero.title.trim().is_empty() =>
+        {
+            Some(hero.title.trim().to_owned())
+        }
+        _ => None,
+    })
+}
+
 fn confirm_cancel(room: &wire::Room) -> Option<String> {
     let wire::room::State::Ready(ready) = room.state.as_ref()? else {
         return None;
@@ -1807,6 +2204,7 @@ fn confirm_cancel(room: &wire::Room) -> Option<String> {
 fn is_owner_prompt(tag: &str) -> bool {
     tag == "locker:unlock"
         || tag == super::locker_import::UNLOCK
+        || tag == super::fill::UNLOCK
         || tag.starts_with("locker:history-reveal:")
         || tag.starts_with("chat:reveal:")
 }
@@ -1938,8 +2336,24 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
     }
 }
 
+fn selection_limit() -> Status {
+    Status {
+        sentence: super::super::strings::shared::selection_limit(super::super::strings::Locale::En),
+        undo: false,
+        refused: true,
+        seq: 0,
+    }
+}
+
 fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -> Then {
     let Some(handler) = entry.handlers.get(selector).cloned() else {
+        if matches!(input, Input::Moment(_)) && entry.screen.stale_moment(selector) {
+            entry.status = Outcome::refuse(&crate::strings::shared::write_refused(
+                crate::strings::Locale::En,
+            ))
+            .status;
+            return Then::Rebuild;
+        }
         return Then::Nothing;
     };
     if let Handler::NextPage(section) = &handler {
@@ -1947,6 +2361,8 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
     }
     let undo_allowed = entry.status.as_ref().is_some_and(|status| status.undo)
         && entry.status_undo_generation == Some(door.undo_generation());
+    let undo_creation =
+        undo_allowed && entry.pop_on_undo_generation == entry.status_undo_generation;
     entry.status = None;
     entry.status_undo_generation = None;
     match handler {
@@ -1997,12 +2413,10 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         Handler::Offer => {
             let offer = entry.offer.take().filter(|_| undo_allowed);
             let outcome = match offer {
-                Some((_, offer)) => {
-                    match door.undo().and_then(|_| door.act_together(&offer.acts)) {
-                        Ok(undo) => Outcome::done(&offer.done, undo),
-                        Err(refused) => Outcome::refuse(&refused.0),
-                    }
-                }
+                Some((_, offer)) => match door.extend_undo(&offer.acts) {
+                    Ok(undo) => Outcome::done(&offer.done, undo),
+                    Err(refused) => Outcome::refuse(&refused.0),
+                },
                 None => Outcome::refuse(&crate::strings::room::act_refused(
                     crate::strings::Locale::En,
                 )),
@@ -2035,7 +2449,12 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                     },
                 },
             );
-            Then::Rebuild
+            entry.screen.invalidate_reads();
+            if undo_creation && entry.status.as_ref().is_some_and(|status| !status.refused) {
+                Then::Go(Nav::Pop)
+            } else {
+                Then::Rebuild
+            }
         }
         Handler::Open(key) => Then::Go(Nav::Push(key)),
         Handler::OpenSearchResult(key) => {
@@ -2051,41 +2470,40 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         Handler::Ask(question) => Then::Go(Nav::Ask(question)),
         Handler::Back => Then::Go(Nav::Pop),
         Handler::Pick(id) => {
-            entry.status = entry.ui.pick(&id).then(|| Status {
-                sentence: super::super::strings::shared::selection_limit(
-                    super::super::strings::Locale::En,
-                ),
-                undo: false,
-                refused: true,
-                seq: 0,
-            });
+            entry.status = entry.ui.pick(&id).then(selection_limit);
             Then::Rebuild
         }
         Handler::SelectMode(on) => {
             entry.ui.select_mode(on);
             Then::Rebuild
         }
+        Handler::SelectPhotos { start } => {
+            let Input::Canvas(wire::room_canvas_event::Kind::PhotoRun(run)) = input else {
+                return Then::Nothing;
+            };
+            if start {
+                if !run.picked
+                    || entry.ui.selecting()
+                    || !run.photo_ids.iter().any(|id| entry.ui.listed_here(id))
+                {
+                    return Then::Nothing;
+                }
+                entry.ui.select_mode(true);
+            }
+            let full = run
+                .photo_ids
+                .iter()
+                .any(|id| entry.ui.set_picked(id, run.picked));
+            entry.status = full.then(selection_limit);
+            Then::Rebuild
+        }
         Handler::SelectWith(id) => {
             entry.ui.select_mode(true);
-            entry.status = entry.ui.pick(&id).then(|| Status {
-                sentence: super::super::strings::shared::selection_limit(
-                    super::super::strings::Locale::En,
-                ),
-                undo: false,
-                refused: true,
-                seq: 0,
-            });
+            entry.status = entry.ui.pick(&id).then(selection_limit);
             Then::Rebuild
         }
         Handler::SelectAll => {
-            entry.status = entry.ui.pick_all().then(|| Status {
-                sentence: super::super::strings::shared::selection_limit(
-                    super::super::strings::Locale::En,
-                ),
-                undo: false,
-                refused: true,
-                seq: 0,
-            });
+            entry.status = entry.ui.pick_all().then(selection_limit);
             Then::Rebuild
         }
         Handler::SearchOpen => {
@@ -2228,16 +2646,23 @@ fn is_search_section(section: &str) -> bool {
 }
 
 fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
+    let initial = entry.ui.inline.initial_revision();
     let outcome: Outcome = {
         let mut event = Event {
             ui: &mut entry.ui,
             door,
         };
-        super::follow::handle(&mut event, tag)
+        super::inline::on(&mut event, tag, input)
+            .or_else(|| super::location::check_result(&event, tag, input))
+            .or_else(|| super::follow::handle(&mut event, tag))
+            .or_else(|| super::attachments::handle_preview(&event, tag, input))
             .or_else(|| super::item_menu::handle(&mut event, tag))
             .or_else(|| super::export::handle(&mut event, tag, input))
             .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))
     };
+    if !outcome.status.as_ref().is_some_and(|status| status.refused) {
+        remember_inline(entry, initial);
+    }
     match take_outcome(entry, outcome, door) {
         Nav::Stay => Then::Rebuild,
         Nav::Sure(sure) => {
@@ -2287,6 +2712,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     }
     let mut build = Build::new(&mut entry.ui, door, entry.depth);
     build.parent.clone_from(&entry.parent);
+    build.parent_key.clone_from(&entry.parent_key);
     let mut room = entry.screen.build(&mut build);
     if room.hue_key.is_empty() {
         room.hue_key.clone_from(&entry.hue_key);
@@ -2312,6 +2738,9 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     {
         super::search_view::decorate(&mut sel, search, &entry.ui, door, &room.key);
         super::search_view::say_state(room.header.get_or_insert_default(), &entry.ui);
+    }
+    if super::avatars::fill(&mut room, door) {
+        watched.insert("person");
     }
     if entry.ui.search_open()
         && !entry.ui.search_term().trim().is_empty()
@@ -2360,6 +2789,10 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
                 }
             }
         }
+        room.foot = room
+            .foot
+            .take()
+            .filter(|foot| sel.handles(&foot.selector_id));
         if let Some(search) = room.search.as_mut() {
             search.recent.clear();
             search.containers.clear();
@@ -2465,7 +2898,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         parent.clone_into(&mut back.label);
     }
     let loading = matches!(room.state, Some(wire::room::State::Loading(_)));
-    if loading && entry.last.is_some() {
+    if loading && opening && entry.last.is_some() {
         return Ok(());
     }
     if !loading && let Some(place) = entry.restore.take() {
@@ -2540,7 +2973,7 @@ fn app_hue_for_room_key(key: &str) -> Option<&'static str> {
         "people" | "person" => Some("people"),
         "money" => Some("money"),
         "photos" | "photo" => Some("photos"),
-        "locker" => Some("locker"),
+        "locker" | "fill" => Some("locker"),
         "docs" => Some("docs"),
         "calendar" => Some("calendar"),
         "reminders" => Some("reminders"),

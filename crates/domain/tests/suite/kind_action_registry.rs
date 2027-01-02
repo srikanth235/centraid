@@ -422,8 +422,8 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let vault: BTreeSet<&str> = world.registry.names().into_iter().map(verb_of).collect();
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
-    assert_eq!(actions.len(), 90);
-    assert_eq!(system.len(), 23);
+    assert_eq!(actions.len(), 102);
+    assert_eq!(system.len(), 24);
     assert!(
         actions.is_disjoint(&system),
         "a verb is an action's or a system's, never both"
@@ -446,7 +446,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 142);
+    assert_eq!(wanted.len(), 174);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(
@@ -512,13 +512,161 @@ fn ty_of(schema: &Value, _required: bool) -> Ty {
     }
 }
 
+fn action_input(schema: &Value, action: &ActionDecl) -> Value {
+    let Some(variants) = schema["oneOf"].as_array() else {
+        return schema.clone();
+    };
+    let variants_by_name: BTreeSet<_> = variants
+        .iter()
+        .map(|v| v["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(variants_by_name.len(), variants.len());
+    assert_eq!(
+        variants_by_name,
+        ACTIONS
+            .iter()
+            .filter(|a| a.command == action.command)
+            .map(ActionDecl::name)
+            .collect::<BTreeSet<_>>()
+    );
+    let variant = variants
+        .iter()
+        .find(|v| v["title"] == action.name())
+        .unwrap();
+    let mut input = schema.clone();
+    let names = variant["propertyNames"]["enum"].as_array().unwrap();
+    let properties = input["properties"].as_object_mut().unwrap();
+    properties.retain(|k, _| names.iter().any(|n| n == k));
+    assert_eq!(names.len(), properties.len());
+    if let Some(restrictions) = variant["properties"].as_object() {
+        for (name, extra) in restrictions {
+            properties
+                .get_mut(name)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+        }
+    }
+    if let Some(required) = variant["required"].as_array() {
+        input["required"]
+            .as_array_mut()
+            .unwrap()
+            .extend_from_slice(required);
+    }
+    input
+}
+
+#[test]
+fn pdf_actions_require_docs_and_never_offer_chat_the_document_payload() {
+    let world = World::new("pdf-catalogue");
+    let text: BTreeSet<_> = chat::write_fields("document.add")
+        .iter()
+        .map(|f| f.name)
+        .collect();
+    assert_eq!(
+        text,
+        BTreeSet::from(["title", "body_text", "media_type", "parent_id"])
+    );
+    for name in ["document.add/file", "document.add/pdf"] {
+        assert!(chat::write_fields(name).is_empty());
+    }
+    let schemas = schemas(&world);
+    for (command, private) in [
+        ("document.edit_pdf", "changes"),
+        ("document.add/pdf", "sources"),
+        ("document.set_signature", "sealed"),
+    ] {
+        let action = ACTIONS
+            .iter()
+            .find(|entry| entry.name() == command)
+            .unwrap();
+        assert_eq!(action.handoff(), Some(Handoff::Open));
+        assert!(action.says().is_none());
+        let schema = action_input(&schemas[action.command], action);
+        let properties = schema["properties"].as_object().unwrap();
+        let required = schema["required"].as_array().unwrap();
+        assert_eq!(properties.len(), action.input.len());
+        assert!(required.iter().any(|key| key == private));
+        for field in action.input {
+            assert_eq!(field.required, required.iter().any(|key| key == field.name));
+            assert_eq!(field.ty, ty_of(&properties[field.name], field.required));
+        }
+    }
+}
+
+#[test]
+fn commands_keep_identity_and_content_fields_distinct() {
+    for action in ACTIONS {
+        let has = |name: &str| action.input.iter().any(|f| f.name == name);
+        let standard = matches!(action.verb, "add" | "edit" | "log" | "save");
+        assert!(
+            !(standard && has("name")),
+            "{}: record names use title",
+            action.name()
+        );
+        assert!(!has("item_id"), "{}: the target uses id", action.name());
+        if has("splits")
+            || (action.verb == "split"
+                && ACTIONS.iter().any(|peer| {
+                    peer.kind == action.kind && peer.input.iter().any(|f| f.name == "splits")
+                }))
+        {
+            assert!(
+                has("splits") && !has("parts"),
+                "{}: use splits consistently",
+                action.name()
+            );
+        }
+        let text = match action.name().as_str() {
+            "document.add/file" | "document.replace" => "extracted_text",
+            "document.add" | "document.edit" => "body_text",
+            "person.add_note" => "body",
+            _ => continue,
+        };
+        for key in ["text", "body", "body_text", "extracted_text"] {
+            assert_eq!(
+                has(key),
+                key == text,
+                "{}: expected {text} only",
+                action.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn only_the_screen_can_write_exercises_and_water() {
+    for command in ["workout.add", "workout.edit"] {
+        let workout = ACTIONS.iter().find(|a| a.command == command).unwrap();
+        assert!(
+            workout
+                .input
+                .iter()
+                .any(|field| field.name == "exercises" && field.screen)
+        );
+        assert!(chat::write_field(command, "exercises").is_none());
+        assert!(chat::write_field(command, "people").is_some());
+    }
+    for command in ["water.add", "water.remove", "water.restore"] {
+        let water = ACTIONS.iter().find(|a| a.command == command).unwrap();
+        assert_eq!(water.handoff(), Some(Handoff::Open));
+        assert!(chat::write_fields(command).is_empty());
+    }
+    for command in ["container.add", "container.edit", "entity.move"] {
+        let action = ACTIONS.iter().find(|a| a.command == command).unwrap();
+        assert!(action.input.iter().any(|f| f.name == "parent_id"));
+        assert!(!action.input.iter().any(|f| f.name == "parent"));
+    }
+}
+
 #[test]
 fn every_actions_input_is_its_commands_own_input_type() {
     let world = World::new("registry-inputs");
     let schemas = schemas(&world);
     let mut type_mismatches = Vec::new();
     for action in ACTIONS {
-        let schema = &schemas[action.command];
+        let schema = action_input(&schemas[action.command], action);
         let properties = schema["properties"]
             .as_object()
             .cloned()
@@ -529,11 +677,39 @@ fn every_actions_input_is_its_commands_own_input_type() {
             .unwrap_or_default();
         let declared: BTreeSet<&str> = action.input.iter().map(|field| field.name).collect();
         assert_eq!(
+            declared.len(),
+            action.input.len(),
+            "{} repeats a field",
+            action.name()
+        );
+        if let Some(pins) = properties.get("mentions") {
+            assert!(!required.contains("mentions"), "{}", action.name());
+            assert_eq!(pins["type"], "array");
+            assert_eq!(
+                pins["maxItems"],
+                centraid_vault::commands::mention::MAX_PINS
+            );
+            assert_eq!(pins["items"]["required"], json!(["title", "id"]));
+            assert_eq!(pins["items"]["additionalProperties"], false);
+        }
+        if action.verb == "edit"
+            && let Some(expected) = properties
+                .get("expected_current")
+                .and_then(|guard| guard["properties"].as_object())
+        {
+            for key in expected.keys() {
+                assert!(
+                    declared.contains(key.as_str()),
+                    "{}: the stale-write guard uses a different key for {key}",
+                    action.name()
+                );
+            }
+        }
+        assert_eq!(
             declared,
             properties
                 .keys()
                 .map(String::as_str)
-                // `mentions` is the `@` sheet's pins: a screen's input, never the assistant's.
                 .filter(|name| *name != "mentions")
                 .collect::<BTreeSet<_>>(),
             "{}: its input has the command's fields",
@@ -552,7 +728,7 @@ fn every_actions_input_is_its_commands_own_input_type() {
             }
             if field.minted {
                 assert!(
-                    matches!(field.name, "id" | "item_id" | "new_item_id"),
+                    matches!(field.name, "id" | "new_item_id"),
                     "{}.{}: only an id is minted",
                     action.name(),
                     field.name
@@ -581,6 +757,159 @@ fn every_actions_input_is_its_commands_own_input_type() {
         type_mismatches.join("\n")
     );
     assert_eq!(MAX_TARGETS, 500);
+}
+
+#[test]
+fn write_arguments_match_the_command_types_item_shapes_and_limits() {
+    use centraid_domain::action::{ChatInput, SemanticType, reference};
+    use centraid_vault::commands::{money::FLOWS, txn::CATEGORIZE_MAX};
+
+    let schemas = schemas(&World::new("write-collections"));
+    assert_eq!(CATEGORIZE_MAX, 2_000);
+    for action in chat::writes() {
+        let op = action.op.as_str();
+        let schema = action_input(&schemas[action.decl.command], action.decl);
+        let props = &schema["properties"];
+        if action.decl.target == Target::Set {
+            let ids = &props["ids"];
+            let limit = if op == "txn.categorize" {
+                assert_eq!(props["expected_unfiled"]["maxProperties"], CATEGORIZE_MAX);
+                assert_eq!(
+                    chat::write_field(op, "ids").unwrap().ty,
+                    SemanticType::SetRef
+                );
+                CATEGORIZE_MAX
+            } else {
+                assert!(
+                    action
+                        .decl
+                        .input
+                        .iter()
+                        .any(|f| f.name == "ids" && f.chat == Some(ChatInput::Selection)),
+                    "{op}"
+                );
+                assert!(chat::write_field(op, "id").unwrap().required, "{op}");
+                MAX_TARGETS
+            };
+            assert_eq!(ids["minItems"], 1, "{op}");
+            assert_eq!(ids["maxItems"], limit, "{op}");
+            assert_eq!(ids["items"]["type"], "string", "{op}");
+        }
+        for field in &action.fields {
+            let key = field.name;
+            let prop = &props[key];
+            let item = &prop["items"];
+            match (ty_of(prop, field.required), field.ty) {
+                (Ty::List, SemanticType::TextList(max)) => {
+                    assert_eq!(max, 512);
+                    assert_eq!(key, "items");
+                    assert_eq!(prop["minItems"], 1);
+                    assert_eq!(prop["maxItems"], max);
+                    assert_eq!(item["type"], "string");
+                    assert_eq!(item["minLength"], 1);
+                }
+                (Ty::List, SemanticType::RefList(max)) => {
+                    assert_eq!(reference(op, key).unwrap().targets, ["person"]);
+                    if key == "guests" {
+                        assert_eq!(max, 100);
+                        assert!(prop.get("maxItems").is_none());
+                        assert_eq!(item["type"], "object");
+                        assert_eq!(item["properties"]["person_id"]["type"], "string");
+                        assert!(item.get("required").is_none());
+                    } else {
+                        assert_eq!(key, "people");
+                        assert_eq!(
+                            max,
+                            if action.decl.kind == "workout" {
+                                50
+                            } else {
+                                100
+                            }
+                        );
+                        assert_eq!(prop["maxItems"], max, "{op}");
+                        assert_eq!(
+                            prop["minItems"].as_u64().unwrap_or_default(),
+                            u64::from(op == "touch.add")
+                        );
+                        assert_eq!(item["type"], "string");
+                        assert_eq!(item["minLength"], 1);
+                    }
+                }
+                (Ty::List, SemanticType::Splits(max)) => {
+                    assert_eq!(max, 50);
+                    assert_eq!((op, key), ("txn.split", "splits"));
+                    assert_eq!(prop["maxItems"], max);
+                    assert_eq!(item["type"], "object");
+                    assert_eq!(item["additionalProperties"], false);
+                    assert_eq!(item["required"], json!(["category_id", "amount", "flow"]));
+                    let part = &item["properties"];
+                    assert_eq!(part.as_object().unwrap().len(), 4);
+                    assert_eq!(part["flow"]["enum"], json!(FLOWS));
+                    assert_eq!(part["amount"]["type"], "string");
+                    assert_eq!(part["category_id"]["type"], "string");
+                    assert_eq!(ty_of(&part["memo"], false), Ty::NullableText);
+                }
+                (Ty::List, SemanticType::SetRef) => {
+                    assert_eq!((op, key), ("txn.categorize", "ids"))
+                }
+                (Ty::OneOf(words) | Ty::NullableOneOf(words), SemanticType::Enum(values)) => {
+                    assert_eq!(values, words, "{op}.{key}")
+                }
+                (
+                    Ty::Text | Ty::NullableText,
+                    SemanticType::Text
+                    | SemanticType::Date
+                    | SemanticType::DateTime
+                    | SemanticType::Money
+                    | SemanticType::Phone
+                    | SemanticType::Email
+                    | SemanticType::ContactValue
+                    | SemanticType::EntityRef
+                    | SemanticType::Enum(_),
+                )
+                | (Ty::Int | Ty::Num, SemanticType::Number)
+                | (Ty::Bool, SemanticType::Bool) => {}
+                (wire, semantic) => panic!("{op}.{key}: cannot send {semantic:?} as {wire:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn each_flag_is_fixed_by_its_qualifier_and_undo_uses_the_same_flag() {
+    use centraid_vault::commands::flag::Flag;
+
+    for (verb, inverse) in [("set", "clear"), ("clear", "set")] {
+        let base = format!("flag.{verb}");
+        assert!(!chat::writes().iter().any(|action| action.op == base));
+        for flag in Flag::ALL {
+            let value = flag.as_str();
+            let op = format!("{base}/{value}");
+            let action = chat::writes().iter().find(|a| a.op == op).unwrap();
+            assert_eq!(action.decl.command, base);
+            assert_eq!(action.decl.qualifier, Some(value));
+            assert_eq!(action.decl.confirm, Confirm::None);
+            let [("flag", fixed)] = action.decl.chat_fixed else {
+                panic!("{op}")
+            };
+            assert_eq!(serde_json::from_str::<String>(fixed).unwrap(), value);
+            assert_eq!(action.fields.len(), 1);
+            assert_eq!(action.fields[0].name, "id");
+            assert!(action.fields[0].required);
+            assert_eq!(inverse_of(&op).name(), format!("flag.{inverse}/{value}"));
+            let say = action.decl.says().unwrap();
+            let (word, kinds): (_, &[&str]) = match flag {
+                Flag::Starred => (
+                    "star",
+                    &["document", "locker_item", "note", "person", "photo", "task"],
+                ),
+                Flag::Archived => ("archive", &["locker_item", "account", "category", "photo"]),
+            };
+            assert_eq!(say.kinds, kinds);
+            let prefix = if verb == "set" { "" } else { "un" };
+            assert_eq!(say.verb, format!("{prefix}{word}"));
+        }
+    }
 }
 
 /// Everything wrong with one action, as sentences.
@@ -674,7 +1003,6 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
             verb: "delete",
             kinds: &[],
             qualifier: None,
-            names: &[],
             fixed: &[],
             filled: &[],
         }),
@@ -690,7 +1018,6 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
             verb: "",
             kinds: &["note"],
             qualifier: None,
-            names: &[],
             fixed: &[],
             filled: &[],
         }),
@@ -705,23 +1032,31 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
 
 #[test]
 fn chat_input_metadata_is_preserved_when_builder_methods_precede_say() {
-    const NAMES: &[(&str, &[&str])] = &[("title", &["name"])];
     const FIXED: &[(&str, &str)] = &[("rel", "\"contains\"")];
-    const FILLED: &[(&str, &str)] = &[("parent", "current folder")];
-    let before_say = act("note", "create", "note.create", &[])
-        .names(NAMES)
-        .fixed(FIXED)
-        .filled(FILLED)
-        .say("create", &["note"]);
-    let after_say = act("note", "create", "note.create", &[])
-        .say("create", &["note"])
-        .names(NAMES)
-        .fixed(FIXED)
-        .filled(FILLED);
+    const FILLED: &[(&str, &str)] = &[("parent_id", "current folder")];
+    let before_say = act(
+        centraid_domain::action::Planner::Write,
+        "note",
+        "add",
+        "note.add",
+        &[],
+    )
+    .fixed(FIXED)
+    .filled(FILLED)
+    .say("create", &["note"]);
+    let after_say = act(
+        centraid_domain::action::Planner::Write,
+        "note",
+        "add",
+        "note.add",
+        &[],
+    )
+    .say("create", &["note"])
+    .fixed(FIXED)
+    .filled(FILLED);
 
     for action in [&before_say, &after_say] {
         let say = action.says().expect("direct chat action");
-        assert_eq!(say.names, NAMES);
         assert_eq!(say.fixed, FIXED);
         assert_eq!(say.filled, FILLED);
     }
@@ -746,24 +1081,38 @@ fn what_chat_says_names_one_action_and_each_action_one_verb() {
 }
 
 #[test]
-fn transaction_edit_exposes_only_its_editable_fields_to_chat() {
+fn txn_edit_exposes_only_its_editable_fields_to_chat() {
     let action = ACTIONS
         .iter()
         .find(|action| action.name() == "txn.edit")
         .expect("transaction edit is registered");
-    let names: BTreeMap<&str, &[&str]> = action
-        .chat_names
-        .iter()
-        .map(|(field, names)| (*field, *names))
-        .collect();
-    assert_eq!(names.get("amount_minor").copied(), Some(&["amount"][..]));
-    assert_eq!(names.get("account_id").copied(), Some(&["account"][..]));
-    assert_eq!(names.get("posted_on").copied(), Some(&["date"][..]));
-    assert_eq!(names.get("title").copied(), Some(&["name"][..]));
-    assert_eq!(names.get("status").copied(), Some(&["status"][..]));
-    assert!(!names.contains_key("original_amount_minor"));
-    assert!(!names.contains_key("original_currency"));
-    assert!(!names.contains_key("splits"));
+    let fields = chat::write_fields(action.command);
+    let names: BTreeSet<_> = fields.iter().map(|f| f.name).collect();
+    for field in [
+        "amount",
+        "flow",
+        "account_id",
+        "posted_on",
+        "title",
+        "status",
+    ] {
+        assert!(action.input.iter().any(|f| f.name == field));
+    }
+    for field in ["id", "amount", "flow", "account_id", "posted_on", "title"] {
+        assert!(names.contains(field), "missing {field}");
+    }
+    for field in [
+        "amount_minor",
+        "account",
+        "date",
+        "name",
+        "original_amount",
+        "original_amount_minor",
+        "original_currency",
+        "splits",
+    ] {
+        assert!(!names.contains(field), "unexpected {field}");
+    }
 }
 
 #[test]
@@ -782,7 +1131,7 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
     assert_eq!(
         handoff(Handoff::PickFile),
         named(&[
-            "document.add",
+            "document.add/file",
             "document.replace",
             "photo.add",
             "locker.import",
@@ -790,8 +1139,9 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
             "person.import_vcf",
             "person.import_csv",
             "txn.import",
-            "event.propose/ics",
+            "event.add/ics",
             "event.import_ics",
+            "health.import",
             "health.import_apple_xml",
         ])
     );
@@ -867,9 +1217,15 @@ fn pairs_take_each_other_back() {
         .iter()
         .map(|action| (action.name(), action))
         .collect();
-    // A creator is taken back by trashing, or for a label purging, what the commit made; every
-    // other pair is a pair both ways, or an action that is its own inverse.
-    let creators = ["entity.trash", "entity.purge", "edge.remove"];
+    // A creator is taken back by trashing, or for a label purging, what the commit made, and a
+    // relationship by setting what the two were before; every other pair is a pair both ways, or an
+    // action that is its own inverse.
+    let creators = [
+        "entity.trash",
+        "entity.purge",
+        "edge.remove",
+        "person.set_relationship",
+    ];
     for action in ACTIONS {
         if let Inverse::Pair(back) = action.inverse {
             if creators.contains(&back) {
@@ -894,7 +1250,7 @@ fn pairs_take_each_other_back() {
 fn tag_catalogue_matches_the_kinds_allowed_by_the_tagged_wildcard() {
     let mut expected: Vec<&str> = centraid_domain::chat::KINDS
         .iter()
-        .filter(|kind| kind.writable && Kind::parse(kind.entity).is_some_and(Kind::is_link_end))
+        .filter(|kind| kind.writable && Kind::parse(kind.id).is_some_and(Kind::is_link_end))
         .map(|kind| kind.id)
         .collect();
     expected.sort_unstable();
@@ -1084,11 +1440,11 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
     let world = World::new("registry-currency");
     let account = world.made(
         "account.add",
-        json!({ "title": "Everyday", "type": "checking", "currency": "USD", "opening_minor": 12_300, "opening_on": "2026-01-01" }),
+        json!({ "title": "Everyday", "type": "checking", "currency": "USD", "opening": "123.00", "opening_on": "2026-01-01" }),
     );
     world.made(
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-01-02", "amount_minor": -1_200, "title": "Tea" }),
+        json!({ "account_id": account, "posted_on": "2026-01-02", "amount": "12.00", "flow": "out", "title": "Tea" }),
     );
     let figure = || -> (String, i64, i64) {
         let connection =
@@ -1153,8 +1509,8 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
     );
     // A relabel that would lose a fraction is refused, and writes nothing.
     world.ok(
-        "account.set_opening",
-        json!({ "id": account, "opening_minor": 12_345, "opening_on": "2026-01-01" }),
+        "account.edit",
+        json!({ "id": account, "opening": "123.45", "opening_on": "2026-01-01" }),
     );
     let refused = world.run(change.command, json!({ "id": account, "currency": "JPY" }));
     assert_ne!(refused.status, centraid_vault::CommandStatus::Executed);

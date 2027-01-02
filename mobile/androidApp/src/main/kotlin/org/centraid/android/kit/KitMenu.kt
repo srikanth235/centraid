@@ -1,11 +1,14 @@
 package org.centraid.android.kit
 
 import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.LocalContentColor
@@ -30,9 +34,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 import org.centraid.design.CentraidScale
 
 /** The menu row's height: the 44 of the boards inside Android's 48 dp hit area. */
@@ -50,7 +57,7 @@ internal val KIT_MENU_WORDS = 16.dp + KIT_MENU_LEAD + LEAD_GAP
  * THE KIT MENU (`FilterMenu.dc.html`, behaviour.md): every Android menu (the funnel, "…", a row's
  * long-press) on the card radius and the card's soft surface with a hairline and a low shadow, rather than
  * Material's near-square, hard-shadowed menu. It opens under its anchor, so it never covers the title,
- * and it dims the page behind it as the boards do ([MenuScrim]).
+ * and it dims the page behind it as the boards do ([MenuScrim]). One opened [overKeyboard] leaves the keyboard up.
  */
 @Composable
 internal fun KitMenu(
@@ -58,6 +65,7 @@ internal fun KitMenu(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     containerColor: Color = Surface.card,
+    overKeyboard: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (expanded) MenuScrim()
@@ -66,6 +74,7 @@ internal fun KitMenu(
         onDismissRequest = onDismissRequest,
         modifier = modifier.widthIn(min = 200.dp, max = 280.dp),
         offset = DpOffset(0.dp, 6.dp),
+        properties = PopupProperties(if (overKeyboard) FLAG_LAYOUT_NO_LIMITS or FLAG_ALT_FOCUSABLE_IM else FLAG_LAYOUT_NO_LIMITS),
         shape = RoundedCornerShape(CentraidScale.cardRadius.dp),
         containerColor = containerColor,
         tonalElevation = 0.dp,
@@ -73,6 +82,19 @@ internal fun KitMenu(
         border = BorderStroke(KitGeometry.HAIRLINE, Surface.border),
         content = content,
     )
+}
+
+/** The whole row opens the choice, but the popup belongs at its trailing arrow.
+ * Keep the row height so the menu still clears the control above and below. */
+@Composable
+internal fun BoxScope.KitChoiceMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(Modifier.matchParentSize().wrapContentWidth(Alignment.End)) {
+        KitMenu(expanded, onDismissRequest, Modifier.menuTestIds(), content = content)
+    }
 }
 
 @Composable
@@ -121,6 +143,22 @@ internal fun KitMenuCheck(checked: Boolean) {
     if (checked) CentraidIcon("Check", tint = Surface.ink, size = 16.dp) else Spacer(Modifier.size(KIT_MENU_LEAD))
 }
 
+/** A selectable option always reserves its check column. The popup owns when to dismiss. */
+@Composable
+internal fun KitMenuOption(
+    label: String,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    KitMenuItem(
+        text = { KitText(label, KitType.Row, Surface.ink) },
+        leadingIcon = { KitMenuCheck(checked) },
+        modifier = modifier.semantics { selected = checked },
+        onClick = onClick,
+    )
+}
+
 /** One thing to do, its glyph before its name; what destroys is red. */
 @Composable
 internal fun KitMenuAction(
@@ -133,6 +171,7 @@ internal fun KitMenuAction(
     enabled: Boolean = true,
     opens: Boolean = false,
     check: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val ink = when {
         !enabled -> Surface.meta
@@ -147,7 +186,7 @@ internal fun KitMenuAction(
             }
         },
         leadingIcon = check ?: if (icon.isEmpty()) null else ({ CentraidIcon(icon, tint = ink, size = KIT_MENU_LEAD) }),
-        trailingIcon = if (opens) ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }) else null,
+        trailingIcon = if (opens) ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }) else trailing,
         enabled = enabled,
         onClick = onClick,
         modifier = modifier,

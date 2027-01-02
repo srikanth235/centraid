@@ -131,7 +131,7 @@ pub struct Appearance {
     pub busy: bool,
     pub status: String,
     pub location: Option<String>,
-    pub calendar_id: Option<String>,
+    pub parent_id: Option<String>,
     pub repeats: bool,
     /// A person's date: its kind (`birthday`...), its own label and the year it began, when it has one.
     pub date_kind: Option<String>,
@@ -374,18 +374,8 @@ fn singles(connection: &Connection, frame: &Frame<'_>, out: &mut Vec<Appearance>
             long.query_map(rusqlite::params![hi, running, timing.as_str()], read_event)?
                 .collect::<rusqlite::Result<Vec<_>>>()?,
         );
-        for (
-            id,
-            title,
-            calendar_id,
-            starts,
-            ends,
-            timing_text,
-            zone_name,
-            busy,
-            status,
-            location,
-        ) in rows
+        for (id, title, parent_id, starts, ends, timing_text, zone_name, busy, status, location) in
+            rows
         {
             if !seen.insert(id.clone()) {
                 continue;
@@ -408,7 +398,7 @@ fn singles(connection: &Connection, frame: &Frame<'_>, out: &mut Vec<Appearance>
                 busy,
                 status,
                 location,
-                calendar_id,
+                parent_id,
                 repeats: false,
                 date_kind: None,
                 date_label: None,
@@ -434,7 +424,7 @@ struct Changed {
 struct SeriesRow {
     id: String,
     title: String,
-    calendar_id: Option<String>,
+    parent_id: Option<String>,
     starts: String,
     ends: Option<String>,
     timing: Semantics,
@@ -451,7 +441,7 @@ fn read_series(row: &rusqlite::Row<'_>) -> rusqlite::Result<SeriesRow> {
     Ok(SeriesRow {
         id: crate::id::get_id(row, 0)?,
         title: row.get(1)?,
-        calendar_id: crate::id::get_opt_id(row, 2)?,
+        parent_id: crate::id::get_opt_id(row, 2)?,
         starts: row.get(3)?,
         ends: row.get(4)?,
         timing: Semantics::from_stored(Some(&timing)),
@@ -529,7 +519,7 @@ fn day_of_series(
         busy: series.busy,
         status: series.status.clone(),
         location: day_location,
-        calendar_id: series.calendar_id.clone(),
+        parent_id: series.parent_id.clone(),
         repeats: true,
         date_kind: None,
         date_label: None,
@@ -731,7 +721,7 @@ fn dates(
                     busy: false,
                     status: "confirmed".to_owned(),
                     location: None,
-                    calendar_id: None,
+                    parent_id: None,
                     repeats: true,
                     date_kind: Some(kind),
                     date_label: label,

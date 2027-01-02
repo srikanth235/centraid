@@ -105,7 +105,7 @@ impl Direction {
     }
 }
 
-/// Where a statement came from; `money.import_transactions`' `source`.
+/// Where a statement came from; `txn.import`’s `rows[].source`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {

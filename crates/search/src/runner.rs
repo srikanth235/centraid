@@ -279,8 +279,9 @@ fn load_page(
     request: &SearchRequest,
     grouped: bool,
 ) -> Result<(Page<Target>, String), SearchError> {
-    let letter = crate::one_letter(&request.query).is_some();
-    if !letter
+    let literal = crate::one_letter(&request.query).is_some()
+        || crate::matching::tag_prefix(&request.query).is_some();
+    if !literal
         && let Err(SearchError::NoSearchableWords { .. }) = crate::match_expression(&request.query)
     {
         return Ok((
@@ -368,7 +369,7 @@ fn load_page(
         .original_query
         .as_ref()
         .map_or_else(String::new, |_| request.query.clone());
-    if !letter && page.rows.len() < 3 && request.page.after.is_none() {
+    if !literal && page.rows.len() < 3 && request.page.after.is_none() {
         let kinds: Vec<_> = request.kinds.iter().map(String::as_str).collect();
         let replacement = if page.rows.is_empty() {
             search.correct(&Principal::Owner, &kinds, &request.query)?

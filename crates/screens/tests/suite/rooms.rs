@@ -26,6 +26,7 @@ struct Recorder {
     refuse_undo: Mutex<bool>,
     no_op: Mutex<bool>,
     read_calls: AtomicUsize,
+    search_reply: Mutex<Option<centraid_search::runner::Status>>,
     locker_open: AtomicBool,
     undo_generation: AtomicU64,
     reader_path: Mutex<Option<PathBuf>>,
@@ -82,6 +83,13 @@ impl Door for Recorder {
 
     fn locker_unlocked(&self) -> bool {
         self.locker_open.load(Ordering::Relaxed)
+    }
+
+    fn search_latest(
+        &self,
+        _: &centraid_search::runner::Job,
+    ) -> Option<centraid_search::runner::Status> {
+        self.search_reply.lock().unwrap().clone()
     }
 
     fn reader(&self) -> Result<centraid_domain::read::Reader, Refused> {
@@ -473,6 +481,193 @@ fn a_read_failure_fails_closed_and_retry_rebuilds_instead_of_saving_empty_data()
     ));
     assert_eq!(door.read_calls.load(Ordering::Relaxed), 2);
     assert!(door.acts.lock().unwrap().is_empty());
+}
+
+#[test]
+fn people_groups_separated_names_under_one_rail_entry_per_letter() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "people-rail");
+    for (index, title) in ["123", "Alice", "Bob", "Álvaro", "李"].iter().enumerate() {
+        super::room_support::command(
+            &handle,
+            "person.add",
+            json!({ "title": title }),
+            &format!("person-{index}"),
+        );
+    }
+    let shown = super::room_support::open(&handle, "people", true);
+    let sections: Vec<_> = ready_blocks(shown.room.as_ref().expect("the roster"))
+        .iter()
+        .filter_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Section(section)) if section.rail => {
+                Some((section.heading.as_str(), section.blocks.len()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sections, [("A", 2), ("B", 1), ("#", 2)]);
+}
+
+#[test]
+fn people_search_reads_no_roster_until_the_query_is_cleared() {
+    use centraid_search::runner::{Batch, Status};
+
+    let door = Recorder::default();
+    let mut page = centraid_screens::room::people::registry()
+        .make("people")
+        .expect("the People page");
+    let mut ui = centraid_screens::room::ui::Ui::default();
+    ui.set_term("Maya");
+    *door.search_reply.lock().unwrap() = Some(Status::Pending);
+    let pending = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(ready_blocks(&pending).is_empty());
+
+    *door.search_reply.lock().unwrap() = Some(Status::Ready(Ok(Batch {
+        page: centraid_search::Page {
+            rows: Vec::new(),
+            next: None,
+        },
+        corrected: String::new(),
+        indexing: false,
+        scope: String::new(),
+    })));
+    let empty = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(matches!(
+        ready_blocks(&empty)[0].kind,
+        Some(wire::room_block::Kind::Empty(_))
+    ));
+
+    ui.set_term("Ravi");
+    *door.search_reply.lock().unwrap() = Some(Status::Ready(Err("unavailable".to_owned())));
+    let failed = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(matches!(failed.state, Some(wire::room::State::Failed(_))));
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 0);
+
+    ui.set_term("  ");
+    let roster = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(matches!(roster.state, Some(wire::room::State::Failed(_))));
+    assert!(door.read_calls.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn locker_search_reads_and_selects_only_matching_items() {
+    use centraid_search::runner::{Batch, Status};
+
+    let door = Recorder::default();
+    door.locker_open.store(true, Ordering::Relaxed);
+    let mut page = centraid_screens::room::locker::registry()
+        .make("locker")
+        .expect("the Locker page");
+    let mut ui = centraid_screens::room::ui::Ui::default();
+    ui.set_term("Harbour");
+    *door.search_reply.lock().unwrap() = Some(Status::Pending);
+    let pending = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(pending.secure);
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 0);
+    assert!(ready_blocks(&pending).is_empty());
+
+    let item = "01900000-0000-7000-8000-000000000123";
+    *door.search_reply.lock().unwrap() = Some(Status::Ready(Ok(Batch {
+        page: centraid_search::Page {
+            rows: vec![centraid_search::Target {
+                entity: "locker_item".to_owned(),
+                id: item.to_owned(),
+                title: "Harbour".to_owned(),
+                ..Default::default()
+            }],
+            next: None,
+        },
+        corrected: String::new(),
+        indexing: false,
+        scope: "locker".to_owned(),
+    })));
+    ui.select_mode(true);
+    ui.pick("unrelated");
+    let found = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(found.secure);
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(ui.picked_count(), 0);
+    assert!(!ui.pick_all());
+    assert_eq!(ui.picked().collect::<Vec<_>>(), [item]);
+
+    ui.set_term("  ");
+    let list = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(list.secure);
+    assert!(matches!(list.state, Some(wire::room::State::Failed(_))));
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn a_new_search_cannot_select_hits_from_the_previous_query_while_it_waits() {
+    use centraid_screens::room::{Ui, docs, notes, people};
+    use centraid_search::runner::Status;
+
+    for (app, entity, registry) in [
+        ("notes", "note", notes::registry()),
+        ("docs", "document", docs::registry()),
+        ("people", "person", people::registry()),
+    ] {
+        let door = Recorder::default();
+        *door.search_reply.lock().unwrap() = Some(Status::Pending);
+        let mut page = registry.make(app).expect("an app page");
+        let mut ui = Ui::default();
+        ui.set_term("Harbour");
+        ui.begin_search("Harbour");
+        ui.append_search_page(
+            vec![centraid_search::Target {
+                entity: entity.to_owned(),
+                id: "first".to_owned(),
+                title: "Harbour".to_owned(),
+                ..Default::default()
+            }],
+            None,
+        );
+        ui.set_term(" Harbour ");
+        assert_eq!(ui.search_hits().len(), 1);
+        ui.set_term("Lagoon");
+        ui.select_mode(true);
+        page.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(ui.search_pending);
+        assert!(ui.search_hits().is_empty(), "{app}");
+        assert!(!ui.pick_all());
+        assert_eq!(ui.picked_count(), 0, "{app}");
+    }
+}
+
+#[test]
+fn a_search_does_not_load_the_pages_hidden_behind_its_results() {
+    use centraid_screens::room::{docs, notes, photos};
+    use centraid_search::runner::Status;
+
+    for (key, registry, metadata_reads) in [
+        ("photos", photos::registry(), 0),
+        ("notes", notes::registry(), 2), // Personal note count and export availability.
+        ("docs", docs::registry(), 2),   // Filter labels and library count.
+    ] {
+        let door = Recorder::default();
+        *door.search_reply.lock().unwrap() = Some(Status::Pending);
+        let mut page = registry.make(key).expect("an app page");
+        let mut ui = centraid_screens::room::ui::Ui::default();
+        ui.set_term("Harbour");
+        let pending = page.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(
+            matches!(pending.state, Some(wire::room::State::Ready(_))),
+            "{key}"
+        );
+        // The recorder refuses each read, so the next attempted read opens a new reader.
+        assert_eq!(
+            door.read_calls.load(Ordering::Relaxed),
+            metadata_reads,
+            "{key}"
+        );
+
+        ui.set_term("");
+        let list = page.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(
+            matches!(list.state, Some(wire::room::State::Failed(_))),
+            "{key}"
+        );
+    }
 }
 
 #[test]
@@ -1021,7 +1216,7 @@ fn a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered() {
             &commands,
             &owner,
             &centraid_vault::commands::Command::new(
-                "note.create",
+                "note.add",
                 json!({"title":"First note", "body":"Seed"}),
             ),
         )
@@ -1049,7 +1244,7 @@ fn a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered() {
             &commands,
             &owner,
             &centraid_vault::commands::Command::new(
-                "note.create",
+                "note.add",
                 json!({"title":"Added while covered", "body":"Fresh"}),
             ),
         )
@@ -1234,6 +1429,85 @@ fn a_reminder_with_an_alert_says_notifications_are_off() {
 }
 
 #[test]
+fn alert_settings_opens_the_remedy_for_the_displayed_warning() {
+    use wire::NotificationPermission::{Denied, Granted, NotAsked};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "alert-settings");
+    let task = super::room_support::command(
+        &handle,
+        "task.add",
+        json!({ "title": "Rent", "due": "2099-01-05T09:00", "reminders": [0] }),
+        "task",
+    );
+    let event = super::room_support::command(
+        &handle,
+        "event.add",
+        json!({ "title": "Dinner", "timing": "floating", "reminders": [10],
+                "starts": "2099-01-05T18:00", "ends": "2099-01-05T19:00" }),
+        "event",
+    );
+    let task = task["id"].as_str().expect("task id");
+    let event = event["id"].as_str().expect("event id");
+    let door = Recorder::default();
+    *door.reader_path.lock().unwrap() = Some(
+        handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("the path"),
+    );
+    for key in [
+        format!("reminders/task/{task}"),
+        format!("reminders/task/{task}/edit"),
+        format!("calendar/event/{event}"),
+        format!("calendar/event/{event}/edit"),
+        "settings".to_owned(),
+        "settings/details".to_owned(),
+    ] {
+        for (permission, channel_off, exact_denied, target) in [
+            (Granted, false, true, Some("exact_alarms")),
+            (Granted, true, true, Some("notifications")),
+            (Denied, false, true, Some("notifications")),
+            (Denied, false, false, Some("notifications")),
+            (Granted, false, false, None),
+            (NotAsked, false, true, None),
+        ] {
+            *door.alerts.lock().unwrap() = centraid_screens::kit::permission::AlertFacts {
+                permission: Some(permission),
+                channel_off,
+                exact_denied,
+                ..Default::default()
+            };
+            let mut rooms = Rooms::new(centraid_screens::room::shell::registry());
+            let shown = rooms.open(&door, &key, "home", true).expect("opens");
+            assert_eq!(
+                snapshot::render(&shown.room).contains("Allow exact timing"),
+                target == Some("exact_alarms"),
+                "{key}"
+            );
+            assert!(rooms.take_effects().is_empty(), "{key}");
+            rooms
+                .event(&door, shown.instance, &tap("alerts/settings"))
+                .expect("tap");
+            let effects = rooms.take_effects();
+            let actual = match effects.as_slice() {
+                [] => None,
+                [
+                    wire::ShellEffect {
+                        kind: Some(wire::shell_effect::Kind::OpenSettings(open)),
+                        ..
+                    },
+                ] => Some(open.system.as_str()),
+                _ => panic!("{key}: expected a single settings effect, got {effects:?}"),
+            };
+            assert_eq!(
+                actual, target,
+                "{key} {permission:?} {channel_off} {exact_denied}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_items_page_says_notifications_are_off_only_when_an_alert_is_still_to_come() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = super::room_support::phone(dir.path(), "alerts-off");
@@ -1250,7 +1524,7 @@ fn an_items_page_says_notifications_are_off_only_when_an_alert_is_still_to_come(
     let plain = made("task.add", json!({ "title": "Milk" }));
     let event = |day: &str| {
         made(
-            "event.propose",
+            "event.add",
             json!({ "title": "Dinner", "timing": "floating", "reminders": [10],
                     "starts": format!("{day}T18:00"), "ends": format!("{day}T19:00") }),
         )

@@ -1,7 +1,7 @@
 //! Calendar as a calendar file (#1185, #1214): `event.export_ics` writes RFC 5545 text a calendar
 //! app reads back (unfolded, split into lines, unescaped), names the file for what it holds, leaves
 //! the trash out and writes nothing. Nothing imports a calendar file: a phone's calendar is
-//! followed, and a member adds an event by `event.propose`.
+//! followed, and a member adds an event by `event.add`.
 
 use crate::common;
 
@@ -52,7 +52,7 @@ fn an_event_is_written_with_escaping_folding_and_its_own_zone() {
     let w = World::new("ics_event");
     let title = format!("Plan, review; \"launch\" {}", "é".repeat(60));
     w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": title, "starts": "2026-03-02T09:00", "ends": "2026-03-02T10:00",
                 "zone": "Europe/Paris", "description": "line one\nline two, with a comma",
                 "reminders": [15, 0], "url": "https://example.com/launch",
@@ -91,7 +91,7 @@ fn an_event_is_written_with_escaping_folding_and_its_own_zone() {
 fn event_url_line_breaks_are_percent_encoded_not_emitted_as_new_properties() {
     let w = World::new("ics_url_lines");
     w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Review", "starts": "2026-03-02T09:00",
                 "url": "https://example.test/item\r\nSUMMARY:Injected" }),
     );
@@ -115,11 +115,12 @@ fn event_url_line_breaks_are_percent_encoded_not_emitted_as_new_properties() {
 fn all_day_and_floating_events_keep_their_reading() {
     let w = World::new("ics_forms");
     w.ok(
-        "event.propose",
-        json!({ "title": "Holiday", "starts": "2026-03-05", "ends": "2026-03-06", "busy": false }),
+        "event.add",
+        json!({ "title": "Holiday", "starts": "2026-03-05", "ends": "2026-03-06", "busy": false,
+                "reminders": [1440, 540, -180] }),
     );
     w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Lunch", "starts": "2026-03-04T12:30", "ends": "2026-03-04T13:00" }),
     );
     let (_, text) = file(&w, json!({}));
@@ -128,6 +129,9 @@ fn all_day_and_floating_events_keep_their_reading() {
     assert!(has(&l, "DTSTART;VALUE=DATE:20260305"));
     assert!(has(&l, "DTEND;VALUE=DATE:20260307"));
     assert!(has(&l, "TRANSP:TRANSPARENT"));
+    for trigger in ["TRIGGER:-PT900M", "TRIGGER:PT0S", "TRIGGER:PT720M"] {
+        assert!(has(&l, trigger), "{trigger}: {text}");
+    }
     assert!(has(&l, "DTSTART:20260304T123000"));
     assert!(has(&l, "DTEND:20260304T130000"));
 }
@@ -137,7 +141,7 @@ fn a_series_carries_its_rule_its_skipped_day_and_its_moved_day() {
     let w = World::new("ics_series");
     let id = id(
         &w,
-        "event.propose",
+        "event.add",
         json!({ "title": "Standup", "starts": "2026-03-02T09:00", "ends": "2026-03-02T09:30",
                 "zone": "Europe/Paris", "rule": "FREQ=WEEKLY" }),
     );
@@ -180,7 +184,7 @@ fn a_split_series_is_two_events_the_first_ending_in_an_until() {
     let w = World::new("ics_split");
     let id = id(
         &w,
-        "event.propose",
+        "event.add",
         json!({ "title": "Standup", "starts": "2026-03-02T09:00", "ends": "2026-03-02T09:30",
                 "zone": "Europe/Paris", "rule": "FREQ=WEEKLY" }),
     );
@@ -204,16 +208,16 @@ fn a_calendar_is_its_own_file_one_event_is_named_for_it_and_the_trash_is_left_ou
     let work = w.container("calendar", "Work");
     let kept = id(
         &w,
-        "event.propose",
-        json!({ "title": "Review", "starts": "2026-03-03T10:00", "calendar_id": work }),
+        "event.add",
+        json!({ "title": "Review", "starts": "2026-03-03T10:00", "parent_id": work }),
     );
     let gone = id(
         &w,
-        "event.propose",
-        json!({ "title": "Cancelled plans", "starts": "2026-03-03T14:00", "calendar_id": work }),
+        "event.add",
+        json!({ "title": "Cancelled plans", "starts": "2026-03-03T14:00", "parent_id": work }),
     );
     w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Elsewhere", "starts": "2026-03-04T10:00" }),
     );
     w.ok("entity.trash", json!({ "id": gone }));
@@ -242,7 +246,7 @@ fn an_event_carries_its_guests_with_their_answers_roles_organizer_and_its_travel
     let w = World::new("ics_guests");
     let id = id(
         &w,
-        "event.propose",
+        "event.add",
         json!({ "title": "Party", "starts": "2026-03-07T18:00", "ends": "2026-03-07T20:00",
                 "zone": "Europe/Paris", "travel_min": 25,
                 "guests": [
@@ -279,7 +283,7 @@ fn an_event_carries_its_guests_with_their_answers_roles_organizer_and_its_travel
 fn id_of(w: &World) -> String {
     id(
         w,
-        "event.propose",
+        "event.add",
         json!({ "title": "Alone", "starts": "2026-03-08T18:00" }),
     )
 }
@@ -289,7 +293,7 @@ fn a_changed_day_of_a_series_is_its_own_event_with_the_guests_repeated() {
     let w = World::new("ics_day");
     let id = id(
         &w,
-        "event.propose",
+        "event.add",
         json!({ "title": "Standup", "starts": "2026-03-02T09:00", "ends": "2026-03-02T09:30",
                 "zone": "Europe/Paris", "rule": "FREQ=WEEKLY",
                 "guests": [{ "address": "ada@example.com" }] }),

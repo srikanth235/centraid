@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 fn standup(w: &World) -> String {
     w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Standup", "starts": "2026-03-02T09:00", "ends": "2026-03-02T09:30",
                 "zone": "Europe/Paris", "rule": "FREQ=WEEKLY" }),
     )["id"]
@@ -22,7 +22,7 @@ fn standup(w: &World) -> String {
 }
 
 fn event(w: &World, input: Value) -> String {
-    w.ok("event.propose", input)["id"]
+    w.ok("event.add", input)["id"]
         .as_str()
         .expect("an id")
         .to_owned()
@@ -95,7 +95,7 @@ fn a_zoned_time_is_the_instant_its_wall_clock_is_and_a_skipped_clock_is_refused(
         Some("zoned Europe/Paris")
     );
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Gap", "starts": "2026-03-29T02:30", "zone": "Europe/Paris" }),
     );
     assert!(
@@ -132,7 +132,7 @@ fn a_floating_time_is_a_wall_clock_to_the_minute_and_an_all_day_one_a_date() {
         Some("2026-03-05T12:00 2026-03-05T13:00 -")
     );
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Odd", "starts": "2026-03-05T12:00:30", "timing": "floating" }),
     );
     assert!(sentence.contains("to the minute"), "{sentence}");
@@ -151,19 +151,19 @@ fn a_floating_time_is_a_wall_clock_to_the_minute_and_an_all_day_one_a_date() {
         Some("all-day 2026-03-05 2026-03-07")
     );
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Mixed", "starts": "2026-03-05T09:00", "timing": "all-day" }),
     );
     assert!(sentence.contains("date"), "{sentence}");
     // A zone belongs to a zoned time alone.
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Zoned all-day", "starts": "2026-03-05", "timing": "all-day", "zone": "Europe/Paris" }),
     );
     assert!(sentence.contains("zone"), "{sentence}");
     // An event ends after it starts.
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Backwards", "starts": "2026-03-05T10:00", "ends": "2026-03-05T09:00", "timing": "floating" }),
     );
     assert!(sentence.contains("end after"), "{sentence}");
@@ -186,7 +186,7 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
     let work = w.container("calendar", "Work");
     let id = event(
         &w,
-        json!({ "title": "Review", "starts": "2026-03-05T10:00", "timing": "floating", "calendar_id": work }),
+        json!({ "title": "Review", "starts": "2026-03-05T10:00", "timing": "floating", "parent_id": work }),
     );
     assert_eq!(
         text(&w, "SELECT parent_id FROM entity WHERE id = ?1", &[&id]).as_deref(),
@@ -203,28 +203,28 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
     );
     // A move to another calendar goes through `entity.move`; the event edit does not carry a calendar.
     let home = w.container("calendar", "Home");
-    w.ok("entity.move", json!({ "id": &id, "parent": &home }));
+    w.ok("entity.move", json!({ "id": &id, "parent_id": &home }));
     assert_eq!(
         text(&w, "SELECT parent_id FROM entity WHERE id = ?1", &[&id]).as_deref(),
         Some(home.as_str())
     );
     assert!(
-        w.run("event.edit", json!({ "id": &id, "calendar_id": &home }))
+        w.run("event.edit", json!({ "id": &id, "parent_id": &home }))
             .status
             != centraid_vault::CommandStatus::Executed
     );
     // An event is not at the top level, and not in a task list.
-    let sentence = w.refused("entity.move", json!({ "id": &id, "parent": null }));
+    let sentence = w.refused("entity.move", json!({ "id": &id, "parent_id": null }));
     assert!(sentence.contains("calendar"), "{sentence}");
     let project = w.container("task_list", "Roof");
-    let sentence = w.refused("entity.move", json!({ "id": &id, "parent": &project }));
+    let sentence = w.refused("entity.move", json!({ "id": &id, "parent_id": &project }));
     assert!(
         sentence.contains("That event can’t go inside a task list."),
         "{sentence}"
     );
     let sentence = w.refused(
-        "event.propose",
-        json!({ "title": "Lost", "starts": "2026-03-05", "calendar_id": &project }),
+        "event.add",
+        json!({ "title": "Lost", "starts": "2026-03-05", "parent_id": &project }),
     );
     assert!(
         sentence.contains("That event can’t go inside a task list."),
@@ -240,6 +240,52 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
     w.ok("entity.trash", json!({ "id": &plain }));
     w.ok("entity.restore", json!({ "id": &plain }));
     assert!(!w.stamp(&plain).is_empty());
+}
+
+#[test]
+fn replacing_a_venue_invalidates_its_old_coordinates_and_place_on_edits_and_splits() {
+    let w = World::new("event-location-change");
+    let place = w.made(Kind::Place, "Studio");
+    let id = event(
+        &w,
+        json!({"title":"Practice","starts":"2026-03-02T09:00","timing":"floating","rule":"FREQ=WEEKLY",
+        "location":"Studio","lat":51.5,"lon":-0.1,"place_id":place}),
+    );
+    let saved_place = |id: &str| text(&w, "SELECT place_id FROM event WHERE id = ?1", &[id]);
+    let coords = |id: &str| {
+        w.one::<bool>(
+            "SELECT lat IS NOT NULL AND lon IS NOT NULL FROM event WHERE id=?1",
+            &[id],
+        )
+    };
+    w.ok("event.edit", json!({"id":id,"location":" Studio "}));
+    let split = w.ok(
+        "event.split",
+        json!({"id":id,"original_start":"2026-03-16T09:00","location":"New studio"}),
+    );
+    let later = split["new_id"].as_str().expect("new series");
+    assert_eq!(saved_place(later), None);
+    assert!(!coords(later));
+    assert_eq!(saved_place(&id), Some(place.clone()));
+    assert!(coords(&id));
+    w.ok(
+        "event.edit",
+        json!({"id":id,"location":"New studio","lat":41.0,"lon":15.0}),
+    );
+    assert_eq!(saved_place(&id), None);
+    assert_eq!(
+        w.one::<f64>("SELECT lat FROM event WHERE id=?1", &[&id]),
+        41.0
+    );
+    w.ok(
+        "event.edit",
+        json!({"id":id,"location":"Studio","place_id":place}),
+    );
+    assert_eq!(saved_place(&id), Some(place));
+    assert!(!coords(&id));
+    w.ok("event.edit", json!({"id":id,"location":null}));
+    assert_eq!(saved_place(&id), None);
+    assert!(!coords(&id));
 }
 
 #[test]
@@ -681,7 +727,7 @@ fn a_day_of_a_series_is_skipped_moved_and_put_back_by_its_wall_clock() {
 fn a_day_with_its_own_timing_keeps_it_and_one_that_states_the_series_own_stores_none() {
     let w = World::new("event_day_timing");
     let id = w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Holiday", "starts": "2026-03-02", "ends": "2026-03-02", "rule": "FREQ=WEEKLY" }),
     )["id"]
         .as_str()
@@ -1036,7 +1082,6 @@ fn an_events_alerts_are_reminder_rows_set_changed_and_moved_with_the_event() {
         json!({ "id": &id, "starts": "2099-03-06T10:00" }),
     );
     assert_eq!(fire(&w), vec!["2099-03-05T10:00", "2099-03-06T09:50"]);
-    // A reminder is a lead of 0 minutes to a year before, and nothing else (the input schema says so).
     assert!(
         w.vault()
             .execute(
@@ -1053,6 +1098,155 @@ fn an_events_alerts_are_reminder_rows_set_changed_and_moved_with_the_event() {
     // Clearing the reminders removes their rows and derived alerts.
     w.ok("event.edit", json!({ "id": &id, "reminders": null }));
     assert!(leads(&w).is_empty() && fire(&w).is_empty());
+}
+
+#[test]
+fn an_event_takes_ten_alerts_and_one_that_came_with_more_keeps_them() {
+    let w = World::new("event_alert_limit");
+    let start = json!({ "title": "Launch", "starts": "2099-03-05T10:00", "timing": "floating" });
+    let with = |leads: Vec<i64>| {
+        let mut input = start.clone();
+        input["reminders"] = json!(leads);
+        input
+    };
+    let refused = |name: &str, input: Value| w.refused(name, input);
+    let limit = "An event can have up to 10 alerts.";
+    assert!(refused("event.add", with((1..=11).collect())).contains(limit));
+    let id = event(&w, with((1..=10).collect()));
+    let edit = |leads: Vec<i64>| json!({ "id": &id, "reminders": leads });
+    assert!(refused("event.edit", edit((1..=11).collect())).contains(limit));
+    w.commit(|tx| {
+        for lead in 11..=12 {
+            tx.connection().execute(
+                "INSERT INTO reminder (id, entity_id, entity_kind, offset_min) VALUES (randomblob(16), ?1, 'event', ?2)",
+                rusqlite::params![common::bind_param(&id), lead],
+            )?;
+        }
+        Ok(())
+    });
+    w.ok("event.edit", edit((2..=13).collect()));
+    assert!(refused("event.edit", edit((1..=13).collect())).contains("up to 12 alerts"));
+}
+
+#[test]
+fn an_all_day_event_can_alert_later_on_its_day_until_it_gets_a_time() {
+    let w = World::new("event_alert_later");
+    let id = event(
+        &w,
+        json!({ "title": "Fair", "starts": "2099-03-05", "timing": "all-day", "reminders": [-180, 1440] }),
+    );
+    let fire = |w: &World| {
+        w.strings(
+            "SELECT a.fire_key FROM alert a JOIN reminder r ON r.id = a.reminder_id
+              WHERE r.entity_id = ?1 ORDER BY a.fire_key",
+            &[&id],
+        )
+    };
+    assert_eq!(fire(&w), ["2099-03-04T09:00", "2099-03-05T12:00"]);
+    w.ok(
+        "event.edit",
+        json!({ "id": &id, "starts": "2099-03-05T18:00", "timing": "floating" }),
+    );
+    assert_eq!(fire(&w), ["2099-03-04T18:00", "2099-03-05T18:00"]);
+}
+
+#[test]
+fn a_new_event_starts_with_the_alert_chosen_for_its_kind_or_its_calendar() {
+    let w = World::new("event_new_alerts");
+    let calendar = |title: &str| {
+        w.ok(
+            "container.add",
+            json!({ "kind": "calendar", "title": title }),
+        )["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let (work, school, quiet) = (calendar("Work"), calendar("School"), calendar("Quiet"));
+    let leads = |id: &str| {
+        w.strings(
+            "SELECT CAST(offset_min AS TEXT) FROM reminder WHERE entity_id = ?1",
+            &[id],
+        )
+    };
+    let timed = json!({ "title": "Call", "starts": "2099-03-05T10:00", "timing": "floating" });
+    let day = json!({ "title": "Fair", "starts": "2099-03-05", "timing": "all-day" });
+    let on = |mut input: Value, calendar: &str| {
+        input["parent_id"] = json!(calendar);
+        input
+    };
+    let before = event(&w, timed.clone());
+    let chosen = json!({ "timed": 30, "all_day": 1440, "calendars": [
+        { "calendar_id": work, "offset_min": 10 },
+        { "calendar_id": school, "offset_min": 2880 },
+        { "calendar_id": quiet, "offset_min": null },
+    ] });
+    let done = w.ok("event.set_new_alerts", chosen.clone());
+    assert_eq!(
+        done["replaced"],
+        json!({ "timed": null, "all_day": null, "calendars": [] })
+    );
+    assert!(
+        leads(&before).is_empty(),
+        "an event that exists keeps what it has"
+    );
+    for (input, lead) in [
+        (timed.clone(), vec!["30"]),
+        (day.clone(), vec!["1440"]),
+        (on(timed.clone(), &work), vec!["10"]),
+        (on(day.clone(), &work), vec!["1440"]),
+        (on(timed.clone(), &school), vec!["2880"]),
+        (on(day.clone(), &school), vec!["2880"]),
+        (on(timed.clone(), &quiet), vec![]),
+        (on(day, &quiet), vec![]),
+    ] {
+        assert_eq!(leads(&event(&w, input.clone())), lead, "{input}");
+    }
+    let mut stated = timed.clone();
+    stated["reminders"] = json!([]);
+    assert!(leads(&event(&w, stated)).is_empty());
+    let mut arrived = timed.clone();
+    arrived["arrived_via"] = json!("ics");
+    arrived["arrived_label"] = json!("trip.ics");
+    assert!(leads(&event(&w, arrived)).is_empty());
+
+    assert_eq!(w.ok("event.set_new_alerts", chosen)["changed"], false);
+    let undone = w.ok("event.set_new_alerts", done["replaced"].clone());
+    assert_eq!(undone["changed"], true);
+    assert!(leads(&event(&w, timed)).is_empty());
+}
+
+#[test]
+fn a_default_alert_out_of_range_or_for_a_calendar_that_is_gone_is_refused() {
+    let w = World::new("event_new_alerts_refused");
+    let gone = event(
+        &w,
+        json!({ "title": "Not a calendar", "starts": "2099-03-05T10:00", "timing": "floating" }),
+    );
+    let own = |id: &str| json!({ "calendar_id": id, "offset_min": 10 });
+    let said = w.refused(
+        "event.set_new_alerts",
+        json!({ "timed": null, "all_day": null, "calendars": [own(&gone)] }),
+    );
+    assert!(said.contains("That calendar is no longer here."), "{said}");
+    let work = w.ok(
+        "container.add",
+        json!({ "kind": "calendar", "title": "Work" }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    w.refused(
+        "event.set_new_alerts",
+        json!({ "timed": null, "all_day": null, "calendars": [own(&work), own(&work)] }),
+    );
+    w.ok(
+        "event.set_new_alerts",
+        json!({ "timed": null, "all_day": -180, "calendars": [own(&work)] }),
+    );
+    w.ok("entity.trash", json!({ "id": work }));
+    w.ok("entity.purge", json!({ "id": work }));
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM calendar_alert", &[]), 0);
 }
 
 #[test]
@@ -1128,14 +1322,14 @@ fn event_coords_conference_url_and_attachments_propose_edit_occurrence_and_split
     let w = World::new("event_tier2");
     assert!(
         w.refused(
-            "event.propose",
+            "event.add",
             json!({ "title": "Bad coords", "starts": "2026-03-02T09:00", "lat": 37.7 })
         )
         .contains("Enter both latitude and longitude.")
     );
     assert!(
         w.refused(
-            "event.propose",
+            "event.add",
             json!({ "title": "Bad conf", "starts": "2026-03-02T09:00", "conference_url": "   " })
         )
         .contains("conference link")

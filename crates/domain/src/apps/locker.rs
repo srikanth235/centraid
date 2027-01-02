@@ -116,8 +116,8 @@ pub struct LockerPasskeyMeta {
     pub user_handle: Option<String>,
     pub user_name: Option<String>,
     pub display_name: Option<String>,
-    pub sign_count: i64,
     pub created_at: String,
+    pub last_used_at: Option<String>,
 }
 
 impl LockerPasskeyMeta {
@@ -130,8 +130,8 @@ impl LockerPasskeyMeta {
             user_handle: row.get("user_handle")?,
             user_name: row.get("user_name")?,
             display_name: row.get("display_name")?,
-            sign_count: row.get("sign_count")?,
             created_at: instant(row, "created_at")?,
+            last_used_at: opt_instant(row, "last_used_at")?,
         })
     }
 }
@@ -336,7 +336,7 @@ pub const PASSKEYS_OF_ITEM: Read<LockerPasskeyMeta> = read(
         name: "locker.passkeys_of_item",
         shape: Shape::BoundedChild,
         sql: "SELECT p.id, p.item_id, p.rp_id, p.rp_name, p.user_handle, p.user_name, \
-                     p.display_name, p.sign_count, p.created_at \
+                     p.display_name, p.created_at, p.last_used_at \
               FROM locker_item_passkey p JOIN entity e ON e.id = p.item_id \
               WHERE p.item_id = :item_id AND e.deleted_at IS NULL \
               ORDER BY p.id ASC LIMIT 51",
@@ -472,16 +472,17 @@ pub struct LockerTag {
 pub const ITEM_TAGS: Read<LockerTag> = read(
     ReadDecl {
         name: "locker.item_tags",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title \
               FROM edge x JOIN grouping c ON c.id = x.to_id JOIN entity e ON e.id = c.id \
               WHERE x.from_id = :id AND x.rel = 'tagged' AND c.kind = 'tag' AND e.deleted_at IS NULL \
-              ORDER BY x.to_id ASC LIMIT 51",
+                AND x.to_id > :after_id \
+              ORDER BY x.to_id ASC LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge", "grouping", "entity"],
         across: &[],
-        bound: 50,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     |row| {
         Ok(LockerTag {
@@ -508,7 +509,7 @@ pub const READS: &[ReadDecl] = &[
 ];
 
 pub const KINDS: &[KindDecl] = &[KindDecl::new(
-    "locker_item",
+    centraid_vault::model::Kind::LockerItem,
     "locker",
     "item",
     "items",

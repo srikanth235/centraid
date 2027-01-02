@@ -30,8 +30,10 @@ pub mod canonical;
 pub mod chat;
 pub mod clock;
 pub mod commands;
+pub mod creation_place;
 pub mod custody;
 pub mod decode;
+pub mod document_text;
 pub mod error;
 pub mod file;
 pub mod first_item;
@@ -47,6 +49,7 @@ pub mod model;
 pub mod originals;
 pub mod page;
 pub mod pagesource;
+pub mod pdf;
 pub mod plans;
 pub mod portable;
 pub mod rich_text;
@@ -59,6 +62,7 @@ pub mod testdoor;
 pub mod tidy;
 pub mod time;
 pub mod value;
+pub mod views;
 pub mod words;
 
 /// SQLite, AS THIS CRATE LINKS IT.

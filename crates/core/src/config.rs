@@ -94,6 +94,9 @@ pub struct CoreConfig {
     /// Test-only fast path: clone a cached schema image with `synchronous = OFF` instead of
     /// executing baseline DDL and `fsync` on every scratch vault.
     pub fast_test: bool,
+    /// The sealed copy the iPhone's fill extension fills from (#1301), shared with every vault this core
+    /// opens. The default keeps none.
+    pub filling: crate::locker_fill::keeper::Keeper,
 }
 
 /// The directory a shelf holds its vaults in, and the one debug hook it takes.
@@ -148,6 +151,7 @@ impl CoreConfig {
             without_vault: false,
             pkarr_relays: None,
             fast_test: false,
+            filling: crate::locker_fill::keeper::Keeper::default(),
         }
     }
 

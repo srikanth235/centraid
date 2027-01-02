@@ -17,6 +17,9 @@ use super::pair::{self, ClaimAnswer, GrantedToken};
 use super::{Keyring, Plane, now_ms, plane_error};
 use crate::error::{CoreError, Result};
 
+const FIND_GATEWAY: std::time::Duration = std::time::Duration::from_secs(10);
+const CHECK_ELSEWHERE: std::time::Duration = std::time::Duration::from_secs(2);
+
 const RESTORING: &str = "vault.db.restoring";
 
 const HELD: &str = "vault.db";
@@ -212,27 +215,16 @@ fn discover_slot_candidates(
     indices: &[u32],
     pkarr_relays: Option<&[String]>,
     runtime: &tokio::runtime::Handle,
+    budget: std::time::Duration,
 ) -> Vec<Candidate> {
-    use centraid_gateway::client::pkarr::{
-        default_pkarr_client, pkarr_client_with_relays, resolve_all_discovery_slots,
-    };
+    use centraid_gateway::client::pkarr::{phone_pkarr_client, resolve_all_discovery_slots};
     use centraid_gateway::rules::ids::Secret;
     use centraid_gateway::rules::payload::PAYLOAD_VERSION;
 
     if matches!(pkarr_relays, Some([])) {
         return Vec::new();
     }
-    let pkarr = match pkarr_relays {
-        Some(list) => {
-            let refs: Vec<&str> = list.iter().map(String::as_str).collect();
-            pkarr_client_with_relays(&refs)
-        }
-        None => default_pkarr_client(),
-    };
-    let Ok(pkarr) = pkarr else {
-        return Vec::new();
-    };
-
+    let pkarr = tokio::sync::OnceCell::new();
     let target_indices: Vec<u32> = if indices.is_empty() {
         vec![0]
     } else {
@@ -248,10 +240,12 @@ fn discover_slot_candidates(
         let keyring = Keyring::of(keys);
         let k_backup = *keyring.backup.k_backup();
         let resolved = runtime.block_on(async {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                resolve_all_discovery_slots(&k_backup, &pkarr),
-            )
+            tokio::time::timeout(budget, async {
+                let client = pkarr
+                    .get_or_try_init(|| phone_pkarr_client(pkarr_relays))
+                    .await?;
+                resolve_all_discovery_slots(&k_backup, client).await
+            })
             .await
         });
         if let Ok(Ok(slots)) = resolved {
@@ -352,6 +346,7 @@ pub(super) fn run_controlled(
                 &request.indices,
                 pkarr_relays,
                 runtime,
+                FIND_GATEWAY,
             ))
             .iter()
             .find_map(&mut reach)
@@ -1200,7 +1195,13 @@ impl Scan<'_> {
     ) -> Result<Vec<wire::BackupElsewhere>> {
         let mut listed = self.listed.borrow_mut();
         let listed = listed.get_or_insert_with(|| {
-            discover_slot_candidates(self.seed, &[index], self.pkarr_relays, self.runtime)
+            discover_slot_candidates(
+                self.seed,
+                &[index],
+                self.pkarr_relays,
+                self.runtime,
+                CHECK_ELSEWHERE,
+            )
         });
         let mut asked = std::collections::BTreeSet::from([self.payload.gw.hex()]);
         let mut found = Vec::new();
@@ -2098,7 +2099,7 @@ mod held_tests {
                     &registry,
                     &Principal::owner("phone"),
                     &Command::new(
-                        "note.create",
+                        "note.add",
                         serde_json::json!({ "title": format!("note {index}"), "body": "words" }),
                     ),
                 )

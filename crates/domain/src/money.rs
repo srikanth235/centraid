@@ -229,21 +229,35 @@ fn parse_magnitude(text: &str, exponent: u32, locale: &str) -> Option<u64> {
     value.checked_mul(10_u64.checked_pow(exponent - u32::try_from(fraction.len()).ok()?)?)
 }
 
-/// A minor amount as a member types it: `231.40`, `4250` for a currency with no
-/// decimals.
+pub use centraid_vault::commands::money::amount_text;
+
+pub const BUDGET_HISTORY: i32 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BudgetMonth {
+    pub budget: Option<(i64, bool)>,
+    pub spent: i64,
+}
+
 #[must_use]
-pub fn amount_text(minor: i64, exponent: u32) -> String {
-    if exponent == 0 {
-        return minor.to_string();
-    }
-    let sign = if minor < 0 { "-" } else { "" };
-    let digits = format!(
-        "{:0>width$}",
-        minor.unsigned_abs(),
-        width = exponent as usize + 1
-    );
-    let (whole, fraction) = digits.split_at(digits.len() - exponent as usize);
-    format!("{sign}{whole}.{fraction}")
+pub fn shift_ym(year: i32, month: u32, delta: i32) -> (i32, u32) {
+    let total = year * 12 + (month as i32 - 1) + delta;
+    let y = total.div_euclid(12);
+    let m = total.rem_euclid(12) as u32 + 1;
+    (y, m)
+}
+
+#[must_use]
+pub fn carried_into(months: &[BudgetMonth]) -> i64 {
+    months
+        .iter()
+        .fold(0_i64, |carried, month| match month.budget {
+            Some((amount, true)) => amount
+                .saturating_add(carried)
+                .saturating_sub(month.spent)
+                .max(0),
+            _ => 0,
+        })
 }
 
 #[cfg(test)]

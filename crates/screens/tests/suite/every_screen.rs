@@ -83,6 +83,13 @@ impl RoomHost for Flaky {
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
         self.inner.changed(&Ctx(ctx, &self.faults), tables);
     }
+    fn fill(
+        &self,
+        ctx: &dyn RoomCtx,
+        request: &wire::LockerFillRequest,
+    ) -> Result<wire::LockerFillResponse> {
+        self.inner.fill(&Ctx(ctx, &self.faults), request)
+    }
 }
 
 macro_rules! through {
@@ -117,9 +124,13 @@ impl RoomCtx for Ctx<'_> {
         free fn founded(&self) -> bool;
         free fn opening(&self) -> bool;
         read fn reader(&self) -> Result<centraid_domain::read::Reader>;
+        read fn alerting(&self, ids: &[String]) -> Result<Vec<String>>;
+        read fn place_turn(&self, task_id: &str) -> Result<centraid_vault::alerts::places::Turn>;
         free fn locker_unlocked(&self) -> bool;
+        free fn locker_fill(&self) -> Option<centraid_core::locker_fill::Desk>;
         read fn locker_shared_password_items(&self) -> Result<Vec<String>>;
         free fn locker_epoch(&self) -> u64;
+        free fn locker_activity(&self);
         free fn locker_locks_in_ms(&self) -> u64;
         free fn locker_cancel_check(&self);
         free fn locker_unlock(&self) -> Result<(u32, Option<String>)>;
@@ -130,6 +141,10 @@ impl RoomCtx for Ctx<'_> {
         free fn locker_import_preview(&self) -> Option<Arc<centraid_core::locker_import::ImportPreview>>;
         save fn locker_import_sealed(&self) -> Result<Value>;
         free fn locker_import_forget(&self);
+        save fn locker_file_sealed(&self, item: &str, path: &std::path::Path, name: &str, media_type: &str) -> Result<Value>;
+        read fn locker_file_note(&self, item: &str, field: &str) -> Result<centraid_core::locker_files::FileNote>;
+        save fn locker_file_renamed(&self, item: &str, field: &str, name: &str) -> Result<Value>;
+        read fn locker_file_opened(&self, item: &str, field: &str) -> Result<centraid_core::locker_files::OpenedFile>;
         read fn locker_reveal_field(&self, item: &str, field: &str) -> Result<zeroize::Zeroizing<String>>;
         read fn locker_otp_code(&self, item: &str, field: &str) -> Result<LockerCode>;
         read fn locker_reveal_earlier_field(&self, item: &str, seq: i64, field: &str) -> Result<zeroize::Zeroizing<String>>;
@@ -232,9 +247,22 @@ fn get<'a>(node: &'a Node, field: &str) -> &'a str {
 #[derive(Clone, Debug, PartialEq)]
 enum Control {
     Tap,
+    HoldPhoto(String),
+    PickDay(String),
+    Format(String, wire::RoomNoteFormatted),
     Text,
     Option(String),
     Flag,
+}
+
+impl Control {
+    /// The same for one control on two visits to its page.
+    fn name(&self) -> String {
+        match self {
+            Self::Format(..) => "Format".to_owned(),
+            other => format!("{other:?}"),
+        }
+    }
 }
 
 const CONTAINERS: &[&str] = &[
@@ -263,6 +291,16 @@ fn controls(room: &wire::Room) -> Vec<(String, Control, String)> {
                 n.parent == Some(at) && matches!(n.name.as_str(), "RoomMenu" | "RoomMenuItem")
             });
         for (field, id) in &node.text {
+            // These callbacks belong to a typed draft, never a tap on an idle page.
+            // Exercise both paths after a change in refused_autosave.
+            if node.name == "RoomInlineText"
+                && matches!(
+                    field.as_str(),
+                    "finish_selector_id" | "autosave_selector_id"
+                )
+            {
+                continue;
+            }
             if opens_menu
                 || !field.ends_with("selector_id")
                 || id.is_empty()
@@ -275,8 +313,41 @@ fn controls(room: &wire::Room) -> Vec<(String, Control, String)> {
             }
             let label = get(node, "label").to_owned();
             let mut push = |control| out.push((id.clone(), control, label.clone()));
+            if node.parent.is_some_and(|up| all[up].name == "RoomNoteKey") {
+                // The editor sends a key with its selection, and a key that opens a menu sends nothing.
+                if let Some(key) = note_key(room, id) {
+                    push(key);
+                }
+                continue;
+            }
             if field == "text_selector_id" || node.name == "RoomSearch" && field == "selector_id" {
                 push(Control::Text);
+            } else if node.name == "RoomFact"
+                && field == "open_selector_id"
+                && let Some(moment) = all
+                    .iter()
+                    .find(|n| n.parent == Some(at) && n.name == "RoomMoment")
+            {
+                // The calendar lives on the phone. Only the selected day reaches the core.
+                let day = if get(moment, "value").starts_with("2027-01-15") {
+                    "2027-01-16"
+                } else {
+                    "2027-01-15"
+                };
+                push(Control::PickDay(day.to_owned()));
+            } else if node.name == "RoomPhotoGrid" && field == "select_selector_id" {
+                // The grid sends a canvas event with a visible tile, never a bare tap.
+                if let Some(wire::room::State::Ready(ready)) = &room.state
+                    && let Some(thumb) = super::photo_lists::grids(&ready.blocks)
+                        .into_iter()
+                        .filter(|grid| grid.select_selector_id == *id)
+                        .flat_map(|grid| &grid.sections)
+                        .flat_map(|section| &section.tiles)
+                        .filter(|tile| !tile.existing && !tile.selector_id.is_empty())
+                        .find_map(|tile| tile.thumb.as_ref())
+                {
+                    push(Control::HoldPhoto(thumb.r#ref.clone()));
+                }
             } else if node.name == "RoomField" && field == "selector_id" {
                 let below = |name: &str| {
                     all.iter()
@@ -316,6 +387,35 @@ fn controls(room: &wire::Room) -> Vec<(String, Control, String)> {
         }
     }
     out
+}
+
+fn note_editor(room: &wire::Room) -> Option<&wire::RoomNoteEditor> {
+    let Some(wire::room::State::Ready(ready)) = &room.state else {
+        return None;
+    };
+    ready.blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::NoteEditor(editor)) => Some(&**editor),
+        _ => None,
+    })
+}
+
+fn note_key(room: &wire::Room, id: &str) -> Option<Control> {
+    let editor = note_editor(room)?;
+    let turns = editor.undo.iter().chain(&editor.redo);
+    let keys = editor.keys.iter().flat_map(|place| &place.keys);
+    let key = keys
+        .chain(turns)
+        .flat_map(|key| std::iter::once(key).chain(&key.menu))
+        .find(|key| {
+            key.menu.is_empty() && key.action.as_ref().is_some_and(|a| a.selector_id == id)
+        })?;
+    let formatted = wire::RoomNoteFormatted {
+        format: key.format,
+        seq: editor.accepted_seq + 1,
+        rev: editor.rev,
+        ..Default::default()
+    };
+    Some(Control::Format(editor.selector_id.clone(), formatted))
 }
 
 const HIDDEN: &[&str] = &[
@@ -519,9 +619,16 @@ impl Phone {
         }))
         .map_err(|_| "panic".to_owned())?
         .map_err(|error| format!("refused: {error}"))?;
-        let Some(wire::response::Kind::Room(response)) = call.kind else {
+        let Some(wire::response::Kind::Room(mut response)) = call.kind else {
             return Err("not a room response".to_owned());
         };
+        for page in &mut response.shown {
+            if page.room.as_ref().is_some_and(|room| {
+                room.key == "photos" && matches!(room.state, Some(wire::room::State::Loading(_)))
+            }) {
+                self.answer_empty_library(page)?;
+            }
+        }
         Ok(Answer {
             shown: response
                 .shown
@@ -535,6 +642,50 @@ impl Phone {
                 .collect(),
             effects: response.effects,
         })
+    }
+
+    fn answer_empty_library(&self, page: &mut wire::RoomShown) -> std::result::Result<(), String> {
+        use wire::event::Kind;
+        while let Some(event) = self
+            .handle
+            .next_event(std::time::Duration::ZERO)
+            .map_err(|e| e.to_string())?
+        {
+            match event.kind {
+                Some(Kind::Effect(effect)) => {
+                    let Some(wire::shell_effect::Kind::StoreRead(read)) = effect.kind else {
+                        continue;
+                    };
+                    if read.system != "camera_roll" {
+                        continue;
+                    }
+                    let answer = self.handle.call(&wire::Request {
+                        kind: Some(wire::request::Kind::Follow(wire::FollowRequest {
+                            verb: wire::FollowVerb::Pass as i32,
+                            system: read.system,
+                            ask_id: effect.effect_id,
+                            grant: wire::FollowGrant::Granted as i32,
+                            input_json: json!({
+                                "origin":{"ref":"camera-roll","label":"Photos","cursor":""},
+                                "records":[],"metadata_only":true,"complete":true,"has_more":false
+                            }).to_string(),
+                            ..Default::default()
+                        })),
+                    }).map_err(|e| e.to_string())?;
+                    if !matches!(answer.kind, Some(wire::response::Kind::Follow(ref result)) if !result.declined && !result.stale)
+                    {
+                        return Err("the empty photo library was refused".into());
+                    }
+                }
+                Some(Kind::Room(shown))
+                    if shown.instance == page.instance && shown.revision > page.revision =>
+                {
+                    *page = *shown;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn open(&self, key: &str, root: bool) -> std::result::Result<Shown, String> {
@@ -577,6 +728,30 @@ impl Phone {
         use wire::room_change::Value as V;
         let value = match control {
             Control::Tap => return self.tap(instance, id),
+            Control::HoldPhoto(photo) => {
+                return self.send(
+                    instance,
+                    E::Canvas(wire::RoomCanvasEvent {
+                        selector_id: id.to_owned(),
+                        kind: Some(wire::room_canvas_event::Kind::PhotoRun(
+                            wire::RoomPhotoRunPicked {
+                                photo_ids: vec![photo.clone()],
+                                picked: true,
+                            },
+                        )),
+                    }),
+                );
+            }
+            Control::Format(editor, format) => {
+                return self.send(
+                    instance,
+                    E::Canvas(wire::RoomCanvasEvent {
+                        selector_id: editor.clone(),
+                        kind: Some(wire::room_canvas_event::Kind::NoteFormat(*format)),
+                    }),
+                );
+            }
+            Control::PickDay(day) => V::Moment(day.clone()),
             Control::Text => V::Text(text.to_owned()),
             Control::Option(option) => V::Option(option.clone()),
             Control::Flag => V::Flag(true),
@@ -627,11 +802,16 @@ impl Phone {
             at = self.open(key, false)?;
         }
         for id in taps {
-            if let Some(next) = self.tap(at.instance, id)?.shown.pop() {
+            if let Some(next) = self.press(&at, id)?.shown.pop() {
                 at = next;
             }
         }
         Ok(at)
+    }
+
+    fn press(&self, at: &Shown, id: &str) -> std::result::Result<Answer, String> {
+        let control = note_key(&at.room, id).unwrap_or(Control::Tap);
+        self.act(at.instance, id, &control, "")
     }
 
     fn command(&self, name: &str, input: Value, key: &str) -> Value {
@@ -706,7 +886,7 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
                 .any(|w| verb.contains(w))
         });
         for (id, control, label) in order {
-            if !tried.insert((shape(&here), shape(&id), format!("{control:?}"))) {
+            if !tried.insert((shape(&here), shape(&id), control.name())) {
                 continue;
             }
             let Ok(at) = phone.reach(&seed, &path) else {
@@ -722,6 +902,45 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
                     continue;
                 }
             };
+            if let Control::PickDay(day) = &control {
+                let answered =
+                    answer.shown.last().is_some_and(|shown| {
+                        shown.instance == at.instance
+                            && shown.room.status_line.as_ref().is_some_and(|line| {
+                                line.refused || !line.action_selector_id.is_empty()
+                            })
+                    });
+                if !answered {
+                    report.add(
+                        &here,
+                        "pick day",
+                        format!("#{id} {day} needs Undo or a refusal"),
+                    );
+                }
+            }
+            if let Control::HoldPhoto(photo) = &control {
+                let selected = answer.shown.last().is_some_and(|shown| {
+                    let Some(wire::room::State::Ready(ready)) = &shown.room.state else {
+                        return false;
+                    };
+                    super::photo_lists::grids(&ready.blocks)
+                        .into_iter()
+                        .filter(|grid| grid.selecting && grid.viewer.is_none())
+                        .flat_map(|grid| &grid.sections)
+                        .flat_map(|section| &section.tiles)
+                        .filter(|tile| tile.selected)
+                        .filter_map(|tile| tile.thumb.as_ref())
+                        .map(|thumb| &thumb.r#ref)
+                        .eq([photo])
+                });
+                if !selected {
+                    report.add(
+                        &here,
+                        "long press",
+                        "expected only the held photo to be selected",
+                    );
+                }
+            }
             if control == Control::Tap
                 && answer.effects.is_empty()
                 && must_answer(&at.room, &id)
@@ -730,14 +949,17 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
                 report.add(&here, &format!("inert #{}", shape(&id)), label.clone());
             }
             let Some(next) = answer.shown.into_iter().last() else {
-                if control == Control::Tap && answer.effects.is_empty() {
+                if matches!(control, Control::Tap | Control::Format(..))
+                    && answer.effects.is_empty()
+                {
                     report.add(&here, &format!("dead #{}", shape(&id)), label);
                 }
                 continue;
             };
             let to = next.room.key.clone();
             let mut deeper = path.clone();
-            if control == Control::Tap {
+            let pressed = matches!(control, Control::Tap | Control::Format(..));
+            if pressed {
                 deeper.push(id.clone());
             }
             report.page(&to, &next.room, (&seed, &deeper));
@@ -749,9 +971,9 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
             }
             let fresh = controls(&next.room)
                 .iter()
-                .any(|(i, c, _)| !tried.contains(&(shape(&to), shape(i), format!("{c:?}"))));
+                .any(|(i, c, _)| !tried.contains(&(shape(&to), shape(i), c.name())));
             let count = queued.entry(shape(&to)).or_default();
-            if control == Control::Tap
+            if pressed
                 && fresh
                 && deeper.len() <= TAPS_DEEP
                 && *count < PER_SHAPE
@@ -809,32 +1031,32 @@ fn world(dir: &Path) {
 fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
     let item = "018f0000-0000-7000-8000-000000000002";
     let note = phone.command(
-        "note.create",
+        "note.add",
         json!({ "title": "Tagged", "body": "x" }),
         "tagged",
     );
     for (n, (name, input)) in [
         (
-            "workout.log",
-            json!({ "type": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
+            "workout.add",
+            json!({ "kind": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
         ),
         (
-            "measurement.log",
+            "measurement.add",
             json!({ "metric": "steps", "day": "2026-11-26", "value": 8500 }),
         ),
         (
-            "reading.add",
+            "measurement.add",
             json!({ "metric": "weight_kg", "at": "2026-11-25T08:00:00.000Z", "value": 62.0 }),
         ),
         ("tag.add", json!({ "ids": [note["id"]], "label": "trip" })),
         ("tag.add", json!({ "ids": [note["id"]], "label": "work" })),
         (
             "locker.add_item",
-            json!({ "item_id": item, "title": "Modem", "type": "login" }),
+            json!({ "id": item, "title": "Modem", "type": "login" }),
         ),
         (
             "locker.edit_item",
-            json!({ "item_id": item, "title": "Modem upstairs" }),
+            json!({ "id": item, "title": "Modem upstairs" }),
         ),
     ]
     .into_iter()
@@ -880,23 +1102,23 @@ fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
 fn trashed(phone: &Phone, account: &str) {
     let rows = [
         (
-            "event.propose",
+            "event.add",
             json!({ "title": "Binned", "starts": "2026-11-27T12:00", "ends": "2026-11-27T13:00", "timing": "floating" }),
         ),
-        ("document.create_text", json!({ "title": "Binned" })),
+        ("document.add", json!({ "title": "Binned" })),
         (
-            "reading.add",
+            "measurement.add",
             json!({ "metric": "weight_kg", "at": "2026-11-26T08:00:00.000Z", "value": 61.0 }),
         ),
         (
             "locker.add_item",
-            json!({ "item_id": "018f0000-0000-7000-8000-000000000001", "title": "Binned", "type": "login" }),
+            json!({ "id": "018f0000-0000-7000-8000-000000000001", "title": "Binned", "type": "login" }),
         ),
         (
             "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1, "title": "Binned" }),
+            json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "0.01", "flow": "out", "title": "Binned" }),
         ),
-        ("note.create", json!({ "title": "Binned", "body": "x" })),
+        ("note.add", json!({ "title": "Binned", "body": "x" })),
         ("person.add", json!({ "title": "Binned" })),
         ("task.add", json!({ "title": "Binned" })),
     ];
@@ -931,19 +1153,15 @@ fn odd_content(phone: &Phone) -> Vec<String> {
     };
     make(
         "notes/note/",
-        "note.create",
+        "note.add",
         json!({ "title": title, "body": "" }),
     );
     make("person/", "person.add", json!({ "title": title }));
     make("reminders/task/", "task.add", json!({ "title": title }));
-    make(
-        "docs/doc/",
-        "document.create_text",
-        json!({ "title": title }),
-    );
+    make("docs/doc/", "document.add", json!({ "title": title }));
     make(
         "calendar/event/",
-        "event.propose",
+        "event.add",
         json!({ "title": title, "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
     );
     let account = make(
@@ -954,12 +1172,12 @@ fn odd_content(phone: &Phone) -> Vec<String> {
     make(
         "money/txn/",
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -999_999_999_999_i64, "title": title }),
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "9999999999.99", "flow": "out", "title": title }),
     );
     for n in 0..55 {
         make(
             "notes/note/",
-            "note.create",
+            "note.add",
             json!({ "title": format!("Note {n}"), "body": "x" }),
         );
         make(
@@ -975,7 +1193,7 @@ fn odd_content(phone: &Phone) -> Vec<String> {
         make(
             "money/txn/",
             "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-20", "amount_minor": -100, "title": format!("Buy {n}") }),
+            json!({ "account_id": account, "posted_on": "2026-11-20", "amount": "1.00", "flow": "out", "title": format!("Buy {n}") }),
         );
     }
     routes.truncate(7);
@@ -1144,7 +1362,7 @@ fn refused_room(phone: &Phone, seed: &str, path: &[String]) -> std::result::Resu
         }),
         Some(last) => phone.reach(seed, &path[..before]).and_then(|at| {
             phone.faults.read.store(true, Ordering::SeqCst);
-            let answer = phone.tap(at.instance, last)?;
+            let answer = phone.press(&at, last)?;
             Ok(answer.shown.into_iter().last().unwrap_or(at))
         }),
     };
@@ -1329,7 +1547,9 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
         };
         refused_autosave(phone, report, key, (seed, path));
         let form = controls(&page.room).iter().any(|(id, c, _)| {
-            (*c != Control::Tap && !id.starts_with("search")) || id == "confirm/yes"
+            (matches!(c, Control::Text | Control::Flag | Control::Option(_))
+                && !id.starts_with("search"))
+                || id == "confirm/yes"
         });
         if !form && !key.contains('*') {
             continue;
@@ -1358,6 +1578,8 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
                 continue;
             };
             let mut room = at.room.clone();
+            let fields = nodes(&at.room);
+            let mut drafted_inline = false;
             for (field, control, _) in controls(&at.room) {
                 if control == Control::Text
                     && !field.starts_with("search")
@@ -1365,11 +1587,20 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
                     && let Some(shown) = answer.shown.into_iter().last()
                 {
                     room = shown.room;
+                    // Switching inline fields commits the first one. Keep a single draft
+                    // until the refused tap, so preparing this case never changes the fixture.
+                    if inline_editor(&fields, &field).is_some() {
+                        drafted_inline = true;
+                        break;
+                    }
                 }
             }
             let before = typed(&room);
             phone.faults.save.store(true, Ordering::SeqCst);
             let answer = phone.tap(at.instance, &id);
+            if drafted_inline {
+                discard_inline(phone, report, key, &at, &id);
+            }
             phone.faults.save.store(false, Ordering::SeqCst);
             let answer = match answer {
                 Ok(answer) => answer,
@@ -1389,7 +1620,11 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
                     format!("#{id}: {:?} with every save refused", line.sentence),
                 );
             }
-            if before > 0 && next.movement == wire::RoomTransition::Pop as i32 {
+            // The link sheet hands its words to the note under it, which then says they are unsaved.
+            let handed_on = note_editor(&next.room).is_some_and(|editor| {
+                editor.body.contains("Zoë") && editor.autosave.as_ref().is_some_and(|a| a.refused)
+            });
+            if before > 0 && next.movement == wire::RoomTransition::Pop as i32 && !handed_on {
                 report.add(
                     key,
                     "save-lost",
@@ -1409,45 +1644,106 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
     }
 }
 
-/// A field that saves as it is changed, with every save refused.
+// Opening the next case retries an unfinished write. Leave through Back and Discard
+// while the fault is still active, so that later cases see the original revision.
+fn discard_inline(phone: &Phone, report: &mut Report, key: &str, at: &Shown, id: &str) {
+    let leave = phone.tap(at.instance, "back").and_then(|mut reply| {
+        let question = reply.shown.pop().ok_or("no discard question")?;
+        if question.room.key != format!("{}/discard", at.room.key) {
+            return Err(format!("expected discard, got {}", question.room.key));
+        }
+        phone.tap(question.instance, "confirm/yes")
+    });
+    match leave {
+        Ok(answer) if answer.shown.iter().any(|s| s.instance != at.instance) => {}
+        Ok(_) => report.add(key, "inline-discard", format!("#{id} stayed on the draft")),
+        Err(error) => report.add(key, "inline-discard", format!("#{id}: {error}")),
+    }
+}
+
+/// Native editors send a change first, then fire the prose timer or finish a single value.
+fn inline_editor<'a>(all: &'a [Node], id: &str) -> Option<&'a Node> {
+    let field = all
+        .iter()
+        .find(|n| n.name == "RoomField" && get(n, "selector_id") == id)?;
+    let editor = &all[field.parent?];
+    (editor.name == "RoomInlineText").then_some(editor)
+}
+
+/// Simulate each field's save boundary with writes refused.
 fn refused_autosave(phone: &Phone, report: &mut Report, key: &str, way: (&str, &[String])) {
     let Ok(page) = phone.reach(way.0, way.1) else {
         return;
     };
-    if !nodes(&page.room)
-        .iter()
-        .any(|n| n.name.ends_with("Autosave"))
-    {
+    let all = nodes(&page.room);
+    let immediate = all.iter().any(|n| {
+        n.name.ends_with("Autosave") && n.parent.is_none_or(|p| all[p].name != "RoomInlineText")
+    });
+    if !immediate && !all.iter().any(|n| n.name == "RoomInlineText") {
         return;
     }
     for (id, control, _) in controls(&page.room) {
-        if control == Control::Tap || id.starts_with("search") {
+        if matches!(control, Control::Tap | Control::HoldPhoto(_)) || id.starts_with("search") {
             continue;
         }
-        let Ok(at) = phone.reach(way.0, way.1) else {
-            continue;
-        };
-        phone.faults.save.store(true, Ordering::SeqCst);
-        let answer = phone.act(at.instance, &id, &control, "Zoë");
-        phone.faults.save.store(false, Ordering::SeqCst);
-        match answer.map(|a| a.shown.into_iter().last()) {
-            Ok(Some(next)) => {
-                if control == Control::Text && typed(&next.room) == 0 {
-                    report.add(
-                        key,
-                        "autosave-cleared",
-                        format!("#{id} lost the typed text"),
-                    );
-                } else if !says_no(&next.room) {
+        let editor = inline_editor(&all, &id);
+        let mut actions = Vec::new();
+        if let Some(editor) = editor {
+            actions.push(Some(get(editor, "finish_selector_id")));
+            let timer = get(editor, "autosave_selector_id");
+            if !timer.is_empty() {
+                actions.push(Some(timer));
+            }
+        } else if immediate {
+            actions.push(None);
+        }
+        for commit in actions {
+            let Ok(at) = phone.reach(way.0, way.1) else {
+                continue;
+            };
+            phone.faults.save.store(true, Ordering::SeqCst);
+            let answer = phone
+                .act(at.instance, &id, &control, "Zoë")
+                .and_then(|changed| match commit {
+                    Some(action) => phone.tap(at.instance, action),
+                    None => Ok(changed),
+                });
+            if let Some(action) = commit {
+                discard_inline(phone, report, key, &at, action);
+            }
+            phone.faults.save.store(false, Ordering::SeqCst);
+            match answer.map(|a| a.shown.into_iter().last()) {
+                // A key that opens a sheet or leaves the words alone has nothing to save.
+                Ok(Some(next))
+                    if matches!(control, Control::Format(..))
+                        && note_editor(&next.room).is_none_or(|now| {
+                            note_editor(&at.room).is_some_and(|was| was.body == now.body)
+                        }) => {}
+                Ok(Some(next)) => {
+                    if control == Control::Text && typed(&next.room) == 0 {
+                        report.add(
+                            key,
+                            "autosave-cleared",
+                            format!("#{id} lost the typed text"),
+                        );
+                    } else if !says_no(&next.room) {
+                        report.add(
+                            key,
+                            "autosave-silent",
+                            format!("#{id}: no word of a refusal"),
+                        );
+                    }
+                }
+                Ok(None) if commit.is_some() => {
                     report.add(
                         key,
                         "autosave-silent",
-                        format!("#{id}: no word of a refusal"),
+                        format!("#{id}: no reply to inline save"),
                     );
                 }
+                Ok(None) => {}
+                Err(error) => report.add(key, "autosave-event", format!("#{id}: {error}")),
             }
-            Ok(None) => {}
-            Err(error) => report.add(key, "autosave-event", format!("#{id}: {error}")),
         }
     }
 }

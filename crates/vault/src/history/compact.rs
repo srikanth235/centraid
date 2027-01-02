@@ -165,8 +165,12 @@ fn keyframe_mask(
     for slot in &mut keep[recent_start..] {
         *slot = true;
     }
-    for (idx, (_, cause, _)) in rows[..recent_start].iter().enumerate() {
-        if idx == 0 || idx % keyframe_stride == 0 || cause == "history.keep_version" {
+    // The vector shrinks after each pass. Anchor checkpoints to the revision
+    // sequence so reopening an unchanged vault never erases a kept version.
+    let first = rows[0].0;
+    let stride = i64::try_from(keyframe_stride).unwrap_or(i64::MAX);
+    for (idx, (seq, cause, _)) in rows[..recent_start].iter().enumerate() {
+        if (seq - first) % stride == 0 || cause == "history.keep_version" {
             keep[idx] = true;
         }
     }
@@ -257,13 +261,47 @@ mod tests {
     }
 
     #[test]
+    fn repeated_compaction_keeps_the_same_old_checkpoints_and_the_newest_twenty() {
+        let tv = TestVault::new("stable_keyframes");
+        let note = tv.ok("note.add", json!({"title":"Journal","body":"Body 0"}))["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for edit in 1..=52 {
+            tv.ok(
+                "note.edit",
+                json!({"id":note,"body":format!("Body {edit}")}),
+            );
+        }
+        let expected: Vec<i64> = (33..=52).rev().chain([31, 21, 11, 1]).collect();
+        for expected_pruned in [28, 0, 0] {
+            let pass = tv.vault.compact_revisions_step(None, 50).unwrap();
+            assert_eq!(pass.compacted, expected_pruned);
+            let versions = tv
+                .vault
+                .read(|db| earlier_versions(db, &note, None, 50))
+                .unwrap();
+            assert_eq!(
+                versions.versions.iter().map(|v| v.seq).collect::<Vec<_>>(),
+                expected
+            );
+        }
+        let kept = tv
+            .vault
+            .read(|db| version_state(db, &note, 21))
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept["note"]["body"], "Body 20");
+    }
+
+    #[test]
     fn keyframe_compaction_preserves_window_keyframes_elided_bodies_and_collects_blobs() {
         let tv = TestVault::new("compact_history");
 
         // 1. A note with an elided-body title edit followed by body edits: ensure `fill_body`
         //    on the oldest keyframe still resolves the exact original body after compaction.
         let note_id = tv.ok(
-            "note.create",
+            "note.add",
             json!({ "title": "Title 0", "body": "Initial words" }),
         )["id"]
             .as_str()

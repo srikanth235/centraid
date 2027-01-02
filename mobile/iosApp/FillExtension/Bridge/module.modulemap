@@ -1,0 +1,4 @@
+module CentraidFillC {
+    header "../../../../crates/fill-ffi/include/centraid_fill.h"
+    export *
+}

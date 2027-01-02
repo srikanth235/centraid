@@ -22,7 +22,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
             | ("revision", "at" | "touched_at")
             | ("action_key" | "reading", "at")
             | ("person", "last_touch_at")
-            | ("reminder", "snoozed_until")
+            | ("reminder", "snoozed_until" | "cadence_from")
             | ("task", "done_at")
             | ("activity", "starts" | "ends")
             | ("photo", "taken_at" | "effective_at")
@@ -31,7 +31,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
                 "message" | "locker_item_passkey",
                 "created_at" | "updated_at"
             )
-            | ("locker_item", "last_used_at")
+            | ("locker_item" | "locker_item_passkey", "last_used_at")
             | (
                 "locker_item_field",
                 "value_set_at" | "created_at" | "updated_at"

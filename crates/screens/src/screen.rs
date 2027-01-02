@@ -130,12 +130,6 @@ impl<'a> Ctx<'a> {
         self
     }
 
-    pub(crate) fn foreground_vault_id(&self) -> String {
-        self.vaults()
-            .and_then(|vaults| vaults.foreground_id())
-            .unwrap_or_default()
-    }
-
     /// What the phone last said about alerts, shared by every screen (#1188, NA1).
     #[must_use]
     pub fn alerts(&self) -> &crate::kit::permission::AlertBoard {

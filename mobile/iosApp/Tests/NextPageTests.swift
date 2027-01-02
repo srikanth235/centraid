@@ -34,6 +34,87 @@ final class NextPageTests: XCTestCase {
         (view as? UIScrollView) ?? view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
     }
 
+    private final class TypeSize: ObservableObject {
+        @Published var value: DynamicTypeSize = .large
+    }
+
+    private struct ResizingForm: View {
+        @ObservedObject var size: TypeSize
+        let content: AnyView
+        var body: some View { content.dynamicTypeSize(size.value) }
+    }
+
+    private func pairPage(_ state: Centraid_Core_V1_PairLaptopState) -> AnyView {
+        AnyView(PairLaptopPageView(state: state, send: { _ in }, onDone: { [weak self] in self?.asked.append("close") }))
+    }
+
+    func testPairingCancelClosesTheGuideAsWellAsThePairingForm() {
+        for guide in [true, false] {
+            var state = Centraid_Core_V1_PairLaptopState()
+            if guide { state.guide = .init() }
+            asked.removeAll()
+            let (window, controller) = host(pairPage(state))
+            defer { window.isHidden = true }
+            settle()
+            XCTAssertTrue(asked.isEmpty)
+            state.finished = true
+            controller.rootView = pairPage(state)
+            settle()
+            XCTAssertEqual(asked, ["close"])
+        }
+    }
+
+    func testPhotoStatusClearsTheToolbarAndTheStripWhenShown() {
+        for hasStrip in [false, true] {
+            var grid = Centraid_Core_V1_RoomPhotoGrid()
+            grid.viewer.ownsChrome = true
+            grid.viewer.toolbar = [.with { $0.action.icon = "Info" }]
+            if hasStrip {
+                grid.viewer.strip = [.with { $0.current = true }, .with { $0.index = 1 }]
+            }
+            var height: CGFloat = 0
+            let view = PhotoGridCanvasView(grid: grid, callbacks: callbacks)
+                .onPreferenceChange(PageToolbarHeight.self) { height = $0 }
+            let (window, _) = host(view)
+            defer { window.isHidden = true }
+            settle()
+            XCTAssertGreaterThanOrEqual(height, hasStrip ? 116 : 64)
+        }
+    }
+
+    func testTextResizingRevealsTheInlineReminderDraft() {
+        var form = Centraid_Core_V1_RoomForm()
+        var field = Centraid_Core_V1_RoomField()
+        field.infoSelectorID = "capture/details"
+        field.text = Centraid_Core_V1_RoomText()
+        form.fields = [field]
+        let content = RoomFormBlock(form: form, callbacks: callbacks)
+            .environment(\.roomReveal, RoomReveal { [weak self] in self?.asked.append($0) })
+        let size = TypeSize()
+        let (window, _) = host(ResizingForm(size: size, content: AnyView(content)))
+        defer { window.isHidden = true }
+        settle()
+        asked.removeAll()
+        size.value = .accessibility3
+        settle()
+        XCTAssertTrue(asked.contains("capture-row"))
+    }
+
+    func testAStandaloneConfirmScrollsOnlyInsideItsOwnSheet() throws {
+        var block = Centraid_Core_V1_RoomBlock()
+        block.confirm.title = "Discard changes?"
+        block.confirm.body = "Your latest changes will be lost."
+        block.confirm.confirmLabel = "Discard"
+        block.confirm.cancelLabel = "Keep editing"
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let (window, host) = host(page([block]).dynamicTypeSize(size))
+            defer { window.isHidden = true }
+            settle()
+            let sheet = try XCTUnwrap(scrollView(in: host.view))
+            XCTAssertFalse(sheet.subviews.contains { scrollView(in: $0) != nil })
+        }
+    }
+
     func testALongListAsksNearItsEndAndOnceForEachPage() throws {
         let (window, host) = host(list(rows: 50, next: "a/more"))
         defer { window.isHidden = true }
@@ -91,6 +172,20 @@ final class NextPageTests: XCTestCase {
         block.row.selectorID = id
         block.row.title = id
         return block
+    }
+
+    func testLongRowSectionsDeferWorkExceptForMixedOrReorderableContent() {
+        var section = Centraid_Core_V1_RoomSection()
+        section.blocks = [row("short")]
+        XCTAssertFalse(RoomSectionBlock.defersRows(in: section))
+
+        section.blocks = (0..<64).map { row("person/\($0)") }
+        section.rail = true
+        XCTAssertTrue(RoomSectionBlock.defersRows(in: section))
+        section.blocks[63].row.moveSelectorID = "move"
+        XCTAssertFalse(RoomSectionBlock.defersRows(in: section))
+        section.blocks[63].prose.text = "More"
+        XCTAssertFalse(RoomSectionBlock.defersRows(in: section))
     }
 
     func testRowsAddedToAPageLeaveTheMemberWhereTheyWere() throws {

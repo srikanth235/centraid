@@ -9,7 +9,7 @@ use super::room_support::{change_moment, change_option, change_text, room_call, 
 fn weigh(handle: &centraid_core::Handle, at: &str, kilos: f64, key: &str) {
     command(
         handle,
-        "reading.add",
+        "measurement.add",
         json!({"metric": "weight_kg", "at": at, "value": kilos}),
         key,
     );
@@ -46,6 +46,21 @@ fn open_in(handle: &centraid_core::Handle, key: &str, zone: &str) -> wire::RoomS
     )
     .shown
     .remove(0)
+}
+
+#[test]
+fn the_latest_weight_is_visible_but_only_completed_local_days_change_the_trend() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "weight-trend-complete-days");
+    weigh(&handle, "2026-09-26T18:30:00Z", 72.0, "first-previous-day");
+    weigh(&handle, "2026-10-26T18:30:00Z", 73.0, "first-current-day");
+    weigh(&handle, "2026-11-25T18:30:00Z", 79.0, "today");
+    let page = rendered(&open_in(&handle, "health/trends", "Asia/Kolkata"));
+    assert!(page.contains("79.0"), "{page}");
+    assert!(
+        page.contains("+1.0 kg against the 30 days before"),
+        "{page}"
+    );
 }
 
 #[test]
@@ -101,8 +116,8 @@ fn one_reading_or_one_workout_is_shown_on_home_and_summary_in_place_of_connect()
 
     command(
         &handle,
-        "workout.log",
-        json!({"type": "run", "starts": "2026-11-26T07:00:00Z", "moving_s": 1800}),
+        "workout.add",
+        json!({"kind": "run", "starts": "2026-11-26T07:00:00Z", "moving_s": 1800}),
         "run",
     );
     let workout = rendered(&open(&handle, "health"));
@@ -111,7 +126,7 @@ fn one_reading_or_one_workout_is_shown_on_home_and_summary_in_place_of_connect()
 
     command(
         &handle,
-        "reading.add",
+        "measurement.add",
         json!({"metric": "blood_pressure", "at": "2026-09-01T07:00:00Z", "value": 118, "value2": 76}),
         "pressure",
     );
@@ -202,9 +217,116 @@ fn a_workout_the_member_changed_says_what_the_phone_holds_and_offers_it_back() {
         json!({"id": id, "distance_m": 4000}),
         "shorter",
     );
-    let after = rendered(&open(&handle, &format!("health/workout/{id}")));
+    let shown = open(&handle, &format!("health/workout/{id}"));
+    let after = rendered(&shown);
     assert!(after.contains("says"), "{after}");
     assert!(after.contains("take/distance"), "{after}");
+    tap(&handle, shown.instance, "take/distance");
+    let run = read(&handle, &health_reads::WORKOUTS, &Args::new()).remove(0);
+    assert_eq!(run.distance_m, Some(5000.0));
+    assert!(!rendered(&open(&handle, &format!("health/workout/{id}"))).contains("take/distance"));
+}
+
+#[test]
+fn a_daily_correction_can_be_released_and_undone_then_follows_after_a_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "total-ownership");
+    let day = "2026-11-26";
+    let owner = read(
+        &handle,
+        &centraid_domain::apps::entity::VAULT_INFO,
+        &Args::new(),
+    )
+    .remove(0)
+    .self_id;
+    let total = || {
+        read(
+            &handle,
+            &health_reads::DAY_TOTALS,
+            &Args::new().text("person", &owner).day("day", day),
+        )
+        .remove(0)
+    };
+    let sync = |steps| {
+        command(
+            &handle,
+            "measurement.record",
+            json!({
+                "origin": {"system":"health", "ref":"store:seed", "device_id":"phone", "cursor":format!("steps-{steps}")},
+                "days": [{"day":day, "metric":"steps", "value":steps}]
+            }),
+            &format!("sync-{steps}"),
+        );
+    };
+    let take = "says/clear/steps";
+    sync(1000);
+    assert!(!rendered(&open(&handle, "health")).contains(take));
+    command(
+        &handle,
+        "measurement.add",
+        json!({"metric":"steps","day":day,"value":1200}),
+        "manual",
+    );
+    sync(1100);
+    let shown = open(&handle, "health");
+    assert!(!total().follows_source());
+    assert!(rendered(&shown).contains(take));
+    assert!(rendered(&shown).contains("1,100 steps"));
+    assert!(rendered(&shown).contains("1,200 steps"));
+    tap(&handle, shown.instance, take);
+    assert!(total().follows_source());
+    assert_eq!(total().value, 1100.0);
+    tap(&handle, shown.instance, "status/undo");
+    assert!(!total().follows_source());
+    sync(1300);
+    assert_eq!(total().value, 1200.0);
+    let shown = open(&handle, "health");
+    assert!(rendered(&shown).contains(take));
+    sync(1200);
+    assert_eq!(total().value, 1200.0);
+    assert!(total().follows_source());
+    assert!(!rendered(&open(&handle, "health")).contains(take));
+    sync(1400);
+    assert_eq!(total().value, 1400.0);
+    assert!(total().follows_source());
+    assert!(!rendered(&open(&handle, "health")).contains(take));
+}
+
+#[test]
+fn matching_rounded_figures_still_offer_the_phone_until_the_actual_values_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "total-rounding");
+    let metric = "active_energy_kcal";
+    let day = "2026-11-26";
+    let sync = |energy| {
+        command(
+            &handle,
+            "measurement.record",
+            json!({
+                "origin":{"system":"health","ref":"store:seed","device_id":"phone","cursor":format!("energy-{energy}")},
+                "days":[{"day":day,"metric":metric,"value":energy}]
+            }),
+            &format!("sync-{energy}"),
+        );
+    };
+    let take = "says/clear/active_energy_kcal";
+    sync(210.1);
+    command(
+        &handle,
+        "measurement.add",
+        json!({"metric":metric,"day":day,"value":210.4}),
+        "manual",
+    );
+    sync(210.2);
+    let shown = rendered(&open(&handle, "health"));
+    assert!(shown.contains("Set manually"), "{shown}");
+    assert!(shown.contains(take));
+    sync(210.4);
+    let matched = rendered(&open(&handle, "health"));
+    assert!(!matched.contains("Set manually"));
+    assert!(!matched.contains(take));
+    sync(215.0);
+    assert!(!rendered(&open(&handle, "health")).contains(take));
 }
 
 #[test]
@@ -223,8 +345,8 @@ fn a_workout_that_is_gone_says_so_and_a_connected_phone_with_nothing_to_compare_
 
     command(
         &handle,
-        "workout.log",
-        json!({ "type": "run", "starts": "2020-01-01T07:00:00.000Z", "ends": "2020-01-01T07:30:00.000Z", "title": "Old loop" }),
+        "workout.add",
+        json!({ "kind": "run", "starts": "2020-01-01T07:00:00.000Z", "ends": "2020-01-01T07:30:00.000Z", "title": "Old loop" }),
         "ancient",
     );
     let trends = rendered(&open(&handle, "health/trends"));

@@ -171,7 +171,7 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
     // rows, so validate its id only on its create branch.
     if command != "person.save" || input.get("create").and_then(Value::as_bool) == Some(true) {
         for property in &entry.minted {
-            if matches!(property.as_str(), "id" | "item_id")
+            if property == "id"
                 && let Some(id) = input.get(property).and_then(Value::as_str)
                 && !centraid_vault::model::is_minted_id(id)
             {
@@ -183,7 +183,11 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
         }
     }
 
-    let input = mint_declared_ids(ctx, &entry.minted, input);
+    let input = if command == "measurement.add" && input.get("at").is_none() {
+        input
+    } else {
+        mint_declared_ids(ctx, &entry.minted, input)
+    };
     let command_request = crate::api::Invocation {
         name: command.to_owned(),
         input: serde_json::to_vec(&input).map_err(|error| CoreError::Invariant {

@@ -46,28 +46,28 @@ fn every_app_trash_says_how_long_it_keeps_things() {
     let seeds = [
         (
             "calendar",
-            "event.propose",
+            "event.add",
             json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
         ),
-        ("docs", "document.create_text", json!({ "title": "Lease" })),
+        ("docs", "document.add", json!({ "title": "Lease" })),
         (
             "health",
-            "reading.add",
+            "measurement.add",
             json!({ "metric": "weight_kg", "at": "2026-11-26T08:00:00.000Z", "value": 61.0 }),
         ),
         (
             "locker",
             "locker.add_item",
-            json!({ "item_id": "018f0000-0000-7000-8000-000000000001", "title": "Router", "type": "login" }),
+            json!({ "id": "018f0000-0000-7000-8000-000000000001", "title": "Router", "type": "login" }),
         ),
         (
             "money",
             "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+            json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
         ),
         (
             "notes",
-            "note.create",
+            "note.add",
             json!({ "title": "Packing", "body": "Boots" }),
         ),
         ("people", "person.add", json!({ "title": "Priya Nair" })),
@@ -104,7 +104,7 @@ fn every_app_trash_says_how_long_it_keeps_things() {
     assert!(health.contains("Weight · 61.0 kg"), "{health}");
     let pressure = command(
         &handle,
-        "reading.add",
+        "measurement.add",
         json!({ "metric": "blood_pressure", "at": "2026-11-26T09:00:00.000Z", "value": 121.0, "value2": 79.0 }),
         "pressure",
     )["id"]
@@ -124,7 +124,7 @@ fn every_app_trash_says_how_long_it_keeps_things() {
     let unnamed = command(
         &handle,
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1 }),
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "0.01", "flow": "out"}),
         "unnamed",
     )["id"]
         .clone();
@@ -153,15 +153,15 @@ fn trashing_from_a_sheet_or_a_page_closes_it_and_offers_undo() {
             .to_owned()
     };
     let calendar = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Work" }),
     );
     let list = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Chores" }),
     );
     let folder = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Papers" }),
     );
     for (under, page, confirm, yes) in [
@@ -223,7 +223,7 @@ fn a_trash_confirm_says_it_cannot_be_undone_once() {
     );
     let event = command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Old", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
         "event",
     );
@@ -262,6 +262,27 @@ fn trashed(handle: &centraid_core::Handle, id: &str) {
 }
 
 #[test]
+fn body_only_notes_keep_their_first_line_through_the_delete_question() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-body-only");
+    for name in ["Packing list", "Packing for Lisbon"] {
+        let id = seeded(
+            &handle,
+            "note.add",
+            json!({"title": "", "body": format!("{name}\nPassport")}),
+            name,
+        );
+        trashed(&handle, &id);
+        let trash = open(&handle, "notes/trash", true);
+        assert!(rendered(&trash).contains(name));
+        let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
+        assert!(rendered(&opened).contains(name));
+        let asked = last(send(&handle, &opened, tap("trash/purge")));
+        assert!(rendered(&asked).contains(&format!("Delete “{name}” forever?")));
+    }
+}
+
+#[test]
 fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "trash-opens");
@@ -274,13 +295,13 @@ fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
     let items = [
         (
             "notes",
-            "note.create",
+            "note.add",
             json!({ "title": "Packing", "body": "- [ ] Passport\n- [x] Charger" }),
             "Charger",
         ),
         (
             "calendar",
-            "event.propose",
+            "event.add",
             json!({ "title": "Lunch", "starts": "2026-11-27T12:00", "ends": "2026-11-27T13:00",
                     "timing": "floating", "location": "Cafe Lisboa" }),
             "Cafe Lisboa",
@@ -294,7 +315,7 @@ fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
         (
             "money",
             "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250,
+            json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out",
                     "title": "Espresso" }),
             "12.50",
         ),
@@ -306,7 +327,7 @@ fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
         ),
         (
             "docs",
-            "document.create_text",
+            "document.add",
             json!({ "title": "Lease", "body_text": "Rent is due on the first." }),
             "Rent is due",
         ),
@@ -395,14 +416,14 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
         (
             "notes",
             "notebook",
-            "note.create",
+            "note.add",
             "Its 2 notes",
             "Notebook, 2 notes",
         ),
         (
             "docs",
             "folder",
-            "document.create_text",
+            "document.add",
             "Its 2 documents",
             "Folder, 2 documents",
         ),
@@ -417,7 +438,7 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
     for (app, kind, add, goes, line) in holders {
         let holder = seeded(
             &handle,
-            "container.create",
+            "container.add",
             json!({ "kind": kind, "title": "Travel" }),
             kind,
         );
@@ -436,7 +457,7 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
             command(
                 &handle,
                 "entity.move",
-                json!({ "ids": [member], "parent": holder }),
+                json!({ "ids": [member], "parent_id": holder }),
                 &format!("{kind}-{title}-in"),
             );
         }
@@ -468,10 +489,152 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
             purge.contains(&format!("{goes} are deleted too. This can’t be undone.")),
             "{purge}"
         );
-        let empty = rendered(&open(&handle, &format!("{app}/trash/empty"), false));
+        let list = open(&handle, &format!("{app}/trash"), true);
+        let prompt = last(send(&handle, &list, tap("trash/empty")));
+        let empty = rendered(&prompt);
         assert!(
-            empty.contains("1 item is deleted. This can’t be undone."),
+            empty.contains("3 items are deleted. This can’t be undone."),
             "{empty}"
         );
+        let after = last(send(&handle, &prompt, tap("confirm/yes")));
+        let room = after.room.expect("the list");
+        assert_eq!(
+            room.status_line.expect("receipt").sentence,
+            "3 items deleted"
+        );
     }
+}
+
+#[test]
+fn empty_trash_counts_a_contacts_file_with_the_person_and_leaves_it_out_of_docs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "trash-contact-file");
+    let person = seeded(&h, "person.add", json!({"title":"Ada"}), "contact");
+    let file = stage_bytes(&h, "application/pdf", b"attached");
+    seeded(
+        &h,
+        "document.add",
+        json!({"title":"Attached","media_type":"application/pdf","blob":file.content_hash,
+               "size":file.byte_size,"parent_id":person}),
+        "attached",
+    );
+    let other = seeded(&h, "document.add", json!({"title":"Solo"}), "solo");
+    trashed(&h, &person);
+    trashed(&h, &other);
+
+    for (app, warning, receipt) in [
+        ("docs", "1 item is deleted.", "1 item deleted"),
+        ("people", "2 items are deleted.", "2 items deleted"),
+    ] {
+        let page = open(&h, &format!("{app}/trash"), true);
+        let prompt = last(send(&h, &page, tap("trash/empty")));
+        let drawn = rendered(&prompt);
+        assert!(drawn.contains(warning), "{drawn}");
+        let after = last(send(&h, &prompt, tap("confirm/yes")));
+        let room = after.room.expect("the list");
+        assert_eq!(room.status_line.expect("receipt").sentence, receipt);
+    }
+}
+
+#[test]
+fn empty_people_trash_counts_readings_deleted_with_the_person() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "trash-contact-reading");
+    let person = seeded(&h, "person.add", json!({"title":"Ada"}), "contact");
+    command(
+        &h,
+        "measurement.add",
+        json!({"person_id":person,"metric":"weight_kg","at":"2026-11-26T08:00:00.000Z","value":61.0}),
+        "reading",
+    );
+    trashed(&h, &person);
+    let page = open(&h, "people/trash", true);
+    let prompt = last(send(&h, &page, tap("trash/empty")));
+    let drawn = rendered(&prompt);
+    assert!(drawn.contains("2 items are deleted."), "{drawn}");
+    let after = last(send(&h, &prompt, tap("confirm/yes")));
+    let room = after.room.expect("the list");
+    assert_eq!(
+        room.status_line.expect("receipt").sentence,
+        "2 items deleted"
+    );
+}
+
+#[test]
+fn money_trash_never_promises_to_erase_an_account_with_a_restored_payment() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-restored-payment");
+    let account = seeded(
+        &handle,
+        "account.add",
+        json!({"title":"Checking","type":"checking","currency":"USD"}),
+        "account",
+    );
+    let add = |title| {
+        seeded(
+            &handle,
+            "txn.add",
+            json!({"account_id":account,"posted_on":"2026-11-26","amount": "12.50", "flow": "out","title":title}),
+            title,
+        )
+    };
+    let kept = add("River");
+    let other = add("Grove");
+    let grouped = add("Maple");
+    trashed(&handle, &kept);
+    trashed(&handle, &other);
+    trashed(&handle, &account);
+    command(
+        &handle,
+        "entity.restore",
+        json!({"id":kept}),
+        "restore-payment",
+    );
+
+    let trash = open(&handle, "money/trash", true);
+    let drawn = rendered(&trash);
+    assert!(drawn.contains("Kept for restored transactions"), "{drawn}");
+    let opened = last(send(&handle, &trash, tap(&format!("trash/{account}"))));
+    let detail = rendered(&opened);
+    assert!(detail.contains("Restore the account"), "{detail}");
+    assert!(
+        !detail.contains("Delete forever") && !detail.contains("Erases"),
+        "{detail}"
+    );
+    let stale = rendered(&open(
+        &handle,
+        &format!("money/trash/purge/{account}"),
+        false,
+    ));
+    assert!(!stale.contains("confirm/yes"), "{stale}");
+
+    let trash = open(&handle, "money/trash", true);
+    let empty = last(send(&handle, &trash, tap("trash/empty")));
+    let confirm = rendered(&empty);
+    assert!(confirm.contains("2 items are deleted."), "{confirm}");
+    assert!(
+        confirm.contains("Accounts with restored transactions stay in trash."),
+        "{confirm}"
+    );
+    let after = last(send(&handle, &empty, tap("confirm/yes")));
+    let remaining = rendered(&after);
+    let room = after.room.expect("the list");
+    assert_eq!(
+        room.status_line.expect("receipt").sentence,
+        "2 items deleted"
+    );
+    assert!(remaining.contains("Checking"), "{remaining}");
+    assert!(
+        !remaining.contains("Empty trash") && !remaining.contains("Grove"),
+        "{remaining}"
+    );
+    let opened = rendered(&open(
+        &handle,
+        &format!("money/trash/open/{account}"),
+        false,
+    ));
+    assert!(
+        !opened.contains("Maple") && !opened.contains(&grouped),
+        "{opened}"
+    );
 }

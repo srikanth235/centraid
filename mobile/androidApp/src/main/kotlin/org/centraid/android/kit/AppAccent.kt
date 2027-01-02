@@ -7,7 +7,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import org.centraid.android.R
 import org.centraid.android.theme.centraidColor
@@ -24,15 +26,30 @@ import org.centraid.design.CentraidGeometry
  */
 @Composable
 internal fun centraidResource(@ColorRes id: Int): Color {
+    val colors = LocalSchemeColors.current ?: rememberSchemeColors()
+    return colors.color(id, centraidDark())
+}
+
+internal val LocalSchemeColors = staticCompositionLocalOf<SchemeColors?> { null }
+
+@Composable
+internal fun rememberSchemeColors(): SchemeColors {
     val context = LocalContext.current
-    val dark = centraidDark()
-    val scheme = remember(context, dark) { context.inScheme(dark) }
-    return Color(scheme.getColor(id))
+    val configuration = LocalConfiguration.current
+    return remember(context, configuration) { SchemeColors(context) }
+}
+
+internal class SchemeColors(context: Context) {
+    private val light by lazy { context.inScheme(false) }
+    private val dark by lazy { context.inScheme(true) }
+
+    fun color(@ColorRes id: Int, night: Boolean): Color = Color((if (night) dark else light).getColor(id))
 }
 
 private fun Context.inScheme(dark: Boolean): Context {
-    val config = Configuration(resources.configuration)
     val night = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+    if ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == night) return this
+    val config = Configuration(resources.configuration)
     config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
     return createConfigurationContext(config)
 }

@@ -604,3 +604,44 @@ fn a_card_for_another_person_leaves_out_what_the_member_wrote_about_them() {
         assert!(!vcf.contains(private), "{vcf}");
     }
 }
+
+#[test]
+fn mixed_files_count_only_nonempty_unreadable_records_and_retries_keep_one_person() {
+    for (command, input) in [
+        (
+            "person.import_vcf",
+            json!({"cards": concat!(
+                "\u{feff}BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Lake P\r\n lace\r\nEMAIL:lake@sample.invalid\r\nEND:VCARD\r\n",
+                "BEGIN:VCARD\r\nVERSION:3.0\r\nEMAIL:orphan@sample.invalid\r\nEND:VCARD\r\n",
+                "begin:vcard\r\nFN:Unfinished\r\n"
+            )}),
+        ),
+        (
+            "person.import_csv",
+            json!({"csv": concat!(
+                "Name,Email\nLake Place,lake@sample.invalid\n,\n\n",
+                ",orphan@sample.invalid\n ,two@sample.invalid\n"
+            )}),
+        ),
+    ] {
+        let world = World::new();
+        let mut preview = input.clone();
+        preview["dry_run"] = json!(true);
+        let before = world.count("SELECT COUNT(*) FROM person");
+        let planned = world.ok(command, preview);
+        assert_eq!(world.count("SELECT COUNT(*) FROM person"), before);
+        let saved = world.ok(command, input.clone());
+        for result in [&planned, &saved] {
+            assert_eq!(result["cards"], 1, "{result}");
+            assert_eq!(result["added"], 1);
+            assert_eq!(result["unreadable"], 2);
+            assert_eq!(result["truncated"], 0);
+        }
+        assert_eq!(saved["created_ids"].as_array().unwrap().len(), 1);
+        let replay = world.ok(command, input);
+        assert_eq!(replay["unchanged"], 1);
+        assert_eq!(replay["unreadable"], 2);
+        assert_eq!(replay["added"], 0);
+        assert_eq!(world.count("SELECT COUNT(*) FROM person"), before + 1);
+    }
+}

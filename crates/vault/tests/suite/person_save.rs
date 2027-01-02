@@ -35,9 +35,18 @@ fn person_here_note_creates_a_blank_body_with_explicit_title_and_about_edge() {
     );
     assert!(
         world
-            .refused("person.add_note", json!({ "id": person, "text": "legacy" }))
+            .refused("person.add_note", json!({ "id": person }))
             .contains("Write something first.")
     );
+    for input in [
+        json!({ "id": person, "text": "legacy" }),
+        json!({ "id": person, "title": "Title", "body": "", "text": "ignored" }),
+    ] {
+        assert_eq!(
+            world.refused("person.add_note", input),
+            ": Additional properties are not allowed ('text' was unexpected)"
+        );
+    }
 }
 
 #[test]

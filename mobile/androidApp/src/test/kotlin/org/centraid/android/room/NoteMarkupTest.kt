@@ -5,11 +5,12 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomNoteEditor
+import centraid.core.v1.RoomNoteFormat
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,45 +22,66 @@ class NoteMarkupTest {
     private val fixture = JSONObject(File("../../contracts/screens/note-formatting.json").readText())
 
     @Test
-    fun toolbarEditsKeepTheSharedUtf16SelectionAndEmitTheSource() {
-        val cases = fixture.getJSONArray("edits")
-        val covered = mutableSetOf<MarkdownFormatAction>()
+    fun returnContinuesAndEndsListsAtTheSharedUtf16Caret() {
+        val cases = fixture.getJSONArray("returns")
         for (index in 0 until cases.length()) {
             val row = cases.getJSONObject(index)
-            val name = row.getString("name")
-            val key = row.getString("action")
-            val action = MarkdownFormatAction.entries.single { it.key == if (key == "wikilink") "wiki" else key }
-            covered += action
-            val before = row.getString("before")
-            val input = TextFieldValue(before, TextRange(row.getInt("start"), row.getInt("end")))
-            val output = applyMarkdownAction(input, action)
-            val start = row.getInt("newStart")
-            assertEquals(name, row.getString("after"), output.text)
-            assertEquals(name, TextRange(start, row.getInt("newEnd")), output.selection)
-            val trigger = if (row.has("trigger")) DetectedNoteTrigger(row.getString("trigger"), "") else null
-            assertEquals(name, trigger, detectNoteTrigger(output.text, output.selection.min))
-
-            val edit = NoteEditorState(RoomNoteEditor(body = before, accepted_seq = 7L)).onEdit("", output)
-            if (before == output.text) {
-                assertNull(name, edit)
-            } else {
-                assertEquals(name, row.getString("after"), edit?.body)
-                assertEquals(name, start, edit?.caret)
-                assertEquals(name, 8L, edit?.seq)
-            }
+            val text = row.getString("before")
+            val at = row.getInt("caret")
+            val incoming = TextFieldValue(text.replaceRange(at, at, "\n"), TextRange(at + 1))
+            val value = continueNoteList(TextFieldValue(text, TextRange(at)), incoming)
+            assertEquals(text, row.getString("after"), value.text)
+            assertEquals(text, TextRange(row.getInt("newCaret")), value.selection)
         }
-        assertEquals(MarkdownFormatAction.entries.toSet(), covered)
+    }
+
+    @Test
+    fun fastEntryIncludesTheNextBoxBeforeThePreviousEditReturns() {
+        val initial = RoomNoteEditor(body = "- [ ] ")
+        val state = NoteEditorState(initial)
+        var value = TextFieldValue(initial.body, TextRange(initial.body.length))
+        val edits = listOf("Tea", "\n", "Coffee", "\n", "Milk").map { typed ->
+            val text = value.text + typed
+            value = continueNoteList(value, TextFieldValue(text, TextRange(text.length)))
+            requireNotNull(state.onEdit("", value))
+        }
+        assertEquals("- [ ] Tea\n- [ ] ", edits[1].body)
+        assertEquals("- [ ] Tea\n- [ ] Coffee\n- [ ] Milk", edits.last().body)
+        for (edit in edits) {
+            assertEquals(edit.body.length, edit.caret)
+            assertFalse(state.takes(initial.copy(body = edit.body, accepted_seq = edit.seq), writing = true))
+        }
+    }
+
+    @Test
+    fun returnDoesNotRewritePastesComposingTextOrSelections() {
+        val before = TextFieldValue("- [ ] Tea", TextRange(9))
+        val pasted = TextFieldValue("- [ ] Tea\nCoffee\n", TextRange(17))
+        val composing = TextFieldValue("- [ ] Tea\n", TextRange(10), TextRange(6, 9))
+        val replacing = TextFieldValue("- [ ] \n", TextRange(7))
+        assertEquals(pasted, continueNoteList(before, pasted))
+        assertEquals(composing, continueNoteList(before, composing))
+        assertEquals(replacing, continueNoteList(before.copy(selection = TextRange(6, 9)), replacing))
     }
 
     @Test
     fun theStyleMenuTicksWhatTheSelectionStandsIn() {
+        val names = mapOf(
+            "heading" to RoomNoteFormat.ROOM_NOTE_FORMAT_HEADING,
+            "checklist" to RoomNoteFormat.ROOM_NOTE_FORMAT_CHECKLIST,
+            "bullet" to RoomNoteFormat.ROOM_NOTE_FORMAT_BULLETS,
+            "number" to RoomNoteFormat.ROOM_NOTE_FORMAT_NUMBERS,
+            "bold" to RoomNoteFormat.ROOM_NOTE_FORMAT_BOLD,
+            "italic" to RoomNoteFormat.ROOM_NOTE_FORMAT_ITALIC,
+        )
         val cases = fixture.getJSONArray("styles")
         assertTrue(cases.length() > 0)
         for (index in 0 until cases.length()) {
             val row = cases.getJSONObject(index)
-            val on = markdownStyles(TextFieldValue(row.getString("body"), TextRange(row.getInt("start"), row.getInt("end"))))
-            val expected = row.getJSONArray("on").let { names -> List(names.length()) { names.getString(it) } }
-            assertEquals(row.toString(), expected.toSet(), on.map { if (it == MarkdownFormatAction.WIKI_LINK) "wikilink" else it.key }.toSet())
+            val page = NotePage(RoomNoteEditor(body = row.getString("body")))
+            val standing = NoteStanding(page, NoteSpot(0), TextRange(row.getInt("start"), row.getInt("end")))
+            val expected = row.getJSONArray("on").let { on -> List(on.length()) { on.getString(it) } }
+            assertEquals(row.toString(), expected.mapNotNull(names::get).toSet(), standing.inForce)
         }
     }
 
@@ -67,7 +89,7 @@ class NoteMarkupTest {
     fun aListLineEditsWhereItReads() {
         val transform = MarkdownHighlightTransformation(
             Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, -1..-1,
-            androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+            androidx.compose.ui.unit.Density(1f), 16.sp, 22.sp,
         ) { it.length * 5 }
         val shown = transform.filter(AnnotatedString("10. ten\n  - in\nplain")).text
         val indents = shown.paragraphStyles.mapNotNull { it.item.textIndent }.map { it.firstLine.value to it.restLine.value }
@@ -116,7 +138,7 @@ class NoteMarkupTest {
             val caret = row.getInt("caret")
             val transform = MarkdownHighlightTransformation(
                 Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, caret..caret,
-                androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+                androidx.compose.ui.unit.Density(1f), 16.sp, 22.sp,
                 String::length,
             )
             val shown = transform.filter(AnnotatedString(body)).text
@@ -133,7 +155,7 @@ class NoteMarkupTest {
         val density = androidx.compose.ui.unit.Density(1f)
         val transform = MarkdownHighlightTransformation(
             Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, -1..-1,
-            density, androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+            density, 16.sp, 22.sp,
             String::length,
         )
         val shown = transform.filter(AnnotatedString("- [ ] one\n- [x] two\nplain")).text
@@ -142,6 +164,22 @@ class NoteMarkupTest {
         paragraphs.filter { it.item.textIndent != null }.forEach {
             assertEquals(NOTE_CHECK_PITCH.value - 2f * NOTE_CHECK_SEAM_HEIGHT.value, it.item.lineHeight.value, 0.01f)
             assertEquals(NOTE_CHECK_TEXT_START.value, it.item.textIndent!!.restLine.value, 0.01f)
+        }
+    }
+
+    @Test
+    fun largeTypeExpandsTheChecklistBeyondItsCompactPitch() {
+        val density = androidx.compose.ui.unit.Density(1f, 2f)
+        val transform = MarkdownHighlightTransformation(
+            Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, -1..-1,
+            density, 16.sp, 22.sp, String::length,
+        )
+        val shown = transform.filter(AnnotatedString("- [ ] Milk\n- [x] Bread")).text
+        assertEquals(18f, NOTE_CHECK_SIZE.value, 0f)
+        with(density) {
+            val style = shown.paragraphStyles.first { it.item.textIndent != null }.item
+            val pitch = style.lineHeight.toPx() + 2f * NOTE_CHECK_SEAM_HEIGHT.toPx()
+            assertEquals(22.sp.toPx() + NOTE_STACK_GAP.toPx(), pitch, 0.1f)
         }
     }
 
@@ -192,5 +230,35 @@ class NoteMarkupTest {
     fun aPastedLineBreakInATitleIsASpace() {
         val pasted = noteTitle(TextFieldValue("Trip\r\nto Lisbon", TextRange(6)))
         assertEquals(TextFieldValue("Trip to Lisbon", TextRange(5)), pasted)
+    }
+
+    @Test
+    fun strikeHighlightAndWebLinksHideTheirMarksUntilTheCaretIsInside() {
+        val raw = "~~old~~ ==new== [times](https://cp.pt/a) www.cp.pt."
+        assertEquals("old new times www.cp.pt.", NoteMarkup(raw).shown)
+        assertEquals("old new times$NOTE_LINK_SLOT www.cp.pt$NOTE_LINK_SLOT.", NoteMarkup(raw, arrows = true).shown)
+        assertEquals("~~old~~ new times www.cp.pt.", NoteMarkup(raw, 3..3).shown)
+        val link = raw.indexOf("times")
+        assertEquals("old new [times](https://cp.pt/a) www.cp.pt$NOTE_LINK_SLOT.", NoteMarkup(raw, link..link, arrows = true).shown)
+        val markup = NoteMarkup(raw, arrows = true)
+        assertEquals("the caret stays before the arrow", markup.shown.indexOf(NOTE_LINK_SLOT), markup.originalToTransformed(raw.indexOf("](")))
+        (0..markup.shown.length).forEach { assertTrue(markup.transformedToOriginal(it) in 0..raw.length) }
+    }
+
+    @Test
+    fun onlyWebMailAndPhoneAddressesAreLinks() {
+        val links = listOf(
+            "[a](javascript:x)" to 0, "[a](file:///etc)" to 0, "[a](https://)" to 0, "[a](x.org)" to 0,
+            "[a](mailto:a@x.org)" to 1, "[a](tel:112)" to 1, "https://x.org" to 1, "www.x" to 0, "`www.x.org`" to 0,
+        )
+        links.forEach { (raw, count) -> assertEquals(raw, count, NoteMarkup(raw).links.size) }
+    }
+
+    @Test
+    fun anIndentedChecklistLineKeepsItsBoxAndItsDepth() {
+        val markup = NoteMarkup("- [ ] Bags\n  - [x] Rain jacket")
+        assertEquals("${NOTE_CHECK_SLOT}Bags\n${NOTE_CHECK_SLOT}Rain jacket", markup.shown)
+        assertEquals(listOf(0, 1), markup.checks.map { it.depth })
+        assertEquals("- [ ] Bags\n  ".length, markup.checks[1].from)
     }
 }

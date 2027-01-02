@@ -13,7 +13,7 @@ use super::room_support::{
 
 fn event(handle: &centraid_core::Handle, input: Value) -> String {
     let key = input["title"].as_str().expect("a title").to_owned();
-    command(handle, "event.propose", input, &key)["id"]
+    command(handle, "event.add", input, &key)["id"]
         .as_str()
         .expect("an id")
         .to_owned()
@@ -132,7 +132,7 @@ fn a_calendar_without_a_stored_colour_is_edited_in_the_colour_it_is_drawn_in() {
     for title in ["Work", "Home", "Club", "School", "Team"] {
         command(
             &handle,
-            "container.create",
+            "container.add",
             json!({ "kind": "calendar", "title": title }),
             title,
         );
@@ -384,7 +384,7 @@ fn a_birthday_from_the_phone_and_from_people_is_one_line() {
     ] {
         command(
             &handle,
-            "event.propose",
+            "event.add",
             json!({ "title": title, "starts": "2026-11-26", "timing": "all-day" }),
             key,
         );
@@ -406,6 +406,86 @@ fn a_birthday_from_the_phone_and_from_people_is_one_line() {
             "Leo’s birthday"
         ]
     );
+}
+
+#[test]
+fn directions_handoff_uses_only_the_event_location_on_both_phones() {
+    for (platform, prefix) in [
+        ("ios", "https://maps.apple.com/?daddr="),
+        (
+            "android",
+            "https://www.google.com/maps/dir/?api=1&destination=",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path(), "calendar-directions");
+        let detail = |id: &str| {
+            let answer = super::room_support::room_call(
+                &handle,
+                wire::room_request::Kind::Open(wire::RoomOpen {
+                    key: format!("calendar/event/{id}"),
+                    platform: platform.to_owned(),
+                    tab: "home".to_owned(),
+                    ..Default::default()
+                }),
+            );
+            assert!(answer.effects.is_empty());
+            super::room_support::first(answer)
+        };
+        let id = event(
+            &handle,
+            json!({
+                "title": "Private meeting", "location": "City Hall & Park #9",
+                "starts": "2026-11-26T09:00", "ends": "2026-11-26T09:30", "timing": "floating",
+                "description": "Confidential"
+            }),
+        );
+        let page = detail(&id);
+        assert!(text(&page).contains("event/directions"), "{}", text(&page));
+        let answer = tap(&handle, page.instance, "event/directions");
+        let addresses: Vec<_> = answer
+            .effects
+            .into_iter()
+            .filter_map(|effect| match effect.kind {
+                Some(wire::shell_effect::Kind::OpenUrl(open)) => Some(open.url),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            addresses,
+            [format!("{prefix}City%20Hall%20%26%20Park%20%239")]
+        );
+        let no_location = lunch(&handle);
+        assert!(!text(&detail(&no_location)).contains("event/directions"));
+        let place = command(
+            &handle,
+            "place.add",
+            json!({"title":"Studio","lat":51.5,"lon":-0.1}),
+            "studio",
+        )["id"]
+            .clone();
+        let venue = event(
+            &handle,
+            json!({"title":"Practice","starts":"2026-11-26T11:00","timing":"floating","place_id":place}),
+        );
+        let page = detail(&venue);
+        assert!(text(&page).contains("Studio"));
+        let directions = tap(&handle, page.instance, "event/directions");
+        assert!(directions.effects.iter().any(|effect| matches!(
+            &effect.kind, Some(wire::shell_effect::Kind::OpenUrl(target)) if target.url == format!("{prefix}51.5%2C-0.1")
+        )));
+        command(
+            &handle,
+            "event.edit",
+            json!({"id":venue,"location":null}),
+            "clear",
+        );
+        let cleared = text(&detail(&venue));
+        assert!(
+            !cleared.contains("event/directions") && !cleared.contains("Studio"),
+            "{cleared}"
+        );
+    }
 }
 
 #[test]

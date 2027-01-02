@@ -55,6 +55,7 @@ pub fn text(
             row: false,
             compact: false,
             lines: 0,
+            read_words: Vec::new(),
         }),
     );
     let text = text.error(&error);
@@ -100,18 +101,23 @@ pub fn money(
     )
 }
 
-/// What a date row holds: a day, a day and a time on the phone's own clock, or a time alone.
+/// A clock in a different zone needs a calendar date because “today” can differ.
 #[derive(Debug, Clone, Copy)]
 pub enum When<'a> {
     Day(&'a str),
     DayTime(&'a str),
+    DatedTime(&'a str),
     Time(&'a str),
 }
 
 pub fn moment(sel: &mut Sel, door: &dyn Door, name: &str, label: &str, when: When<'_>) -> Field {
+    field(sel, name, label, I::Moment(moment_value(door, when)))
+}
+
+pub(super) fn moment_value(door: &dyn Door, when: When<'_>) -> wire::RoomMoment {
     let (kind, value) = match when {
         When::Day(value) => (wire::RoomMomentKind::Day, value.get(..10).unwrap_or(value)),
-        When::DayTime(value) => (wire::RoomMomentKind::DayTime, value),
+        When::DayTime(value) | When::DatedTime(value) => (wire::RoomMomentKind::DayTime, value),
         When::Time(value) => (wire::RoomMomentKind::Time, value),
     };
     let mut moment = wire::RoomMoment {
@@ -120,14 +126,19 @@ pub fn moment(sel: &mut Sel, door: &dyn Door, name: &str, label: &str, when: Whe
         ..wire::RoomMoment::default()
     };
     if let Some(day) = value.get(..10) {
-        moment.day_label = civil::short(EN, day, &door.today());
+        moment.day_label = if matches!(when, When::DatedTime(_)) {
+            civil::calendar_date(EN, day, &door.today())
+        } else {
+            civil::short(EN, day, &door.today())
+        };
         moment.time_label = door.clock_at(value);
-        moment.display = super::said::wall(EN, door, value);
+        moment.display =
+            super::said::with_time(EN, moment.day_label.clone(), moment.time_label.clone());
     } else if matches!(when, When::Time(_)) {
         moment.time_label = door.time_at(value);
         moment.display.clone_from(&moment.time_label);
     }
-    field(sel, name, label, I::Moment(moment))
+    moment
 }
 
 pub fn toggle(sel: &mut Sel, name: &str, label: &str, on: bool) -> Field {
@@ -138,6 +149,26 @@ pub fn toggle(sel: &mut Sel, name: &str, label: &str, on: bool) -> Field {
         I::Toggle(wire::RoomToggle {
             on,
             disclosure: false,
+        }),
+    )
+}
+
+/// A whole number between two ends.
+pub fn slider(
+    sel: &mut Sel,
+    name: &str,
+    label: &str,
+    value: u32,
+    range: &std::ops::RangeInclusive<u32>,
+) -> Field {
+    field(
+        sel,
+        name,
+        label,
+        I::Slider(wire::RoomSlider {
+            value: value.into(),
+            least: (*range.start()).into(),
+            most: (*range.end()).into(),
         }),
     )
 }
@@ -193,6 +224,7 @@ pub fn item_pick(sel: &mut Sel, name: &str, label: &str, display: &str, noun: &s
             display: display.to_owned(),
             noun: noun.to_owned(),
             clear_selector_id: String::new(),
+            value_at_end: false,
         }),
     )
 }
@@ -257,6 +289,26 @@ impl Field {
             && moment.value.is_empty()
         {
             words.clone_into(&mut moment.display);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn suggest_moment(mut self, value: Option<String>) -> Self {
+        if let Some(I::Moment(moment)) = &mut self.0.input
+            && moment.value.is_empty()
+            && let Some(value) = value
+        {
+            moment.suggested_value = value;
+        }
+        self
+    }
+
+    /// The month of its day stands open under the row.
+    #[must_use]
+    pub fn month_open(mut self) -> Self {
+        if let Some(I::Moment(moment)) = &mut self.0.input {
+            moment.month_open = true;
         }
         self
     }
@@ -378,6 +430,24 @@ impl Field {
         self
     }
 
+    /// More than one option may be chosen.
+    #[must_use]
+    pub fn several(mut self) -> Self {
+        if let Some(I::Choice(choice)) = &mut self.0.input {
+            choice.multiple = true;
+        }
+        self
+    }
+
+    /// The value picked ends the label's line, as in a list of settings.
+    #[must_use]
+    pub fn value_at_end(mut self) -> Self {
+        if let Some(I::Item(pick)) = &mut self.0.input {
+            pick.value_at_end = true;
+        }
+        self
+    }
+
     /// A card row: the label leads and the value (or `hint`) follows on its line.
     #[must_use]
     pub fn row(mut self, hint: &str) -> Self {
@@ -417,6 +487,14 @@ impl Field {
     pub fn chip(mut self, chip: wire::RoomChip) -> Self {
         if let Some(I::Text(text)) = &mut self.0.input {
             text.chips.push(chip);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn read_word(mut self, typed: &str) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.read_words.push(typed.to_owned());
         }
         self
     }
@@ -531,7 +609,7 @@ pub struct Explicit<'a> {
     pub drafted: bool,
 }
 
-/// Cancel and Save. Save stays off until a field has changed (`dirty`), in every structured form.
+/// Cancel and Save. Save stays off until a field has changed (`dirty`).
 pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
     let dirty = spec.dirty || spec.drafted;
     let save_enabled = spec.save_enabled && dirty;
@@ -545,7 +623,7 @@ pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
     )
 }
 
-/// A sheet's Done: on whenever the sheet says so, changed or not.
+/// A sheet's Done, or Add on a filled copy: on whenever the screen says so, changed or not.
 pub fn done(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
     wire::RoomExplicitSave {
         save_label: spec.save_label.to_owned(),

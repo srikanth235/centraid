@@ -24,6 +24,7 @@ pub const SEALED: &[(&str, &str)] = &[
     ("locker_item_field", "value_sealed"),
     ("locker_item_field", "value_blob"),
     ("locker_item_passkey", "private_key"),
+    ("pdf_signature", "sealed"),
 ];
 
 /// The functions a read may call: deterministic, and none that reads a clock or a file.
@@ -323,7 +324,22 @@ impl Policy {
     #[must_use]
     pub fn of(read: &ReadDecl) -> Self {
         Self {
-            allowed: Arc::new(read.tables().map(str::to_owned).collect()),
+            allowed: Arc::new(
+                read.tables()
+                    .filter(|table| {
+                        *table != "cycle_day"
+                            || [
+                                crate::apps::health::cycle::DAYS.decl,
+                                crate::apps::health::cycle::PERIODS.decl,
+                                crate::apps::health::TRASH_NAMES.decl,
+                                crate::apps::health::TRASHED_NAME.decl,
+                            ]
+                            .iter()
+                            .any(|allowed| allowed.name == read.name && allowed.sql == read.sql)
+                    })
+                    .map(str::to_owned)
+                    .collect(),
+            ),
             seen: Arc::default(),
         }
     }

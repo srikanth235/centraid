@@ -476,7 +476,7 @@ internal fun ChartCanvas(
                     val widthPx = with(density) { maxWidth.toPx() }
                     val insetPx = with(density) { plotHorizontalInset(domain).toPx() }
                     val usableW = (widthPx - insetPx * 2f).coerceAtLeast(1f)
-                    val maxSlotPx = (insetPx * 2f).coerceAtLeast(with(density) { 36.dp.toPx() })
+                    val maxSlotPx = if (chart.x_ticks.size == 2) widthPx / 2f else (insetPx * 2f).coerceAtLeast(with(density) { 36.dp.toPx() })
                     val labelSlotW = (widthPx / chart.x_ticks.size.coerceAtLeast(1)).coerceAtMost(maxSlotPx)
 
                     HoldGridText {
@@ -579,6 +579,8 @@ private fun DrawScope.drawReferenceRules(
 /** A small amount still shows as a line; nothing shows as nothing. */
 internal fun drawsBar(value: Double): Boolean = value != 0.0
 
+internal fun barStrength(running: Boolean, faded: Boolean): Float = if (faded) 0.35f else if (running) 0.5f else 1f
+
 private fun DrawScope.drawBarSeries(
     seriesList: List<RoomChartSeries>,
     seriesColors: List<Color>,
@@ -640,11 +642,8 @@ private fun DrawScope.drawBarSeries(
             val shownTop = if (pt.y > 0) bottomY - height else topY
 
             val isSelected = activePointId.isNotEmpty() && pt.id == activePointId
-            val barColor = if (singleUnstackedSeries && activePointId.isNotEmpty() && !isSelected) {
-                color.copy(alpha = 0.35f)
-            } else {
-                color
-            }
+            val faded = singleUnstackedSeries && activePointId.isNotEmpty() && !isSelected
+            val barColor = color.copy(alpha = color.alpha * barStrength(pt.running, faded))
 
             drawRoundRect(
                 color = barColor,

@@ -1,170 +1,205 @@
-import CoreImage
 import Foundation
 import ImageIO
 import Photos
-import UIKit
 
-/// Draws an edited copy (`ShellRenderEdit`): flip, turn, then crop in thousandths of the turned
-/// frame, and a JPEG at 0.92. The local image decoder sniffs the file contents, not its extension.
+/// Makes the edited copy a `ShellRenderEdit` asks for, beside the original it never writes to.
 enum PhotoEditRenderer {
-    private static let maximumEditPixels: Int64 = 24_000_000
-    private static let maximumOutputBytes: UInt64 = 500_000_000
-
-    static func render(_ edit: Centraid_Core_V1_ShellRenderEdit) async -> Centraid_Core_V1_ShellPickedItem? {
-        guard !Task.isCancelled, edit.path.isEmpty != edit.osRef.isEmpty else { return nil }
-        let decoded: CIImage
-        if !edit.path.isEmpty {
-            guard let local = CIImage(
-                contentsOf: URL(fileURLWithPath: edit.path),
-                options: [.applyOrientationProperty: true]
-            ) else { return nil }
-            decoded = local
-        } else {
-            guard let original = await localPhotoImage(ref: edit.osRef), !Task.isCancelled,
-                  let cgImage = original.cgImage else { return nil }
-            decoded = CIImage(cgImage: cgImage).oriented(forExifOrientation: Self.exifOrientation(original.imageOrientation))
-        }
-        guard !Task.isCancelled,
-              decoded.extent.width > 0, decoded.extent.height > 0,
-              decoded.extent.width * decoded.extent.height <= CGFloat(maximumEditPixels) else { return nil }
-
-        var image = decoded.transformed(
-            by: CGAffineTransform(translationX: -decoded.extent.minX, y: -decoded.extent.minY)
-        )
-        let centre = CGPoint(x: image.extent.midX, y: image.extent.midY)
-        func about(_ transform: CGAffineTransform) -> CGAffineTransform {
-            CGAffineTransform(translationX: -centre.x, y: -centre.y)
-                .concatenating(transform)
-                .concatenating(CGAffineTransform(translationX: centre.x, y: centre.y))
-        }
-        if edit.flipHorizontal {
-            image = image.transformed(by: about(CGAffineTransform(scaleX: -1, y: 1)))
-        }
-        let degrees = Int(edit.quarters % 4) * 90 + Int(edit.straighten)
-        if degrees != 0 {
-            // Core Image's y axis points up, so a clockwise turn is a negative angle.
-            image = image.transformed(by: about(CGAffineTransform(rotationAngle: -CGFloat(degrees) * .pi / 180)))
-        }
-        // Rounded, not `integral`: integral grows the frame by a transparent pixel on each side.
-        let extent = image.extent
-        let frame = CGRect(
-            x: extent.minX.rounded(),
-            y: extent.minY.rounded(),
-            width: extent.width.rounded(),
-            height: extent.height.rounded()
-        )
-        let crop = cropPixels(edit, width: Int(frame.width), height: Int(frame.height))
-        image = image.cropped(to: CGRect(
-            x: frame.minX + CGFloat(crop.x),
-            y: frame.maxY - CGFloat(crop.y + crop.h),
-            width: CGFloat(crop.w),
-            height: CGFloat(crop.h)
-        ))
-
-        let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
-        let file = directory.appendingPathComponent("edit-\(UUID().uuidString).jpg")
-        var keepOutput = false
-        defer { if !keepOutput { try? FileManager.default.removeItem(at: file) } }
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try CIContext().writeJPEGRepresentation(
-                of: image,
-                to: file,
-                colorSpace: space,
-                options: [quality: 0.92]
-            )
-        } catch {
-            return nil
-        }
-        guard !Task.isCancelled,
-              let size = try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber,
-              size.uint64Value > 0, size.uint64Value <= maximumOutputBytes else { return nil }
-        keepOutput = true
-        var item = Centraid_Core_V1_ShellPickedItem()
-        item.path = file.path
-        item.name = edit.name
-        item.mediaType = "image/jpeg"
-        item.size = size.uint64Value
-        return item
+    enum Failure: Error, Equatable {
+        case cancelled
+        case because(String)
     }
 
-    private static func localPhotoImage(ref: String) async -> UIImage? {
+    private static let quality = 0.92
+
+    /// The image at `path` the right way up and no longer than `edge`, with none of its metadata.
+    static func bounded(path: String, edge: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge,
+        ] as CFDictionary)
+    }
+
+    /// The photo's upright pixels, without decoding it.
+    static func measured(path: String) -> PhotoEditPlan.Pixels? {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+              let looks = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (looks[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (looks[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0 else { return nil }
+        let orientation = (looks[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        return PhotoEditPlan.upright(orientation, stored: PhotoEditPlan.Pixels(width: width, height: height)).photo
+    }
+
+    private static let mediaTypes = ["jpg": "image/jpeg", "mp4": "video/mp4", "mov": "video/quicktime"]
+
+    static func render(
+        _ edit: Centraid_Core_V1_ShellRenderEdit, progress: @escaping @Sendable (UInt32) -> Void
+    ) async -> Result<Centraid_Core_V1_ShellPickedItem, Failure> {
+        guard edit.path.isEmpty != edit.osRef.isEmpty else { return .failure(.because(EffectReason.unreadable)) }
+        do {
+            try Task.checkCancellation()
+            let target = try newFile(edit.hasCut ? FilmRenderer.ending(edit) : "jpg")
+            var kept = false
+            defer { if !kept { try? FileManager.default.removeItem(at: target) } }
+            if edit.hasCut {
+                try await FilmRenderer.write(edit, to: target, progress: progress)
+            } else {
+                try await photo(edit, to: target)
+            }
+            try Task.checkCancellation()
+            let size = try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber
+            guard let size, size.uint64Value > 0 else { throw Failure.because(EffectReason.failed) }
+            kept = true
+            return .success(.with {
+                $0.path = target.path
+                $0.name = edit.name
+                $0.mediaType = mediaTypes[target.pathExtension] ?? ""
+                $0.size = size.uint64Value
+            })
+        } catch let failure as Failure {
+            return .failure(failure)
+        } catch FilmRenderer.Failure.unreadable {
+            return .failure(.because(EffectReason.unreadable))
+        } catch FilmRenderer.Failure.storageFull {
+            return .failure(.because(EffectReason.storageFull))
+        } catch PhotoPixels.Failure.cancelled {
+            return .failure(.cancelled)
+        } catch PhotoPixels.Failure.storageFull {
+            return .failure(.because(EffectReason.storageFull))
+        } catch PhotoPixels.Failure.unreadable {
+            return .failure(.because(EffectReason.unreadable))
+        } catch is CancellationError {
+            return .failure(.cancelled)
+        } catch {
+            return .failure(.because(EffectReason.ofWrite(error, otherwise: EffectReason.failed)))
+        }
+    }
+
+    private static func newFile(_ end: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("edit-\(UUID().uuidString).\(end)")
+    }
+
+    private static func photo(_ edit: Centraid_Core_V1_ShellRenderEdit, to target: URL) async throws {
+        let held = edit.osRef.isEmpty ? nil : try await libraryOriginal(edit.osRef)
+        defer { withExtendedLifetime(held) {} }
+        let original = held?.fullSizeImageURL ?? URL(fileURLWithPath: edit.path)
+        guard let source = CGImageSourceCreateWithURL(original as CFURL, nil) else {
+            throw Failure.because(EffectReason.unreadable)
+        }
+        let colours = PhotoColours(edit.colours)
+        let read = try PhotoPixels.read(source, keepsSpace: colours.unchanged, stopped: { Task.isCancelled })
+        let upright = PhotoEditPlan.upright(read.orientation, stored: read.pixels.size)
+        let plan = PhotoEditPlan(edit)
+        let finished = edit.outWidth > 0 && edit.outHeight > 0
+            ? PhotoEditPlan.Pixels(width: Int(edit.outWidth), height: Int(edit.outHeight))
+            : plan.saved(upright.photo, video: false)
+        let bands = PhotoBands(
+            read.pixels,
+            placed: upright.transform.concatenating(plan.placement(upright.photo, onto: finished)),
+            finished: finished,
+            colours: colours,
+            marks: edit.drawing.marks.map(PhotoMark.init),
+            stopped: { Task.isCancelled }
+        )
+        guard let bands, bands.write(to: target, quality: quality) else {
+            try Task.checkCancellation()
+            throw Failure.because(roomLeft(at: target) ? EffectReason.failed : EffectReason.storageFull)
+        }
+    }
+
+    static let leastRoom: Int64 = 64 * 1_024 * 1_024
+
+    private static func roomLeft(at file: URL) -> Bool {
+        let folder = file.deletingLastPathComponent()
+        let left = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return (left?.volumeAvailableCapacityForImportantUsage ?? .max) > leastRoom
+    }
+
+    static func asset(_ ref: String) -> PHAsset? {
         guard LibraryRefs.isKnown(ref) else { return nil }
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited,
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard access == .authorized || access == .limited,
               let asset = PHAsset.fetchAssets(
                 withLocalIdentifiers: [LibraryRefs.identifier(of: ref)], options: nil
               ).firstObject,
-              Int64(asset.pixelWidth) * Int64(asset.pixelHeight) <= maximumEditPixels,
-              LibraryRefs.witness(of: ref).map({ $0 == PhoneLibrary.modifiedMillis(of: asset) }) ?? true else {
-            return nil
-        }
-        let options = PHImageRequestOptions()
-        options.version = .original
-        options.deliveryMode = .highQualityFormat
-        options.resizeMode = .none
+              LibraryRefs.witness(of: ref).map({ $0 == PhoneLibrary.modifiedMillis(of: asset) }) ?? true
+        else { return nil }
+        return asset
+    }
+
+    /// The library's own file, readable for as long as the returned input is held.
+    private static func libraryOriginal(_ ref: String) async throws -> PHContentEditingInput {
+        guard let asset = asset(ref) else { throw Failure.because(EffectReason.unreadable) }
+        let options = PHContentEditingInputRequestOptions()
         options.isNetworkAccessAllowed = false
-        let manager = PHImageManager.default()
-        let request = PhotoImageRequest()
-        let image: UIImage? = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                request.install(continuation)
-                let id = manager.requestImage(
-                    for: asset,
-                    targetSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
-                    contentMode: .aspectFit,
-                    options: options
-                ) { image, info in
-                    guard info?[PHImageResultIsDegradedKey] as? Bool != true else { return }
-                    request.finish(image)
-                }
-                request.setRequestID(id) { requestID in
-                    Task { @MainActor in PHImageManager.default().cancelImageRequest(requestID) }
-                }
+        options.canHandleAdjustmentData = { _ in LibraryRefs.isCamera(ref) }
+        let input: PHContentEditingInput? = await withCheckedContinuation { continuation in
+            asset.requestContentEditingInput(with: options) { input, _ in
+                nonisolated(unsafe) let input = input
+                continuation.resume(returning: input)
             }
-        } onCancel: {
-            request.cancel()
         }
-        guard !Task.isCancelled,
-              PHPhotoLibrary.authorizationStatus(for: .readWrite) == status,
-              let current = PHAsset.fetchAssets(
-                withLocalIdentifiers: [LibraryRefs.identifier(of: ref)], options: nil
-              ).firstObject,
-              LibraryRefs.witness(of: ref).map({ $0 == PhoneLibrary.modifiedMillis(of: current) }) ?? true else {
-            return nil
+        try Task.checkCancellation()
+        guard let input, input.fullSizeImageURL != nil, self.asset(ref) != nil else {
+            throw Failure.because(EffectReason.unreadable)
         }
-        return image
+        return input
+    }
+}
+
+extension PhotoEditPlan {
+    init(_ edit: Centraid_Core_V1_ShellRenderEdit) {
+        self.init(
+            quarters: Int(edit.quarters % 4),
+            straighten: Int(edit.straighten),
+            flipped: edit.flipHorizontal,
+            crop: Crop(
+                x: Int(edit.cropXMilli), y: Int(edit.cropYMilli), w: Int(edit.cropWMilli), h: Int(edit.cropHMilli)
+            )
+        )
     }
 
-    private static func exifOrientation(_ orientation: UIImage.Orientation) -> Int32 {
-        switch orientation {
-        case .up: 1
-        case .upMirrored: 2
-        case .down: 3
-        case .downMirrored: 4
-        case .leftMirrored: 5
-        case .right: 6
-        case .rightMirrored: 7
-        case .left: 8
-        @unknown default: 1
-        }
+    init(_ stage: Centraid_Core_V1_RoomPhotoCrop, whole: Bool) {
+        self.init(
+            quarters: Int(stage.quarters % 4),
+            straighten: Int(stage.straighten),
+            flipped: stage.flipHorizontal,
+            crop: whole ? Crop() : Crop(
+                x: Int(stage.cropXMilli), y: Int(stage.cropYMilli), w: Int(stage.cropWMilli), h: Int(stage.cropHMilli)
+            )
+        )
     }
+}
 
-    /// Whole pixels, rounded half up and kept inside the frame, at least a tenth of each side.
-    static func cropPixels(_ edit: Centraid_Core_V1_ShellRenderEdit, width: Int, height: Int)
-        -> (x: Int, y: Int, w: Int, h: Int)
-    {
-        let cw = min(1, max(0.1, Double(edit.cropWMilli) / 1000))
-        let ch = min(1, max(0.1, Double(edit.cropHMilli) / 1000))
-        let cx = min(1 - cw, max(0, Double(edit.cropXMilli) / 1000))
-        let cy = min(1 - ch, max(0, Double(edit.cropYMilli) / 1000))
-        func halfUp(_ value: Double) -> Int { Int((value + 0.5).rounded(.down)) }
-        let w = max(1, halfUp(cw * Double(width)))
-        let h = max(1, halfUp(ch * Double(height)))
-        let x = min(max(0, width - w), max(0, halfUp(cx * Double(width))))
-        let y = min(max(0, height - h), max(0, halfUp(cy * Double(height))))
-        return (x, y, min(w, width), min(h, height))
+extension PhotoColours {
+    init(_ sent: Centraid_Core_V1_RoomPhotoColours) {
+        guard sent.matrix.count == 20, sent.curve.count == 256 else { return }
+        matrix = sent.matrix
+        curve = Array(sent.curve)
+        unchanged = sent.unchanged
+    }
+}
+
+extension PhotoMark {
+    init(_ sent: Centraid_Core_V1_RoomPhotoMark) {
+        rgb = sent.rgb
+        opacity = CGFloat(sent.opacityPercent) / 100
+        switch sent.kind {
+        case .stroke(let stroke)?:
+            let points = stride(from: 0, to: stroke.points.count - 1, by: 2).map {
+                CGPoint(x: CGFloat(stroke.points[$0]), y: CGFloat(stroke.points[$0 + 1]))
+            }
+            kind = .stroke(points: points, width: CGFloat(stroke.width))
+        case .words(let words)?:
+            kind = .words(
+                words.text, centre: CGPoint(x: CGFloat(words.x), y: CGFloat(words.y)), size: CGFloat(words.size)
+            )
+        case nil:
+            kind = .stroke(points: [], width: 0)
+        }
     }
 }

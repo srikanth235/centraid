@@ -41,14 +41,18 @@ pub mod apps;
 pub mod catalogue;
 pub mod census;
 pub mod chat;
+pub mod chat_dialect;
 pub mod chat_query;
+pub mod chat_related;
 pub mod civil;
 pub mod denial;
 pub mod error;
 pub mod glance;
+pub mod handoff;
 pub mod kind;
 pub mod manifest;
 pub mod money;
+pub mod occurrences;
 pub mod read;
 pub mod spelling;
 
@@ -56,6 +60,7 @@ pub use denial::{Denial, Reading, denial_of};
 pub use error::{KitError, KitResult};
 
 pub use action::ActionDecl;
+pub use centraid_ontology::text::fold_like_index;
 pub use kind::KindDecl;
 pub use read::ReadDecl;
 

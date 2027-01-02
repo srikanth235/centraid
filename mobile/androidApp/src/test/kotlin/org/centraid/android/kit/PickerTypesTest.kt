@@ -23,6 +23,11 @@ class PickerTypesTest {
     }
 
     @Test
+    fun photosOffersPicturesAndMoviesWithoutOpeningAllFiles() {
+        assertArrayEquals(arrayOf("image/*", "video/*"), pickerTypes(listOf("image/*", "video/*"), lookup))
+    }
+
+    @Test
     fun extensionsBecomeTheirMediaTypeWithOrWithoutTheDot() {
         assertArrayEquals(arrayOf("text/csv", "application/json"), pickerTypes(listOf(".csv", "JSON"), lookup))
     }

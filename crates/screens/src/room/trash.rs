@@ -49,7 +49,7 @@ static APPS: &[App] = &[
         key: "health",
         title: crate::strings::health::title,
         read: &apps::health::TRASH,
-        kinds: &["workout", "reading"],
+        kinds: &["workout", "food_entry", "medicine", "cycle_day", "reading"],
     },
     App {
         key: "locker",
@@ -61,7 +61,7 @@ static APPS: &[App] = &[
         key: "money",
         title: crate::strings::money::title,
         read: &money_reads::TRASH,
-        kinds: &["txn", "account"],
+        kinds: &["txn", "account", "goal"],
     },
     App {
         key: "notes",
@@ -85,7 +85,7 @@ static APPS: &[App] = &[
         key: "reminders",
         title: crate::strings::home::app_reminders,
         read: &apps::reminders::TRASH,
-        kinds: &["task", "task_list"],
+        kinds: &["task", "task_list", "task_filter"],
     },
 ];
 
@@ -163,6 +163,7 @@ fn holder_name(kind: &str) -> Option<String> {
         "album" => words::search_kind_album(EN),
         "calendar" => words::trash_kind_calendar(EN),
         "task_list" | "list" => words::trash_kind_list(EN),
+        "task_filter" => words::trash_kind_filter(EN),
         "account" => words::link_kind_account(EN),
         "place" => words::trash_kind_place(EN),
         _ => return None,
@@ -177,11 +178,14 @@ pub(super) fn noun(kind: &str) -> String {
         "document" => words::trash_noun_document(EN),
         "event" => words::trash_noun_event(EN),
         "folder" => words::trash_noun_folder(EN),
+        "goal" => words::trash_noun_goal(EN),
         "list" | "task_list" => words::trash_noun_list(EN),
+        "task_filter" => words::trash_noun_filter(EN),
         "note" => words::trash_noun_note(EN),
         "notebook" => words::trash_noun_notebook(EN),
         "person" => words::trash_noun_person(EN),
         "photo" => words::trash_noun_photo(EN),
+        "video" => words::trash_noun_video(EN),
         "place" => words::trash_noun_place(EN),
         "reading" => words::trash_noun_reading(EN),
         "rule" => words::trash_noun_rule(EN),
@@ -190,6 +194,9 @@ pub(super) fn noun(kind: &str) -> String {
         "touch" => words::trash_noun_touch(EN),
         "txn" => words::trash_noun_transaction(EN),
         "workout" => words::trash_noun_workout(EN),
+        "food_entry" => words::trash_noun_food(EN),
+        "medicine" => words::trash_noun_medicine(EN),
+        "cycle_day" => words::trash_noun_cycle_day(EN),
         _ => words::trash_noun_item(EN),
     }
 }
@@ -207,11 +214,14 @@ pub(crate) fn count_of(kind: &str, n: u64) -> String {
         "document" => words::held_documents(EN, n),
         "event" => words::held_events(EN, n),
         "folder" => words::held_folders(EN, n),
+        "goal" => words::held_goals(EN, n),
         "list" | "task_list" => words::held_lists(EN, n),
+        "task_filter" => words::held_filters(EN, n),
         "note" => words::held_notes(EN, n),
         "notebook" => words::held_notebooks(EN, n),
         "person" => words::held_people(EN, n),
         "photo" => words::held_photos(EN, n),
+        "video" => crate::strings::photos::videos_count(EN, n),
         "place" => words::held_places(EN, n),
         "reading" => words::held_readings(EN, n),
         "task" => words::held_reminders(EN, n),
@@ -219,6 +229,9 @@ pub(crate) fn count_of(kind: &str, n: u64) -> String {
         "touch" => words::held_touches(EN, n),
         "txn" => words::held_transactions(EN, n),
         "workout" => words::held_workouts(EN, n),
+        "food_entry" => words::held_foods(EN, n),
+        "medicine" => words::held_medicines(EN, n),
+        "cycle_day" => words::held_cycle_days(EN, n),
         _ => words::held_items(EN, n),
     }
 }
@@ -236,6 +249,7 @@ fn total(went: &[Held]) -> u64 {
 
 fn bare_name(kind: &str) -> String {
     match kind {
+        "video" => crate::strings::photos::kind_video(EN),
         "photo" => words::trash_bare_photo(EN),
         "reading" => words::trash_bare_reading(EN),
         "txn" => words::trash_bare_transaction(EN),
@@ -270,7 +284,7 @@ fn named(
             });
             Named {
                 title: if title.trim().is_empty() {
-                    bare_name(&row.kind)
+                    bare_name(if row.is_video { "video" } else { &row.kind })
                 } else {
                     title
                 },
@@ -302,7 +316,7 @@ fn one(b: &mut Build<'_>, app: &App, id: &str) -> Result<Option<(Trashed, Named)
         )
     });
     let title = if title.trim().is_empty() {
-        bare_name(&row.kind)
+        bare_name(if row.is_video { "video" } else { &row.kind })
     } else {
         title
     };
@@ -349,7 +363,11 @@ impl List {
             ),
             title: named.title,
             detail: Self::holder_line(row),
-            meta: super::said::trash_line(EN, b.door, &row.purge_at),
+            meta: if row.protected_account {
+                words::trash_protected_account(EN)
+            } else {
+                super::said::trash_line(EN, b.door, &row.purge_at)
+            },
             mark: Some(if row.kind == "locker_item" {
                 super::locker::item_mark(&row.title)
             } else {
@@ -359,10 +377,14 @@ impl List {
                 format!("trash/{id}/restore"),
                 Handler::Act(Act::new("entity.restore", json!({ "ids": [id] }))),
             ),
-            purge_selector_id: b.sel.on(
-                format!("trash/{id}/purge"),
-                Handler::Open(format!("{app}/trash/purge/{id}")),
-            ),
+            purge_selector_id: if row.protected_account {
+                String::new()
+            } else {
+                b.sel.on(
+                    format!("trash/{id}/purge"),
+                    Handler::Open(format!("{app}/trash/purge/{id}")),
+                )
+            },
         }
     }
 }
@@ -414,14 +436,22 @@ impl RoomScreen for List {
         if !tiles.is_empty() {
             content.push(photos::trash_grid(tiles));
         }
-        let empty = blocks::destructive(
-            &mut b.sel,
-            "trash/empty",
-            &words::trash_empty_action(EN),
-            "Trash",
-            Handler::Open(format!("{}/trash/empty", app.key)),
-        );
-        let mut trash = blocks::trash(rows, empty);
+        let mut trash =
+            if answer.next.is_none() && answer.rows.iter().all(|row| row.protected_account) {
+                wire::RoomTrash {
+                    rows,
+                    ..Default::default()
+                }
+            } else {
+                let empty = blocks::destructive(
+                    &mut b.sel,
+                    "trash/empty",
+                    &words::trash_empty_action(EN),
+                    "Trash",
+                    Handler::Open(format!("{}/trash/empty", app.key)),
+                );
+                blocks::trash(rows, empty)
+            };
         if answer.next.is_some() {
             trash.next_page_selector_id = b.sel.next_page("trash/more", "trash");
         }
@@ -474,24 +504,34 @@ impl RoomScreen for Opened {
             Handler::Act(Act::new("entity.restore", json!({ "ids": [&self.id] })).then_back()),
         );
         restore.primary = true;
-        let mut purge = blocks::destructive(
-            &mut b.sel,
-            "trash/purge",
-            &words::trash_purge(EN),
-            "",
-            Handler::Open(format!("{}/trash/purge/{}", app.key, self.id)),
-        );
-        purge.link = true;
+        let mut actions = vec![restore];
+        if !row.protected_account {
+            let mut purge = blocks::destructive(
+                &mut b.sel,
+                "trash/purge",
+                &words::trash_purge(EN),
+                "",
+                Handler::Open(format!("{}/trash/purge/{}", app.key, self.id)),
+            );
+            purge.link = true;
+            actions.push(purge);
+        } else {
+            content.push(blocks::prose(&words::trash_restore_account(EN)));
+        }
         content.push(
             blocks::section(&mut b.sel, "section/trash-foot", "")
                 .pinned()
-                .block(blocks::action_stack(vec![restore, purge]))
+                .block(blocks::action_stack(actions))
                 .into_block(),
         );
-        let line = fill(
-            &words::trash_in(EN),
-            &[("date", &super::said::day_in_line(EN, b.door, &row.purge_at))],
-        );
+        let line = if row.protected_account {
+            words::trash_protected_account(EN)
+        } else {
+            fill(
+                &words::trash_in(EN),
+                &[("date", &super::said::day_in_line(EN, b.door, &row.purge_at))],
+            )
+        };
         frame
             .title(&named.title)
             .subtitle(&line)
@@ -521,7 +561,7 @@ fn content(
     let mut content = match row.kind.as_str() {
         "locker_item" => return locker_fields(b, &row.id),
         "thread" => return transcript(b, &row.id, loaded),
-        "photo" => vec![photos::still(b, &row.id, &named.title)],
+        "photo" => vec![photos::still(b, row, &named.title)],
         "document" => first(b.run(&trash_reads::TRASHED_FILE, &id)?)
             .map(|file| docs::still(b, &row.id, &row.title, &file))
             .unwrap_or_default(),
@@ -542,7 +582,7 @@ fn text_fact(label: &str, value: &str) -> wire::RoomFact {
 
 fn facts_and_body(b: &mut Build<'_>, id: &str, state: TrashedState) -> Vec<wire::RoomBlock> {
     let mut facts = Vec::new();
-    if let Some(at) = state.done_at.as_deref().or(state.at.as_deref()) {
+    if let Some(at) = state.starts.as_deref().or(state.at.as_deref()) {
         facts.push(text_fact(
             &words::history_date(EN),
             &super::said::moment(EN, b.door, at),
@@ -757,8 +797,24 @@ impl RoomScreen for PurgeQuestion {
             Ok(found) => found,
             Err(refused) => return unread_question(b, self.app, &self.key(), &refused.0),
         };
-        let title = if named.title == bare_name(&row.kind) {
-            fill(&words::trash_purge_title(EN), &[("noun", &noun(&row.kind))])
+        if row.protected_account {
+            return page(self.app, wire::RoomKind::Sheet, &self.key())
+                .title(&named.title)
+                .ready(vec![blocks::prose(&words::trash_restore_account(EN))])
+                .build();
+        }
+        let bare = if row.is_video {
+            row.title.trim().is_empty()
+        } else {
+            named.title == bare_name(&row.kind)
+        };
+        let title = if bare {
+            let item = if row.is_video {
+                words::trash_noun_video(EN)
+            } else {
+                noun(&row.kind)
+            };
+            fill(&words::trash_purge_title(EN), &[("noun", &item)])
         } else {
             fill(&words::trash_purge_named(EN), &[("title", &named.title)])
         };
@@ -808,7 +864,26 @@ impl RoomScreen for EmptyQuestion {
             Ok(counted) => counted,
             Err(refused) => return unread_question(b, self.app, &self.key(), &refused.0),
         };
-        let warning = if self.app.key == "photos" {
+        let protected = if self.app.key == "money" {
+            match b.run(&money_reads::PROTECTED_ACCOUNTS, &Args::new()) {
+                Ok(rows) => first(rows)
+                    .and_then(|n| u64::try_from(n.0).ok())
+                    .unwrap_or_default(),
+                Err(refused) => return unread_question(b, self.app, &self.key(), &refused.0),
+            }
+        } else {
+            0
+        };
+        let counted = counted.saturating_sub(protected);
+        if protected > 0 && counted == 0 {
+            return page(self.app, wire::RoomKind::Sheet, &self.key())
+                .title(&words::trash_title(EN))
+                .ready(vec![blocks::prose(&words::trash_keep_accounts(EN))])
+                .build();
+        }
+        let warning = if protected > 0 {
+            words::trash_keep_accounts(EN)
+        } else if self.app.key == "photos" {
             match photos::empty_trash_warning(b) {
                 Ok(warning) => warning,
                 Err(refused) => return unread_question(b, self.app, &self.key(), &refused.0),

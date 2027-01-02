@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Docs · Playing a voice memo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="display: flex; align-items: center; gap: 10px; padding: 56px 20px 8px;">
+    <a href="Docs.dc.html" aria-label="Back to Docs" style="width: 44px; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>
+    </a>
+    <div style="flex-grow: 1; text-align: center; min-width: 0;">
+      <div style="font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Voice memo.mp3</div>
+    </div>
+    <button aria-label="Details" style="min-width: 44px; min-height: 44px; padding: 0 8px; flex-shrink: 0; border: 0; background: none; color: var(--text-ink); font-size: 14px; font-weight: 600;">Details</button>
+    <button aria-label="Share" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M5 11v9h14v-9"></path></svg>
+    </button>
+  </div>
+
+  <div style="position: absolute; top: 50%; left: 16px; right: 16px; display: flex; align-items: center; gap: 8px;">
+    <button aria-label="Pause" style="width: 44px; height: 44px; border: none; background: transparent; display: grid; place-items: center;">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="var(--text-ink)" aria-hidden="true"><path d="M5 4h5v16H5zM14 4h5v16h-5z"></path></svg>
+    </button>
+    <div style="position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--surface-fill);">
+      <div style="width: 30%; height: 4px; background: var(--text-ink);"></div>
+      <span style="position: absolute; left: 30%; top: 50%; width: 12px; height: 12px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--text-ink);"></span>
+    </div>
+    <span style="font-size: 12px; color: var(--text-meta);">0:36 / 2:00</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -704,6 +704,41 @@ fn each(kinds: &[&str], query: &str, per_kind: usize) -> EachRequest {
 }
 
 #[test]
+fn tag_prefix_pages_are_disjoint_across_labels_kinds_and_omitted_rows() {
+    let world = World::new();
+    for id in ["path", "bag", "train", "map", "travel"] {
+        world.note(id, "Travel", "Train");
+    }
+    world.person("guide", "Trip", None);
+    world.run(
+        "tag.add",
+        serde_json::json!({"label":"Tráíl","ids":["bag","path","guide"]}),
+    );
+    world.run(
+        "tag.add",
+        serde_json::json!({"label":"Travel","ids":["map","bag","train","guide"]}),
+    );
+    let mut found = world.walk(request(&["note"], "#Tr", 1));
+    found.sort();
+    assert_eq!(ids(&found), ["bag", "map", "path", "train"]);
+    let mut found = world.walk(request(&["note"], "#t", 2).excluding(vec![common::map("bag")]));
+    found.sort();
+    assert_eq!(ids(&found), ["map", "path", "train"]);
+    let hits = world
+        .each(&each(&["person", "note"], "#tr", 1).excluding(vec![common::map("path")]))
+        .expect("each kind");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].id, common::map("guide"));
+    assert_eq!(hits[1].id, common::map("bag"));
+    assert!(
+        hits.iter()
+            .all(|hit| hit.snippet == "Tráíl" && hit.matched_in == centraid_search::MatchedIn::Tag)
+    );
+    assert!(world.ask(&["note"], "#travl").is_empty());
+    assert_eq!(world.ask(&["note"], "Travel").len(), 5);
+}
+
+#[test]
 fn one_statement_answers_a_few_rows_of_each_kind_in_the_order_the_kinds_were_named() {
     let world = World::new();
     for index in 0..4 {
@@ -969,7 +1004,7 @@ impl World {
         let id = common::reg_uuid("locker_item", id);
         self.run(
             "locker.add_item",
-            serde_json::json!({"item_id": id, "type": "login", "title": title, "fields": [{"field_key": "username", "value": username}]}),
+            serde_json::json!({"id": id, "type": "login", "title": title, "fields": [{"field_key": "username", "value": username}]}),
         );
     }
 }
@@ -1188,7 +1223,7 @@ fn an_unnamed_transaction_is_searchable_by_its_memo() {
     let txn = world.run(
         "txn.add",
         serde_json::json!({
-            "account_id": account, "posted_on": "2026-03-10", "amount_minor": -125,
+            "account_id": account, "posted_on": "2026-03-10", "amount": "1.25", "flow": "out",
             "memo": "rare receipt phrase"
         }),
     )["id"]
@@ -1220,7 +1255,7 @@ fn money_facets_and_card_facts_include_amounts_dates_names_and_stated_text() {
         .as_str()
         .expect("id")
         .to_owned();
-    let txn=world.run("txn.add",serde_json::json!({"account_id":account,"posted_on":"2024-03-12","amount_minor":-121200,"memo":"lunch"}))["id"].as_str().expect("id").to_owned();
+    let txn=world.run("txn.add",serde_json::json!({"account_id":account,"posted_on":"2024-03-12","amount": "1212.00", "flow": "out","memo":"lunch"}))["id"].as_str().expect("id").to_owned();
     let origin = world.vault.ids().next();
     let source = world.vault.ids().next();
     world.vault.commit(|tx|{
@@ -1273,7 +1308,7 @@ fn money_facets_and_card_facts_include_amounts_dates_names_and_stated_text() {
     );
     world.run(
         "txn.edit",
-        serde_json::json!({"id":txn,"amount_minor":-33300,"posted_on":"2026-07-22"}),
+        serde_json::json!({"id":txn,"amount": "333.00", "flow": "out","posted_on":"2026-07-22"}),
     );
     let old = world.answer(&request(&["txn"], "1212 march 2024", 10));
     let old = old.targets().expect("earlier amount");

@@ -101,6 +101,29 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
          published files' SHA-256; same reason as `asset.rs`",
     ),
     (
+        "core/src/locker_fill/passkey.rs",
+        "WebAuthn fixes SHA-256 for the client data hash, the relying party id hash \
+         and the ES256 signature, and the website checks all three. It names nothing \
+         inside a vault",
+    ),
+    (
+        "core/tests/suite/locker_fill.rs",
+        "plays the website that checks a passkey's answer, with another library; same \
+         reason as `core/src/locker_fill/passkey.rs`",
+    ),
+    (
+        "core/src/locker_fill/browsers.rs",
+        "writes the list of trusted browsers Android's credential library reads, whose own \
+         key is `cert_fingerprint_sha256`: the digest is Android's, of the certificate an \
+         app is signed by. It hashes nothing",
+    ),
+    (
+        "vault/src/commands/locker/addresses.rs",
+        "says in two comments that Android names an app by the SHA-256 of its signing \
+         certificate, which a saved `androidapp://` address carries; same reason as \
+         `core/src/locker_fill/browsers.rs`. It hashes nothing",
+    ),
+    (
         "assist/tests/suite/model_record.rs",
         "tests the model record, whose digest is the published file's SHA-256; same \
          reason as `assist/src/record.rs`",

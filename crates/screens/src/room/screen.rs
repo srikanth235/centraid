@@ -2,7 +2,8 @@
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::read::{Answer, Args, RELOAD_CAP, Read, ReadContext, ReadDecl};
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::door::Door;
 use super::selector::{Act, Sel};
@@ -42,6 +43,8 @@ pub enum Nav {
     Replace(String),
     /// The room on top is replaced by this one and nothing else changes: the rooms under it stay.
     Swap(String),
+    /// Like Swap, but undoing this creation should also close the newly created item's page.
+    SwapCreated(String),
     /// Swap for a room opened from Home's plus: what it saves closes it onto Home, and `words` go
     /// into its main field ([`RoomScreen::take_words`]).
     Add {
@@ -78,8 +81,8 @@ pub struct Outcome {
     pub offer: Option<Offer>,
 }
 
-/// What a message offers in the place of its Undo. Taking it up first takes back what the message
-/// tells of, so `acts` say the whole and one Undo covers all of it.
+/// A follow-up to the change just made. The actions cover only the additional
+/// items. A single Undo restores the initial change and the accepted follow-up.
 #[derive(Debug, Clone)]
 pub struct Offer {
     pub label: String,
@@ -192,6 +195,7 @@ pub struct Build<'a> {
     pub depth: usize,
     /// The title of the page this one was opened from, when there is one: what its back key names.
     pub parent: Option<String>,
+    pub parent_key: Option<String>,
     pub sel: Sel,
     pub ui: &'a mut Ui,
     pub door: &'a dyn Door,
@@ -200,10 +204,33 @@ pub struct Build<'a> {
     watched: std::collections::BTreeSet<&'static str>,
     read_failed: bool,
     clocks: Vec<Clock>,
+    dated_rows: BTreeMap<String, RowDate>,
+    off_page_picks: BTreeMap<String, bool>,
+    unchecked_tail: bool,
 }
 
 /// Says one time on a built room again, as of the door's now.
-pub(super) type Clock = Box<dyn Fn(&dyn Door, &mut wire::Room) + Send>;
+pub(super) type Clock = Box<dyn FnMut(&dyn Door, &mut Cow<'_, wire::Room>) + Send>;
+type RowDate = Box<dyn Fn(&dyn Door) -> String + Send>;
+
+fn update_dates(
+    door: &dyn Door,
+    blocks: &mut [wire::RoomBlock],
+    dates: &BTreeMap<String, RowDate>,
+) {
+    use wire::room_block::Kind;
+    for block in blocks {
+        match &mut block.kind {
+            Some(Kind::Row(row)) => {
+                if let Some(say) = dates.get(&row.selector_id) {
+                    row.meta = say(door);
+                }
+            }
+            Some(Kind::Section(section)) => update_dates(door, &mut section.blocks, dates),
+            _ => {}
+        }
+    }
+}
 
 /// What a build leaves the runtime beside the room.
 pub(super) struct Parts {
@@ -259,6 +286,7 @@ impl<'a> Build<'a> {
         Self {
             depth,
             parent: None,
+            parent_key: None,
             sel,
             ui,
             door,
@@ -267,13 +295,39 @@ impl<'a> Build<'a> {
             watched: std::collections::BTreeSet::new(),
             read_failed: false,
             clocks: Vec::new(),
+            dated_rows: BTreeMap::new(),
+            off_page_picks: BTreeMap::new(),
+            unchecked_tail: false,
         }
     }
 
     /// The room says how long ago something was. `say` puts it on the built room again each minute,
     /// from what this build read, so it must not read the vault.
     pub fn clock(&mut self, say: impl Fn(&dyn Door, &mut wire::Room) + Send + 'static) {
-        self.clocks.push(Box::new(say));
+        self.clocks
+            .push(Box::new(move |door, room| say(door, room.to_mut())));
+    }
+
+    // Keep a long list or editor borrowed on every tick except a change of local day.
+    pub(super) fn day_clock(&mut self, say: impl Fn(&dyn Door, &mut wire::Room) + Send + 'static) {
+        let mut day = self.door.today();
+        self.clocks.push(Box::new(move |door, room| {
+            let today = door.today();
+            if day != today {
+                day = today;
+                say(door, room.to_mut());
+            }
+        }));
+    }
+
+    pub(super) fn dated_meta(
+        &mut self,
+        key: &str,
+        say: impl Fn(&dyn Door) -> String + Send + 'static,
+    ) -> String {
+        let meta = say(self.door);
+        self.dated_rows.insert(key.to_owned(), Box::new(say));
+        meta
     }
 
     /// What the back key names: the page below this one, else `fallback` (a page opened alone).
@@ -285,6 +339,20 @@ impl<'a> Build<'a> {
     /// Record that `read` ran for this room: a commit that wrote one of its tables reloads it.
     pub fn read(&mut self, read: &ReadDecl) {
         self.reads.record(read);
+    }
+
+    /// Run `with`, and give what it read, for [`Self::again`].
+    pub(super) fn noting<T>(&mut self, with: impl FnOnce(&mut Self) -> T) -> (T, ReadContext) {
+        let before = std::mem::take(&mut self.reads);
+        let out = with(self);
+        let noted = std::mem::replace(&mut self.reads, before);
+        self.reads.add(&noted);
+        (out, noted)
+    }
+
+    /// The room still shows what an earlier build read.
+    pub(super) fn again(&mut self, noted: &ReadContext) {
+        self.reads.add(noted);
     }
 
     pub fn reader(&mut self) -> Result<&centraid_domain::read::Reader, super::door::Refused> {
@@ -340,6 +408,83 @@ impl<'a> Build<'a> {
             LastPage::Keep,
             Some(target.min(RELOAD_CAP)),
         )
+    }
+
+    pub(super) fn selectable<R: 'static>(
+        &mut self,
+        read: &Read<R>,
+        args: &Args,
+        loaded: usize,
+        key: impl Fn(&R) -> (&str, bool),
+    ) -> Result<Answer<R>, super::door::Refused> {
+        self.selectable_when(read, args, loaded, key, |_| true)
+    }
+
+    pub(super) fn selectable_when<R: 'static>(
+        &mut self,
+        read: &Read<R>,
+        args: &Args,
+        loaded: usize,
+        key: impl Fn(&R) -> (&str, bool),
+        eligible: impl Fn(&R) -> bool,
+    ) -> Result<Answer<R>, super::door::Refused> {
+        let visible = self.reload(read, args, loaded)?;
+        if self.ui.picked_count() == 0 || visible.next.is_none() {
+            return Ok(visible);
+        }
+        let mut missing = self.ui.picked().map(str::to_owned).collect::<BTreeSet<_>>();
+        for row in &visible.rows {
+            missing.remove(key(row).0);
+            if missing.is_empty() {
+                return Ok(visible);
+            }
+        }
+        let mut cursor = visible.next.clone();
+        let mut remaining = centraid_domain::action::MAX_TARGETS;
+        while remaining > 0
+            && !missing.is_empty()
+            && let Some(after) = cursor.take()
+        {
+            let page = self.run(read, &args.clone().after(after))?;
+            remaining = remaining.saturating_sub(page.rows.len().max(1));
+            cursor = page.next;
+            for row in &page.rows {
+                let (id, starred) = key(row);
+                if let Some(picked) = missing.take(id)
+                    && eligible(row)
+                {
+                    self.off_page_picks.insert(picked, starred);
+                }
+            }
+        }
+        self.unchecked_tail |= cursor.is_some() && !missing.is_empty();
+        Ok(visible)
+    }
+
+    /// Learn which of `ids` have an alert, so that their menus offer Snooze.
+    pub(super) fn know_alerts(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.watch(&["reminder"]);
+        let ids: Vec<String> = ids.into_iter().collect();
+        self.sel
+            .set_alerting(self.door.alerting(&ids).unwrap_or_default());
+    }
+
+    pub(super) fn list(&mut self, ids: impl IntoIterator<Item = String>) {
+        if self.off_page_picks.is_empty() && !self.unchecked_tail {
+            self.ui.list(ids);
+            return;
+        }
+        let ids = ids.into_iter().collect::<Vec<_>>();
+        self.off_page_picks.retain(|id, _| !ids.contains(id));
+        self.ui.checked_list(
+            ids,
+            self.off_page_picks.keys().cloned().collect(),
+            self.unchecked_tail,
+        );
+    }
+
+    pub(super) fn off_page_starred(&self) -> bool {
+        self.off_page_picks.values().all(|starred| *starred)
     }
 
     pub(super) fn pages<R: 'static>(
@@ -403,7 +548,15 @@ impl<'a> Build<'a> {
         self.watched.extend(tables.iter().copied());
     }
 
-    pub(super) fn into_parts(self) -> Parts {
+    pub(super) fn into_parts(mut self) -> Parts {
+        if !self.dated_rows.is_empty() {
+            let dates = std::mem::take(&mut self.dated_rows);
+            self.day_clock(move |door, room| {
+                if let Some(wire::room::State::Ready(ready)) = &mut room.state {
+                    update_dates(door, &mut ready.blocks, &dates);
+                }
+            });
+        }
         Parts {
             sel: self.sel,
             reads: self.reads,
@@ -464,6 +617,10 @@ pub trait RoomScreen: Send {
 
     /// Drop transient, non-persisted values before this room is covered or left.
     fn clear_ephemeral(&mut self) {}
+
+    fn stale_moment(&self, _selector: &str) -> bool {
+        false
+    }
 
     /// An event that is the screen's own: a `Handler::Tag`, a field's change, a canvas event.
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

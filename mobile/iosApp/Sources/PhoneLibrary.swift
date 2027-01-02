@@ -619,10 +619,40 @@ enum PhoneLibrary {
         return stream
     }
 
+    private static let longestClip = 32 * 1024 * 1024
+
+    /// A Live Photo's clip, a few seconds long, read into memory to play.
+    static func clip(ref: String) async -> Data? {
+        guard let resource = resource(for: ref) else { return nil }
+        let stream = libraryStream(resource: resource, allowNetwork: false)
+        defer { stream.close() }
+        return await withTaskCancellationHandler {
+            guard case .data = await stream.first() else { return nil }
+            var bytes = Data()
+            while let slice = try? await stream.read(max: LibraryStream.sliceBytes), !Task.isCancelled {
+                if slice.isEmpty { return bytes }
+                bytes.append(slice)
+                guard bytes.count <= longestClip else { return nil }
+            }
+            return nil
+        } onCancel: {
+            stream.close()
+        }
+    }
+
+    private static let exportPrefix = "library-"
+    private static let exportSuffix = ".bin"
+
+    static func isTemporaryExport(_ name: String) -> Bool {
+        guard name.hasPrefix(exportPrefix), name.hasSuffix(exportSuffix) else { return false }
+        let token = name.dropFirst(exportPrefix.count).dropLast(exportSuffix.count)
+        return UUID(uuidString: String(token)) != nil
+    }
+
     /// THE ORIGINAL OF A LIBRARY REF, AS A FILE (#1135): a photograph whose bytes the operating
-    /// system's library holds has no path in the store, so a hand-off (a copy to send, an edit to
-    /// render) streams the resource into one temporary file. Nil when the library no longer answers
-    /// for it. Nothing is downloaded from iCloud. The walker's staging never goes through here.
+    /// system's library holds has no path in the store, so a copy to send streams the resource into
+    /// one temporary file. Nil when the library no longer answers for it. Nothing is downloaded from
+    /// iCloud. The walker's staging never goes through here.
     static func exportOriginal(ref: String) async -> URL? {
         guard let resource = resource(for: ref) else { return nil }
         let options = PHAssetResourceRequestOptions()
@@ -636,7 +666,7 @@ enum PhoneLibrary {
         )
         stream.cancel = { manager.cancelDataRequest(request) }
         let target = FileManager.default.temporaryDirectory
-            .appendingPathComponent("library-\(UUID().uuidString).bin")
+            .appendingPathComponent(exportPrefix + UUID().uuidString + exportSuffix)
         guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
             stream.close()
             return nil

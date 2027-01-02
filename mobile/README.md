@@ -28,7 +28,7 @@ mobile/scripts/android-core.sh arm64-v8a
 (cd mobile && ./gradlew -Pcentraid.android=true :androidApp:assembleDebug)
 ```
 
-The script copies `libcentraid_core_ffi.so` into the app’s `jniLibs` directory. Look for the APK under `build/outputs/apk/debug/` in the [Android app](androidApp). If compilation succeeds but the app cannot load the library, check the packaged ABI and rebuild the core before reinstalling.
+The script builds the dev profile and copies `libcentraid_core_ffi.so` into the app’s debug `jniLibs` directory. Look for the APK under `build/outputs/apk/debug/` in the [Android app](androidApp). If compilation succeeds but the app cannot load the library, check the packaged ABI and rebuild the core before reinstalling.
 
 For an **x86_64 emulator**, build the matching core and select that ABI for each debug Gradle command, including `:androidApp:installDebug` and `:androidApp:connectedDebugAndroidTest`.
 
@@ -37,6 +37,19 @@ rustup target add x86_64-linux-android
 mobile/scripts/android-core.sh x86_64
 (cd mobile && ./gradlew -Pcentraid.android=true -Pcentraid.android.debugAbi=x86_64 :androidApp:assembleDebug)
 ```
+
+A **release build** links the optimised `dist` profile from the release `jniLibs` directory and fails if that library is missing. The script strips symbols from the packaging copy and keeps Cargo’s original library. Both profiles write to separate `jniLibs` directories.
+
+```sh
+mobile/scripts/android-core.sh --release arm64-v8a
+(cd mobile && ./gradlew -Pcentraid.android=true :androidApp:assembleRelease)
+```
+
+The arm64 core is built for `armv8.2-a+dotprod`. On a phone without the dot-product instructions the app runs, but the Chat engine does not start.
+
+Sign the unsigned APK with a local test key for device testing. Use the same signing key and application ID for updates to a disposable test install.
+
+For a scrolling benchmark on API 28 or later, install the signed APK with its [Baseline Profile](https://developer.android.com/topic/performance/baselineprofiles/manually-create-measure). In the release output directory, use `output-metadata.json` to find the `.dm` for the device’s API level from that same build. Give both files the same base name. For example, with the signed files named `release.apk` and `release.dm` and the device serial in `ANDROID_SERIAL`, run `adb install-multiple -r release.apk release.dm`. Record the install method for both builds. Test a populated camera roll during indexing and again after it settles. Check the first swipe, reversing direction and scrolling into new rows separately.
 
 ## Android, end to end
 
@@ -52,7 +65,7 @@ Use a fresh installation to check first launch. To exercise populated screens in
 
 ## The iOS hand-off
 
-The commands below build for Simulator on Apple silicon. For an Intel Mac use `x86_64-apple-ios`. For a physical device use `aarch64-apple-ios` and configure signing in Xcode.
+The commands below build for Simulator on Apple silicon. For an Intel Mac use `x86_64-apple-ios`. For a physical device use `aarch64-apple-ios` and configure signing in Xcode. The app and its fill extension both need App Groups, Keychain Sharing and AutoFill Credential Provider on their identifiers.
 
 ```sh
 brew install cmake xcodegen protobuf swift-protobuf
@@ -64,7 +77,7 @@ mobile/scripts/ios-core.sh aarch64-apple-ios-sim
 open mobile/iosApp/Centraid.xcodeproj
 ```
 
-Select the **Centraid** scheme, choose a simulator and run. Set the deployment target before the Rust build so the C++ engine uses the correct minimum OS. [XcodeGen](iosApp/project.yml) links the debug archive under the repository’s `target` directory. If you override `CARGO_TARGET_DIR`, keep Xcode’s `CENTRAID_CORE_TARGET` aligned with it.
+Select the **Centraid** scheme, choose a simulator and run. Set the deployment target before the Rust build so the C++ engine uses the correct minimum OS. [XcodeGen](iosApp/project.yml) links the archive under the repository’s `target` directory: `debug` for the Debug configuration and `dist` for Release. Before a Release build or archive, run `mobile/scripts/ios-core.sh --release aarch64-apple-ios`. If you override `CARGO_TARGET_DIR`, keep Xcode’s `CENTRAID_CORE_TARGET` aligned with it.
 
 Regenerate the project after adding source files or protobuf definitions. XcodeGen and the Xcode build phase call [the Swift protobuf generator](scripts/generate-swift-protos.sh). Android generates Kotlin through [Wire](core/build.gradle.kts). Edit the [schema](../crates/api-proto/README.md) and regenerate the bindings.
 
@@ -110,3 +123,11 @@ The script marks its sample directory and supplies a development seed at launch.
 ## Finding the implementation
 
 Start at the [Android session](androidApp/src/main/kotlin/org/centraid/android/session/AppSession.kt) or [iOS shell](iosApp/Sources/ShellModel.swift). The [Kotlin binding](core/src/jnaMain) and [Swift binding](iosApp/Sources/Core.swift) call the same [C ABI](../crates/core-ffi/CONTRACT.md). Keep vault writes in Rust and platform-specific effects in the native app.
+
+### Home Screen widgets
+
+The phone gallery offers Today, Reminders, Health and Your widget. The first three need no choice: the phone asks for them by key, and [Rust](../crates/domain/src/apps/widgets/shipped.rs) decides what they show. For Your widget, use Settings → Widgets or choose Add as widget from a reminder list, saved filter, note, person, savings goal or album. The [room](../crates/screens/src/room/member_widgets) supplies the preview, controls and placement instructions. Saving a recipe updates its placed copies. Each phone keeps its own placements.
+
+The [Rust widget protocol](../crates/core/src/device/member_widgets.rs) supplies the rendered rows, action tokens and refresh boundaries. The [Android provider](androidApp/src/main/kotlin/org/centraid/android/glance/WidgetReceivers.kt) runs private button broadcasts through the existing app session. Android launchers can disable widgets on force-stop. Open Centraid to resume updates. The [iPhone extension](iosApp/Widgets/YourWidget.swift) reads a protected display snapshot. Its [intents](iosApp/Shared/MemberWidgets.swift) hand the operation to the app. If a newly selected card has no current snapshot, Refresh asks the app for a fresh one.
+
+Test button delivery with the app closed and a disposable vault. Confirm a single entry after repeating the same tap, cancellation of stale actions after a vault change, and removal of the last copy. Only the original token for a visible button can request a write. Never replay a failed gesture. Quick Add opens a draft.

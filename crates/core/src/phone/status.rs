@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_blobs::{ByteStore, ContentHash};
 use centraid_media::sealed::{self, Name, PlaintextHash, RecordsRef};
 use centraid_vault::Vault;
-use centraid_vault::backup::state::{Absent, BlobStatus, DeviceState, Gateway, Reach};
+use centraid_vault::backup::state::{Absent, BlobRow, BlobStatus, DeviceState, Gateway, Reach};
 use centraid_vault::backup::tree;
 
 use super::drive::Conditions;
@@ -98,24 +99,40 @@ fn counts_of(state: &DeviceState, library_unread: LibraryUnread<'_>) -> Result<B
 
 pub(crate) fn restore_progress(
     plane: &Plane,
+    bytes: &ByteStore,
     library_unread: LibraryUnread<'_>,
 ) -> Result<Option<wire::RestoreProgress>> {
-    progress_of(&*plane.state()?, library_unread)
+    progress_of(plane, &*plane.state()?, Some(bytes), library_unread)
+}
+
+pub(super) fn needs_space(free: Option<u64>, bytes: &ByteStore, next: &BlobRow) -> bool {
+    let Some(free) = free else {
+        return false;
+    };
+    if next.size <= free {
+        return false;
+    }
+    let hash = ContentHash::from_bytes(*next.hash.as_bytes());
+    matches!(bytes.path_of(hash), Ok(None))
+        && bytes
+            .recovery_size(hash)
+            .is_some_and(|partial| next.size.saturating_sub(partial) > free)
 }
 
 fn progress_of(
+    plane: &Plane,
     state: &DeviceState,
+    bytes: Option<&ByteStore>,
     library_unread: LibraryUnread<'_>,
 ) -> Result<Option<wire::RestoreProgress>> {
-    if state
-        .restore_blob_page(None, 1)
-        .map_err(plane_error)?
-        .is_empty()
-    {
+    let pending = state.restore_blob_page(None, 1).map_err(plane_error)?;
+    let Some(next) = pending.first() else {
         return Ok(None);
-    }
+    };
     let counts = counts_of(state, library_unread)?;
     Ok(Some(wire::RestoreProgress {
+        needs_space: bytes
+            .is_some_and(|store| needs_space(plane.available_bytes(store.root()), store, next)),
         previews_total: counts.tiers[0].total,
         previews_back: counts.tiers[0].local_count,
         originals_total: counts.tiers[1].total.saturating_add(counts.tiers[2].total),
@@ -127,6 +144,7 @@ fn progress_of(
 
 pub(crate) fn restore_state(
     plane: &Plane,
+    bytes: Option<&ByteStore>,
     library_unread: LibraryUnread<'_>,
     request: &wire::RestoreStateRequest,
 ) -> Result<wire::RestoreStateResponse> {
@@ -147,7 +165,7 @@ pub(crate) fn restore_state(
     if !absent.is_empty() && library_unread(&state)? {
         absent.clear();
     }
-    let progress = progress_of(&state, library_unread)?;
+    let progress = progress_of(plane, &state, bytes, library_unread)?;
     let not_back = if progress.is_some() {
         state.originals_not_back(&asked).map_err(plane_error)?
     } else {
@@ -416,6 +434,7 @@ impl BackupHealth {
                 .unwrap_or(0)
                 .saturating_sub(gateway.map_or(0, |gateway| gateway.acked_writes)),
             discovery_pending: counts.discovery_pending,
+            discovery_unreadable: counts.discovery_unreadable,
             photos_total: photos.saturating_add(counts.discovery_pending),
             photos_held: if paired { photos_held } else { 0 },
             gateway_tries: 0,
@@ -432,6 +451,27 @@ impl BackupHealth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_imports_are_distinct_from_unreadable_stored_photos() {
+        let mut counts = BlobStatus::default();
+        counts.tiers[1].total = 2;
+        counts.tiers[1].waiting_unreadable = 2;
+        counts.discovery_pending = 3;
+        counts.discovery_unreadable = 1;
+        let status = BackupHealth {
+            paired: None,
+            counts,
+            writes: None,
+            snapshot_ms: None,
+        }
+        .status(Conditions::of(&wire::DrainRequest::default()), None);
+        assert_eq!(status.discovery_pending, 3);
+        assert_eq!(status.discovery_unreadable, 1);
+        assert!(status.waiting.iter().any(|item| {
+            item.reason == wire::WaitReason::LibraryUnreadable as i32 && item.count == 3
+        }));
+    }
 
     #[test]
     fn backup_health_uses_the_same_pause_and_receipts_for_the_card_and_rows() {

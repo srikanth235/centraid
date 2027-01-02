@@ -19,6 +19,13 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("in_proj_a", j.lora.targets)  # skipped by default
         self.assertNotIn("in_proj_b", j.lora.targets)
         self.assertEqual((j.base_weights, j.lora.rank), ("hf", 16))
+        self.assertEqual(j.schedule.label_smoothing, 0.0)
+        self.assertEqual(j.schedule.weight_decay, 0.01)
+        self.assertEqual(j.schedule.lr_min_ratio, 0.02)
+        self.assertEqual(j.schedule.loss_norm, "example")
+        self.assertEqual(j.schedule.clarify_weight, 1.3)
+        self.assertEqual(j.schedule.open_weight, 1.2)
+        self.assertEqual(j.schedule.ema_decay, 0.0)
         self.assertIsNone(j.val)
 
     def test_the_default_targets_are_the_shippable_ones_less_the_opt_in_pair(self):
@@ -90,9 +97,36 @@ class ConfigTest(unittest.TestCase):
 
     def test_invalid_schedule_is_refused_even_with_validation_data(self):
         for key, value in (("grad_clip", -1), ("lr", True), ("lr", float("inf")), ("grad_clip", float("nan")),
-                           ("seed", "abc"), ("seed", 2**64), ("warmup", -1), ("eval_every", -1), ("eval_every", 1.5)):
+                           ("seed", "abc"), ("seed", 2**64), ("warmup", -1), ("eval_every", -1), ("eval_every", 1.5),
+                           ("label_smoothing", -0.1), ("label_smoothing", 1.0), ("label_smoothing", True),
+                           ("label_smoothing", float("nan")), ("label_smoothing", float("inf")),
+                           ("weight_decay", -0.01), ("weight_decay", True), ("weight_decay", float("inf")),
+                           ("lr_min_ratio", -0.1), ("lr_min_ratio", 1.1), ("lr_min_ratio", True),
+                           ("loss_norm", "mean"), ("loss_norm", 1),
+                           ("clarify_weight", 0.0), ("clarify_weight", -1.0), ("clarify_weight", True),
+                           ("open_weight", 0.0), ("open_weight", float("nan")),
+                           ("ema_decay", -0.1), ("ema_decay", 1.0), ("ema_decay", True)):
             with self.subTest(key=key, value=value), self.assertRaisesRegex(config.ConfigError, key):
                 config.parse(job(data={"train": "train", "val": "val"}, train={key: value}))
+
+    def test_label_smoothing_in_unit_interval_is_accepted(self):
+        for value in (0, 0.0, 0.05, 0.5):
+            with self.subTest(value=value):
+                j = config.parse(job(train={"label_smoothing": value}))
+                self.assertEqual(j.schedule.label_smoothing, value)
+
+    def test_phase_b_schedule_knobs_are_accepted(self):
+        j = config.parse(job(train={
+            "weight_decay": 0.0,
+            "lr_min_ratio": 0.1,
+            "loss_norm": "sqrt",
+            "clarify_weight": 1.5,
+            "open_weight": 1.1,
+            "ema_decay": 0.99,
+        }))
+        self.assertEqual(j.schedule.loss_norm, "sqrt")
+        self.assertEqual(j.schedule.lr_min_ratio, 0.1)
+        self.assertEqual(j.schedule.ema_decay, 0.99)
 
     def test_the_digest_ignores_key_order(self):
         a = config.loads('{"name":"n","base":{"model":"m","revision":"%s"},"data":{"train":"x"},"checkpoints":"c","outputs":"o"}' % REV)

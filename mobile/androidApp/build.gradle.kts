@@ -13,6 +13,7 @@
 // and everything above it is this module (#1135: the screens, the session and
 // every decision are Rust's).
 
+import com.android.build.api.variant.HostTestBuilder
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
@@ -59,9 +60,19 @@ val filterReleaseAssets = tasks.register<FilterReleaseAssets>("filterReleaseAsse
 val debugAbi = providers.gradleProperty("centraid.android.debugAbi").getOrElse("arm64-v8a")
 require(debugAbi == "arm64-v8a" || debugAbi == "x86_64") { "Unsupported debug ABI: $debugAbi" }
 if (debugAbi == "x86_64") {
-    require(file("src/main/jniLibs/$debugAbi/libcentraid_core_ffi.so").isFile) {
+    require(file("src/debug/jniLibs/$debugAbi/libcentraid_core_ffi.so").isFile) {
         "Build the emulator core with mobile/scripts/android-core.sh x86_64 first"
     }
+}
+
+val checkReleaseCore = tasks.register("checkReleaseCore") {
+    val core = file("src/release/jniLibs/arm64-v8a/libcentraid_core_ffi.so")
+    doLast {
+        check(core.isFile) { "No release core. Run mobile/scripts/android-core.sh --release first" }
+    }
+}
+tasks.configureEach {
+    if (name == "mergeReleaseJniLibFolders") dependsOn(checkReleaseCore)
 }
 
 android {
@@ -128,6 +139,9 @@ android {
 }
 
 androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        variant.hostTests.getValue(HostTestBuilder.UNIT_TEST_TYPE).enable = true
+    }
     onVariants(selector().withBuildType("release")) { variant ->
         val assets = requireNotNull(variant.sources.assets) { "Release variant has no asset sources" }
         assets.addGeneratedSourceDirectory(filterReleaseAssets) { task -> task.filteredAssets }
@@ -153,6 +167,7 @@ dependencies {
     // Locker's unlock (#1047, D-5): `BiometricPrompt` needs a FragmentActivity,
     // which `MainActivity` is for this reason alone.
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.credentials)
     // The secret stores' Block Store half (`kit/SecretStores.kt`) and the `Task.await` it uses.
     implementation(libs.gms.blockstore)
     implementation(libs.mlkit.text)
@@ -169,6 +184,7 @@ dependencies {
     // Health (#1129): Health Connect's client, read only (R-1129-7).
     implementation(libs.androidx.health.connect)
     implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.transformer)
     implementation(libs.androidx.media3.ui)
     // `debugImplementation`, NOT `androidRuntimeClasspath` (#1020, wave A).
     //

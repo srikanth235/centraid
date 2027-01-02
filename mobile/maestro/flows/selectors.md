@@ -1,31 +1,29 @@
-# Selectors
+# Maestro selectors
 
-A room control's id is the `selector_id` Rust gave it, set with `Modifier.testTag` in Compose and `.accessibilityIdentifier` in SwiftUI, the same string on both. A flow names the id the room tree prints: `cargo test -p centraid-screens` writes every room as text under `crates/screens/tests/rooms/*.txt`, each selector shown as `#id`. On Android a test tag reaches Maestro's `id:` as a resource id because `MainActivity` sets `testTagsAsResourceId` once on the root content.
+Use the control that performs the action. Rust assigns most IDs in [the shared screens](../../../crates/screens/src/room/). Compose exposes test tags as resource IDs and SwiftUI sets accessibility identifiers. [Room snapshots](../../../crates/screens/tests/rooms/) show shared selectors as `#id`. Check the native accessibility tree for each platform too, especially around menus and scroll views.
 
-The search key uses `band-search` on Android and `band/search` on iOS. Maestro matches the two spellings with `band[-/]search`. The input suffix changes each time search opens. Calendar uses `key/view/menu/<view>` from Day, Week and List, and `cal/view/<view>` from Month and Year.
+## Launch and navigation
 
+| Control | Android | iOS |
+| --- | --- | --- |
+| Welcome actions | `welcome/start`, `welcome/restore` | Same |
+| Welcome points | `welcome/point/0` through `welcome/point/3` | The four spoken headings in [first-launch.yaml](first-launch.yaml) |
+| Connect your apps | `connect/calendar`, `connect/people`, `connect/continue` | Same |
+| Home | `block-widgets` | `home-grid` |
+| Home actions | `home/courtyard` or `home/status`, `tile/<app>`, `tab/home`, `tab/chat`, `tab/backup` | Same |
+| Back to Home and More | `band/home`, `band/more` | Same |
+| Search key | `band-search` | `band/search` |
+| Search field and close key | `search/input/.*`, `search/close` | Same |
+| Empty state | `block-empty` | `kit-empty` |
+| Failed read | `kit-failure` | Same |
 
-An id no room draws selects nothing, so a flow names only ids a room snapshot lists, or one in the table below. Nothing checks that mechanically.
+The Android shell adds wrappers such as `room-home`, `room-calendar` and `room-welcome`. Restrict assertions on those wrappers to Android. The shared search-key pattern is `band[-/]search`. Each time search opens it receives a fresh input ID.
 
-## Ids the shells add around a room's selectors
+[Onboarding](onboarding.yaml) runs [first launch](first-launch.yaml) on a disposable installation. Both flows clear app state. The iOS Keychain survives that reset. A new vault keeps its recovery key privately and proceeds to Connect your apps. The separate recovery key screen uses `words-shown`, `words-save-copy` and `words-show-primary`.
 
-| Id | What renders it |
-| --- | --- |
-| `room-<key>` | a room's root (`room-home`, `room-calendar`, `room-photos`) |
-| `room-header`, `room-back`, `room-search`, `room-status-line`, `room-filter`, `room-filter-menu`, `room-selection`, `room-stage`, `room-sheet` | the room's header, back key, search slot, status line, filter funnel and its menu, selection bar, stage and sheet |
-| `search-corrected` | the line over the search field, drawn only when the core corrected a typo |
-| `block-<kind>` | a block with no selector of its own: `block-widgets`, `block-empty`, `block-section`, `block-row`, `block-choice`, `block-form` |
-| `canvas-calendar-grid`, `calendar-controls` | the Calendar's grid and its stepper |
-| `<choice id>-<option id>` | one option of a choice block, e.g. `choice/view-week` |
-| `<field id>-input`, `<field id>-switch`, `<field id>-keypad`, `<field id>-secret-input` | a form field's switch, keypad and secret input |
-| `words-make`, `words-make-primary`, `words-make-restore`, `words-make-secondary`, `words-shown`, `words-save-copy` | the words screens that make a vault and show its key |
+## Mini apps
 
-## Ids a room draws
-
-Home: `tile/<app>` (`tile/calendar`, `tile/photos` ...), `tab/home`, `tab/chat`, `tab/backup`, `home/status`, `band[-/]search`, `search/input/.*`, `search/close`.
-
-A place (Calendar, Reminders, Notes, Photos ...): `tab/<place>`, `band/home`, `band-search`, `band/more`, `key/add`, `filter/clear`, `search`, `search/close`, `more/<item>`, `choice/<name>`, `tile/<assetId>` for a photograph's cell, `cal/prev`, `cal/next`, `cal/today`.
-
-The rest are in the room snapshots.
-
-Reminders inline capture: `smart/today`, `smart/scheduled`, `smart/all`, `smart/starred`, `smart/completed`; root `key/add` opens Inbox with `field/quick-input`. Return adds and opens the next row, while `key/done` commits and closes the row. `capture/info` adds and opens the details.
+- Calendar opens its menu with `key/view`. Both phones use `key/view/menu/<view>` for `day`, `week`, `month`, `year` and `list`. Reopen the menu and check the selected row. Android exposes `canvas-calendar-grid` and `calendar-view-<view>`. iOS exposes `cal/grid`. List has no grid. Year has no `header/period` button. `key/today` appears away from the current period.
+- Docs offers `first/docs/action` when empty. People offers `first/people/action` to connect Contacts, or `access/settings` after a refusal. Locker exposes `wall/unlock` while locked.
+- In Reminders, `key/add` starts quick entry. Match `field/quick(-input)?` on both phones. Return adds a reminder and starts another. `key/done` finishes, and `capture/info` opens details.
+- Photos uses `tile/<assetId>` for a grid cell. Menu and filter selectors depend on the screen. Read the exact IDs from the room and confirm them on the phone.

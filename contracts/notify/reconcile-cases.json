@@ -73,6 +73,20 @@
       }
     },
     {
+      "name": "a place has no moment and is watched for as long as it is wanted",
+      "wanted": [{ "id": "market", "fire_at_ms": 0, "place": true }],
+      "live": [],
+      "cancel": [],
+      "pending": ["market", "gym"],
+      "showing": ["market"],
+      "plan": {
+        "removePending": ["gym"],
+        "removeShowing": [],
+        "schedule": ["market"],
+        "post": []
+      }
+    },
+    {
       "name": "an immediate receipt is posted once",
       "wanted": [{ "id": "r", "fire_at_ms": 0, "immediate": true }],
       "live": [],

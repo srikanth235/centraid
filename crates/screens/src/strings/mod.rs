@@ -76,7 +76,7 @@ impl Locale {
                     Plural::One => entry.one,
                     Plural::Other => entry.other,
                 };
-                form.replace("{n}", &n.to_string())
+                form.replace("{n}", &crate::kit::quantity::grouped(n))
             }
         }
     }
@@ -139,16 +139,23 @@ pub mod naming;
 pub mod notes;
 pub mod pairing;
 pub mod passes;
+pub mod pdf;
 pub mod people;
 pub mod permission;
+pub mod photo_editor;
+pub mod photo_live;
 pub mod photos;
 pub mod quantity;
+pub mod reminder_filters;
+pub mod reminder_place;
 pub mod reminders;
 pub mod room;
 pub mod settings;
 pub mod shared;
+pub mod snooze;
 pub mod tags;
 pub mod vault;
+pub mod widgets;
 
 /// A sentence with holes (`{name}`) filled in, once, by name. A hole the
 /// sentence lacks is ignored and a hole left unfilled stays visible in the

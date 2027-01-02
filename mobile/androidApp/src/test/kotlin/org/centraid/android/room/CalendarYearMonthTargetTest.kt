@@ -3,6 +3,7 @@ package org.centraid.android.room
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -17,11 +18,17 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomCalendarBar
 import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarGrid
 import centraid.core.v1.RoomCalendarItem
@@ -117,25 +124,92 @@ class CalendarYearMonthTargetTest {
     }
 
     @Test
-    fun weekShowsTwoAllDayEventsAndTheOverflowLabel() {
-        val day = RoomCalendarDay(
-            day = "2026-11-02",
-            label = "Monday November 2",
-            items = List(3) { RoomCalendarItem(title = "Item $it", selector_id = "item/$it", all_day = true) },
-            more_label = "+1",
-        )
+    fun everyEmptyHourOfTheDayCanBeHeldInDayThreeDaysAndWeek() {
+        val day = RoomCalendarDay(day = "2026-11-02", label = "Monday November 2", in_scope = true)
+        val view = mutableStateOf(RoomCalendarView.ROOM_CALENDAR_VIEW_DAY)
+        val emitted = mutableListOf<RoomCanvasEvent>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalCanvasFills provides true) {
+                    CalendarGridCanvas(
+                        grid = RoomCalendarGrid(view = view.value, days = listOf(day), now_minute = 1440),
+                        onTap = {},
+                        onCanvas = emitted::add,
+                    )
+                }
+            }
+        }
+        for (shown in listOf(
+            RoomCalendarView.ROOM_CALENDAR_VIEW_DAY,
+            RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS,
+            RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK,
+        )) {
+            rule.runOnIdle { view.value = shown }
+            for (hour in listOf(22, 5)) {
+                rule.onNodeWithTag("calendar-slot-${day.day}-$hour").performScrollTo().performTouchInput { longClick() }
+                assertEquals("$shown", hour * 60, emitted.removeAt(0).calendar_create?.minute)
+            }
+        }
+    }
+
+    @Test
+    fun aLongAllDayTitleEndsInAnEllipsisAndTheGridOfManyDaysHasNoDots() {
+        val title = "Expense the October train pass"
+        val days = (2..4).map { RoomCalendarDay(day = "2026-11-0$it", dot_hue_keys = listOf("red")) }
+        val item = RoomCalendarItem(title = title, selector_id = "pass", all_day = true)
+        val view = mutableStateOf(RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS)
         rule.setContent {
             CentraidTheme(dark = false) {
                 CalendarGridCanvas(
-                    grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK, days = listOf(day)),
+                    grid = RoomCalendarGrid(view = view.value, days = days, bars = listOf(RoomCalendarBar(item = item, span = 1))),
                     onTap = {},
                     onCanvas = {},
                 )
             }
         }
-        rule.onNodeWithTag("item/0").assertIsDisplayed()
-        rule.onNodeWithTag("item/1").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithTag("item/2").fetchSemanticsNodes().size)
+        for (shown in listOf(RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS, RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK)) {
+            rule.runOnIdle { view.value = shown }
+            val lines = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(title, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+            assertEquals("$shown", 1, lines.single().lineCount)
+            assertTrue("$shown", lines.single().isLineEllipsized(0))
+            rule.onNodeWithTag("calendar-dots-2026-11-02", useUnmergedTree = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun anAllDayBarRunsOverItsDaysAndTheOverflowIsUnderItsDay() {
+        val days = (2..4).map {
+            RoomCalendarDay(day = "2026-11-0$it", label = "Monday November $it", more_label = if (it == 3) "+1" else "")
+        }
+        fun bar(id: String, column: Int, span: Int, row: Int) = RoomCalendarBar(
+            item = RoomCalendarItem(title = id, selector_id = id, all_day = true),
+            column = column,
+            span = span,
+            row = row,
+        )
+        val tapped = mutableListOf<String>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CalendarGridCanvas(
+                    grid = RoomCalendarGrid(
+                        view = RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS,
+                        days = days,
+                        bars = listOf(bar("birthday", 0, 1, 0), bar("visit", 1, 2, 0), bar("fair", 1, 1, 1)),
+                    ),
+                    onTap = tapped::add,
+                    onCanvas = {},
+                )
+            }
+        }
+        val birthday = rule.onNodeWithTag("birthday").fetchSemanticsNode().boundsInRoot
+        val visit = rule.onNodeWithTag("visit").fetchSemanticsNode().boundsInRoot
+        val fair = rule.onNodeWithTag("fair").fetchSemanticsNode().boundsInRoot
+        assertTrue(visit.width > birthday.width * 1.9f)
+        assertEquals(visit.left, fair.left, 1f)
+        assertTrue(fair.top >= visit.bottom)
+        rule.onNodeWithTag("visit").performClick()
+        assertEquals(listOf("visit"), tapped)
         rule.onNodeWithText("+1", useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -164,6 +238,26 @@ class CalendarYearMonthTargetTest {
 
         assertEquals("cal/grid", emitted.single().selector_id)
         assertEquals("2026-11-01", emitted.single().calendar_day?.day)
+    }
+
+    @Test
+    fun narrowYearUsesTwoCardsPerRowSoTwoDigitDatesFit() {
+        val days = yearDays()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                    CalendarGridCanvas(
+                        grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR, days = days),
+                        onTap = {},
+                        onCanvas = {},
+                    )
+                }
+            }
+        }
+        fun monthTop(month: String) = rule.onNodeWithTag("calendar-month-2026-$month-01")
+            .fetchSemanticsNode().boundsInRoot.top
+        assertEquals(monthTop("01"), monthTop("02"))
+        assertTrue(monthTop("03") > monthTop("01"))
     }
 
     @Test

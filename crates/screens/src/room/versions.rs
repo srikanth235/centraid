@@ -86,17 +86,18 @@ fn kept(b: &mut Build<'_>, id: &str) -> Result<Kept, String> {
     let (versions, created) = read_versions(b, id)?;
     let live = b.door.live_state(id).map_err(|error| error.0)?;
     Ok(Kept {
-        since: (0..=versions.len())
+        since: (0..=versions.len().min(SHOWN))
             .map(|at| began_at(&versions, at, created.as_deref()))
             .collect(),
         seqs: std::iter::once(None)
-            .chain(versions.iter().map(|version| Some(version.seq)))
+            .chain(versions.iter().take(SHOWN).map(|version| Some(version.seq)))
             .collect(),
         whole: versions.len() <= SHOWN,
         states: std::iter::once(live)
             .chain(
                 versions
                     .iter()
+                    .take(SHOWN)
                     .map(|version| serde_json::from_str(&version.state).unwrap_or_default()),
             )
             .collect(),
@@ -123,7 +124,11 @@ pub(super) fn read_versions(
     id: &str,
 ) -> Result<(Vec<EarlierVersionRow>, Option<String>), String> {
     let versions = b
-        .run(&entity_reads::EARLIER_VERSIONS, &Args::new().text("id", id))
+        .reload(
+            &entity_reads::EARLIER_VERSIONS,
+            &Args::new().text("id", id),
+            SHOWN + 1,
+        )
         .map_err(|error| error.0)?
         .rows;
     let created = b

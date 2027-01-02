@@ -15,11 +15,11 @@ fn live_home_counts_cover_all_parents_and_exclude_the_actual_owner_starters_and_
     let notebook = world.notebook("A notebook");
     for index in 0..60 {
         world.ok(
-            "note.create",
+            "note.add",
             json!({
                 "title": format!("Ordinary note {index:02}"),
                 "body": "fixture body",
-                "notebook_id": (index < 20).then_some(notebook.as_str())
+                "parent_id": (index < 20).then_some(notebook.as_str())
             }),
         );
     }
@@ -39,11 +39,11 @@ fn live_home_counts_cover_all_parents_and_exclude_the_actual_owner_starters_and_
     }
     for title in ["This note is yours", "Link with [["] {
         world.ok(
-            "note.create",
+            "note.add",
             json!({
                 "title": title,
                 "body": "A trusted teaching note",
-                "notebook_id": notebook.as_str()
+                "parent_id": notebook.as_str()
             }),
         );
     }
@@ -85,6 +85,73 @@ fn live_home_counts_cover_all_parents_and_exclude_the_actual_owner_starters_and_
         0,
         "trash is outside the live count"
     );
+}
+
+#[test]
+fn every_kind_can_coexist_without_losing_home_or_replacement_counts() {
+    let world = World::new("all-live-kinds");
+    world.ok("note.add", json!({"title":"Member note"}));
+    let db = rusqlite::Connection::open(world.vault.path()).unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         INSERT INTO entity(id,kind,title,created_at,updated_at)
+         SELECT randomblob(16), code, CASE WHEN may_be_named THEN code ELSE '' END, 1, 1
+         FROM entity_kind WHERE may_be_top AND code <> 'note';
+         INSERT INTO entity(id,kind,title,created_at,updated_at,parent_id,parent_kind)
+         SELECT randomblob(16), k.code, k.code, 1, 1,
+                (SELECT id FROM entity WHERE kind=s.home_kind LIMIT 1), s.home_kind
+         FROM entity_kind k JOIN home_shape s ON s.kind=k.code WHERE NOT k.may_be_top;",
+    )
+    .expect("one live entity of every kind");
+    let expected: Vec<(String, i64)> = db
+        .prepare(
+            "SELECT kind,count(*) FROM entity WHERE deleted_at IS NULL
+             AND kind <> 'cycle_day' AND id <> (SELECT self_id FROM vault WHERE id=1)
+             GROUP BY kind ORDER BY kind",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(expected.len() + 1, centraid_vault::model::Kind::ALL.len());
+    let reader = world.reader();
+    let shown = reader
+        .run(&entity::LIVE_COUNTS_BY_KIND, &Args::new())
+        .unwrap();
+    assert_eq!(reader.answered(), 1);
+    assert_eq!(
+        shown
+            .rows
+            .iter()
+            .map(|row| row.kind.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "account",
+            "document",
+            "event",
+            "locker_item",
+            "note",
+            "person",
+            "photo",
+            "reading",
+            "task",
+            "touch",
+            "txn",
+            "workout"
+        ],
+    );
+    let other = reader
+        .run(&entity::OTHER_LIVE_COUNTS_BY_KIND, &Args::new())
+        .unwrap();
+    let mut held: Vec<_> = shown
+        .rows
+        .into_iter()
+        .chain(other.rows)
+        .map(|row| (row.kind, row.count))
+        .collect();
+    held.sort_unstable();
+    assert_eq!(held, expected);
 }
 
 #[test]
@@ -163,7 +230,7 @@ fn a_vault_holds_something_of_the_members_own_once_they_wrote_kept_or_changed_it
     assert!(own(&new), "a contact the member changed here");
 
     let written = World::new("own-note");
-    let note = written.made("note.create", json!({ "title": "Mine" }));
+    let note = written.made("note.add", json!({ "title": "Mine" }));
     assert!(own(&written));
     written.ok("entity.trash", json!({ "id": note }));
     assert!(own(&written), "Trash still holds it");

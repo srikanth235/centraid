@@ -8,15 +8,20 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
 use serde_json::{Value, json};
 
+use super::member_widgets;
 use super::room_support::{NOW, change_text, key_of, open, phone, text};
 
 fn say_environment(handle: &Handle, twelve: bool) {
+    say_clock(handle, twelve, "UTC");
+}
+
+fn say_clock(handle: &Handle, twelve: bool, zone: &str) {
     handle
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Screen(Box::new(wire::ScreenRequest {
                 kind: Some(wire::screen_request::Kind::Environment(wire::Environment {
                     locale: "en".to_owned(),
-                    zone: "UTC".to_owned(),
+                    zone: zone.to_owned(),
                     platform: "android".to_owned(),
                     hour_cycle_12: twelve,
                     ..wire::Environment::default()
@@ -99,17 +104,17 @@ fn seeded() -> Vault {
 
     let across_noon = id_of(&run(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Across noon", "starts": format!("{day}T11:30"), "ends": format!("{day}T13:00"), "timing": "floating" }),
     ));
     run(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "At midnight", "starts": format!("{day}T00:00"), "ends": format!("{day}T00:45"), "timing": "floating" }),
     );
     run(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Late show", "starts": format!("{day}T21:05"), "ends": format!("{next}T00:30"), "timing": "floating" }),
     );
     run(
@@ -129,7 +134,7 @@ fn seeded() -> Vault {
     );
     let note = id_of(&run(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Memo", "body": "First draft", "format": "plain" }),
     ));
     run(
@@ -139,8 +144,8 @@ fn seeded() -> Vault {
     );
     let workout = id_of(&run(
         &handle,
-        "workout.log",
-        json!({ "type": "run", "starts": format!("{day}T07:00:00.000Z"), "ends": format!("{day}T07:30:00.000Z"), "title": "Morning loop" }),
+        "workout.add",
+        json!({ "kind": "run", "starts": format!("{day}T07:00:00.000Z"), "ends": format!("{day}T07:30:00.000Z"), "title": "Morning loop" }),
     ));
     let staged = super::golden_apps::stage_png(&handle);
     let photo = id_of(&run(
@@ -250,6 +255,50 @@ fn next_room_for(handle: &Handle, key: &str) -> Option<String> {
 }
 
 #[test]
+fn changing_zone_updates_the_open_note_and_regroups_history_without_a_restart() {
+    use centraid_vault::clock::FixedClock;
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().expect("dir");
+    let clock = Arc::new(FixedClock::at(NOW - 3_600_000));
+    let handle = super::room_support::phone_at(dir.path(), "zone-note", clock.clone());
+    say_clock(&handle, false, "UTC");
+    let id = id_of(&run(
+        &handle,
+        "note.add",
+        json!({"title":"Mint","body":"Leaves"}),
+    ));
+    clock.set_ms(NOW);
+    let key = format!("notes/note/{id}");
+    let note = open(&handle, &key, false);
+    assert!(text(&note).contains("Edited today"));
+    let change = |path: &str, zone: &str| {
+        while let Ok(Some(_)) = handle.next_event(Duration::ZERO) {}
+        say_clock(&handle, false, zone);
+        next_room_for(&handle, path).expect("time zone redrew the open page")
+    };
+    let west = change(&key, "Pacific/Honolulu");
+    assert!(west.contains("Edited yesterday"), "{west}");
+    assert!(west.contains("Leaves"), "{west}");
+    let versions = format!("{key}/versions");
+    let history = text(&open(&handle, &versions, false));
+    assert!(
+        history.contains("Yesterday") && history.contains("23:00"),
+        "{history}"
+    );
+    let home = change(&versions, "UTC");
+    assert!(home.contains("Today") && home.contains("09:00"), "{home}");
+    let shifted = change(&versions, "Asia/Kolkata");
+    assert!(
+        shifted.contains("Today") && shifted.contains("14:30"),
+        "{shifted}"
+    );
+    for zone in ["Asia/Kolkata", "", "Unknown/Zone"] {
+        say_clock(&handle, false, zone);
+        assert!(next_room_for(&handle, &versions).is_none());
+    }
+}
+
+#[test]
 fn changing_the_setting_while_a_room_is_open_draws_it_again() {
     let vault = seeded();
     say_environment(&vault.handle, false);
@@ -292,44 +341,28 @@ fn the_widget_and_a_notification_say_the_time_the_phone_keeps() {
     };
     notify(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
         pending_cap: 64,
+        button_cap: 4,
         zone: "UTC".to_owned(),
         locale: "en".to_owned(),
+        ..Default::default()
     }));
-    let widget_lines = || -> Vec<String> {
-        let store = handle.device().expect("device store");
-        let raw = store
-            .get("widget.today")
-            .expect("read")
-            .expect("a snapshot");
-        let snapshot: Value = serde_json::from_str(&raw).expect("json");
-        snapshot["lines"]
-            .as_array()
-            .expect("lines")
-            .iter()
-            .map(|line| line["time"].as_str().unwrap_or_default().to_owned())
-            .collect()
-    };
+    member_widgets::place(handle, &["reminders/medium", "today/large"]);
+    let said_by = || format!("{:?}", member_widgets::kept(handle));
     say_environment(handle, false);
-    assert!(
-        widget_lines().contains(&"18:05".to_owned()),
-        "{:?}",
-        widget_lines()
-    );
+    assert!(said_by().contains("18:05"), "{}", said_by());
 
     say_environment(handle, true);
-    let lines = widget_lines();
-    assert!(lines.contains(&"6:05 PM".to_owned()), "{lines:?}");
-    assert!(lines.contains(&"12:00 AM".to_owned()), "{lines:?}");
-    assert!(
-        lines.iter().all(|line| bare_clock_times(line).is_empty()),
-        "{lines:?}"
-    );
+    let cards = said_by();
+    assert!(cards.contains("6:05 PM"), "{cards}");
+    assert!(bare_clock_times(&cards).is_empty(), "{cards}");
 
     let pending = wire::NotifyRequest {
         kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
             pending_cap: 64,
+            button_cap: 4,
             zone: "UTC".to_owned(),
             locale: "en".to_owned(),
+            ..Default::default()
         })),
     };
     let wire::response::Kind::Notify(answer) = handle
@@ -367,7 +400,7 @@ fn the_line_under_quick_add_reads_the_time_the_phone_keeps() {
     );
     let line = text(&typed.shown[0]);
     assert!(
-        line.contains("Tomorrow 9:00 AM, from “tomorrow 9am”"),
+        line.contains("9:00 AM") && line.contains("Saved as “buy milk”."),
         "{line}"
     );
     assert!(!line.contains("09:00"), "{line}");

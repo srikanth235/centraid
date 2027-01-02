@@ -138,7 +138,7 @@ impl MoveTo {
     fn go(&self, e: &Event<'_>, mut acts: Vec<Act>, parent: &str, said: &str) -> Outcome {
         acts.push(Act::new(
             "entity.move",
-            json!({ "ids": self.ids, "parent": (!parent.is_empty()).then_some(parent) }),
+            json!({ "ids": self.ids, "parent_id": (!parent.is_empty()).then_some(parent) }),
         ));
         match e.door.act_together(&acts) {
             Ok(undo) => Outcome {
@@ -276,7 +276,7 @@ impl RoomScreen for MoveTo {
                 };
                 let id = super::mint_uuid_v7(e.door.now_ms());
                 let made = Act::new(
-                    "container.create",
+                    "container.add",
                     json!({ "id": id, "kind": home.kind, "title": name }),
                 );
                 return self.go(e, vec![made], &id, &self.said(&name));

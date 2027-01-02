@@ -20,12 +20,12 @@ enum ChatImageOcr {
             item.mediaType = "image/jpeg"
             item.chatImage = data as Data
             item.size = UInt64(data.length)
-            item.ocrLines = recognize(image)
+            item.ocrLines = (try? recognize(image)) ?? []
             return item
         }.value
     }
 
-    private static func thumbnail(_ source: CGImageSource, edge: Int) -> CGImage? {
+    static func thumbnail(_ source: CGImageSource, edge: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: edge,
@@ -34,10 +34,10 @@ enum ChatImageOcr {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    private static func recognize(_ image: CGImage) -> [String] {
+    static func recognize(_ image: CGImage) throws -> [String] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch { return [] }
+        try VNImageRequestHandler(cgImage: image).perform([request])
         return (request.results ?? []).compactMap {
             let text = $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return text.isEmpty ? nil : text

@@ -22,6 +22,7 @@
 //! `tests/log_plane.rs` asserts both halves, and the receipt carries the grep
 //! that shows no other public function returns a `Connection`.
 
+pub mod fill_copy;
 pub mod protection;
 
 use std::cell::{Cell, Ref, RefCell};
@@ -422,7 +423,7 @@ fn sync_file(path: &Path) -> Result<()> {
 }
 
 /// Flush the directory entry of `path`, so a rename into it survives a power cut.
-fn sync_directory(path: &Path) -> Result<()> {
+pub(crate) fn sync_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
@@ -489,6 +490,7 @@ pub struct Vault {
     /// a photograph in a row is a photograph in the file. See
     /// [`Vault::with_blobs`].
     blobs: Option<Box<dyn crate::bytes::BlobStore + Send + Sync>>,
+    pub(crate) fill_watch: Option<Box<dyn fill_copy::FillWatch>>,
     /// The content store's directory, listed once for the whole of a sweep of unclaimed files
     /// ([`Vault::sweep_unclaimed_files`]): the batches of a pass resume from it by name, and it
     /// is dropped when the pass ends, so no batch lists the library again.
@@ -1033,6 +1035,7 @@ impl Vault {
             read_depth: Cell::new(0),
             words: crate::words::Words::default(),
             blobs: None,
+            fill_watch: None,
             sweep_listing: RefCell::new(None),
             db_key: db_key.map(DbKey),
             _snapshot_key: snapshot_key,
@@ -1062,6 +1065,13 @@ impl Vault {
     #[must_use]
     pub fn with_blobs(mut self, blobs: Box<dyn crate::bytes::BlobStore + Send + Sync>) -> Self {
         self.blobs = Some(blobs);
+        self
+    }
+
+    /// Tell `watch` around every commit that changes what Locker can fill.
+    #[must_use]
+    pub fn with_fill_watch(mut self, watch: Box<dyn fill_copy::FillWatch>) -> Self {
+        self.fill_watch = Some(watch);
         self
     }
 

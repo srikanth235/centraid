@@ -717,7 +717,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     let (ada, bob) = (add(&w, "Ada"), add(&w, "Bob"));
     let notes_before = w.one::<i64>("SELECT COUNT(*) FROM entity WHERE kind = 'note'", &[]);
     let out = w.ok(
-        "touch.log",
+        "touch.add",
         json!({ "people": [ada, bob], "kind": "Met up", "starts": "2026-02-01T10:00:00Z",
                 "ends": "2026-02-01T11:30:00Z", "notes": "coffee" }),
     );
@@ -751,7 +751,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     );
     // A word that is new is a touch kind of the member's own.
     let own = id_of(
-        &w.ok("touch.log", json!({ "people": [ada], "kind": "Postcard" })),
+        &w.ok("touch.add", json!({ "people": [ada], "kind": "Postcard" })),
         "id",
     );
     assert_eq!(
@@ -790,27 +790,27 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     assert_eq!(seen(&bob), ["Call"]);
     // The sentences.
     assert!(
-        w.refused("touch.log", json!({ "people": [ada], "kind": " " }))
+        w.refused("touch.add", json!({ "people": [ada], "kind": " " }))
             .contains("what kind")
     );
     assert!(
-        w.refused("touch.log", json!({ "people": ["nobody"], "kind": "Call" }))
+        w.refused("touch.add", json!({ "people": ["nobody"], "kind": "Call" }))
             .contains("nothing with the id")
     );
     assert!(
-        w.refused("touch.log", json!({ "people": [ada], "kind": "Call", "starts": "2026-02-01T10:00:00Z", "ends": "2026-02-01T09:00:00Z" }))
+        w.refused("touch.add", json!({ "people": [ada], "kind": "Call", "starts": "2026-02-01T10:00:00Z", "ends": "2026-02-01T09:00:00Z" }))
             .contains("The end can’t be before the start.")
     );
     assert!(
         w.refused(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada], "kind": "Call", "starts": "tuesday" })
         )
         .contains("Enter a real time.")
     );
     assert!(
         w.refused(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada], "kind": "Call", "place_id": ada })
         )
         .contains("not a place")
@@ -841,12 +841,12 @@ fn undoing_a_logged_touch_refreshes_each_persons_last_touch() {
     let w = World::new("people_touch_undo");
     let (ada, bea) = (add(&w, "Ada"), add(&w, "Bea"));
     w.ok(
-        "touch.log",
+        "touch.add",
         json!({ "people": [ada], "kind": "Call", "starts": "2026-01-31T10:00:00Z" }),
     );
     let touch = id_of(
         &w.ok(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada, bea], "kind": "Message", "starts": "2026-02-01T10:00:00Z" }),
         ),
         "id",
@@ -901,18 +901,18 @@ fn last_contacted_is_computed_at_read_and_a_cadence_says_who_is_due() {
     assert_eq!(last(&ada, "2030-01-01T00:00:00.000Z"), None);
     let early = id_of(
         &w.ok(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada], "kind": "Call", "starts": "2029-12-20T10:00:00Z" }),
         ),
         "id",
     );
     w.ok(
-        "touch.log",
+        "touch.add",
         json!({ "people": [ada, bob], "kind": "Message", "starts": "2029-12-28T10:00:00Z" }),
     );
     // A touch in the future is not contact yet.
     w.ok(
-        "touch.log",
+        "touch.add",
         json!({ "people": [ada], "kind": "Met up", "starts": "2031-01-01T10:00:00Z" }),
     );
     assert_eq!(
@@ -1032,6 +1032,196 @@ fn a_person_is_in_one_list_at_a_time() {
     assert!(
         w.refused("person.move", json!({ "id": ada, "list_id": note }))
             .contains("not a list")
+    );
+}
+
+#[test]
+fn each_person_is_told_what_the_other_is_to_them_and_an_own_word_is_never_repeated_back() {
+    let w = World::new("people_relation_words");
+    let ada = add(&w, "Ada");
+    let word = |from: &str, to: &str| {
+        w.strings(
+            "SELECT c.key FROM edge e JOIN grouping c ON c.id = e.label_id
+              WHERE e.from_id = ?1 AND e.to_id = ?2 AND e.rel = 'related'",
+            &[from, to],
+        )
+    };
+    let related = |other: &str, name: &str, kind: &str| {
+        w.ok(
+            "person.add_relationship",
+            json!({ "id": ada, "related_id": other, "name": name, "kind": kind }),
+        );
+    };
+    let mia = add(&w, "Mia");
+    for (kind, back) in [
+        ("mother", "child"),
+        ("Doctor", "patient"),
+        ("sister", "sibling"),
+        ("neighbour", "neighbour"),
+        ("godmother", "related"),
+        ("friend", "friend"),
+    ] {
+        related(&mia, "Mia", kind);
+        assert_eq!(word(&ada, &mia), [kind.to_lowercase()], "one word a pair");
+        assert_eq!(word(&mia, &ada), [back], "{kind}");
+    }
+
+    related(&mia, "Mia", "godmother");
+    w.ok(
+        "person.add_relationship",
+        json!({ "id": mia, "related_id": ada, "name": "Ada", "kind": "goddaughter" }),
+    );
+    assert_eq!(word(&ada, &mia), ["godmother"], "the word said here stays");
+    assert_eq!(word(&mia, &ada), ["goddaughter"]);
+    related(&mia, "Mia", "fairy godmother");
+    assert_eq!(word(&mia, &ada), ["goddaughter"], "and so does the other");
+}
+
+fn words_between(w: &World, one: &str, other: &str) -> [Vec<String>; 2] {
+    [(one, other), (other, one)].map(|(from, to)| {
+        w.strings(
+            "SELECT c.key FROM edge e JOIN grouping c ON c.id = e.label_id
+              WHERE e.from_id = ?1 AND e.to_id = ?2 AND e.rel = 'related'",
+            &[from, to],
+        )
+    })
+}
+
+fn relate(w: &World, id: &str, other: &str, kind: Option<&str>, back: Option<&str>) -> Json {
+    w.ok(
+        "person.set_relationship",
+        json!({ "id": id, "related_id": other, "kind": kind, "back": back }),
+    )
+}
+
+#[test]
+fn both_words_are_set_together_and_setting_what_was_replaced_takes_it_back() {
+    let w = World::new("people_set_relationship");
+    let (ada, mia) = (add(&w, "Ada"), add(&w, "Mia"));
+    let first = relate(&w, &ada, &mia, Some("Sister"), Some("sibling"));
+    assert_eq!(
+        first["replaced"],
+        json!({ "id": ada, "related_id": mia, "kind": null, "back": null })
+    );
+    assert_eq!(words_between(&w, &ada, &mia), [["sister"], ["sibling"]]);
+    assert_eq!(
+        relate(&w, &ada, &mia, Some("sister"), Some("sibling"))["changed"],
+        false
+    );
+
+    let second = relate(&w, &mia, &ada, Some("goddaughter"), Some(" "));
+    assert_eq!(
+        words_between(&w, &ada, &mia),
+        [["related"], ["goddaughter"]]
+    );
+    w.ok("person.set_relationship", second["replaced"].clone());
+    assert_eq!(words_between(&w, &ada, &mia), [["sister"], ["sibling"]]);
+
+    let gone = relate(&w, &ada, &mia, None, None);
+    assert_eq!(words_between(&w, &ada, &mia), [[""; 0], [""; 0]]);
+    w.ok("person.set_relationship", gone["replaced"].clone());
+    assert_eq!(words_between(&w, &ada, &mia), [["sister"], ["sibling"]]);
+    assert!(
+        w.refused(
+            "person.set_relationship",
+            json!({ "id": ada, "related_id": ada, "kind": "self", "back": null })
+        )
+        .contains("themselves")
+    );
+}
+
+#[test]
+fn two_people_merged_into_one_have_one_relationship_with_everyone_else() {
+    let w = World::new("people_merge_relations");
+    let (kept, gone) = (add(&w, "Ada L"), add(&w, "Ada Lindell"));
+    let (mia, leo, tom) = (add(&w, "Mia"), add(&w, "Leo"), add(&w, "Tom"));
+    relate(&w, &kept, &mia, Some("godmother"), None);
+    relate(&w, &gone, &mia, Some("friend"), Some("friend"));
+    relate(&w, &kept, &leo, None, Some("report"));
+    relate(&w, &gone, &leo, Some("manager"), Some("colleague"));
+    relate(&w, &gone, &tom, Some("doctor"), Some("patient"));
+    relate(&w, &gone, &kept, Some("sister"), Some("sister"));
+
+    w.ok("person.merge", json!({ "from": gone, "into": kept }));
+    assert_eq!(
+        words_between(&w, &kept, &mia),
+        [["godmother"], ["friend"]],
+        "each way, the one who stays keeps their own word and takes the other's where it has none"
+    );
+    assert_eq!(words_between(&w, &kept, &leo), [["manager"], ["report"]]);
+    assert_eq!(words_between(&w, &kept, &tom), [["doctor"], ["patient"]]);
+    assert_eq!(words_between(&w, &kept, &kept), [[""; 0], [""; 0]]);
+}
+
+fn birthday(w: &World, id: &str, date: &str) {
+    w.ok(
+        "person.add_date",
+        json!({ "id": id, "date": date, "kind": "birthday" }),
+    );
+}
+
+fn left_out(w: &World) -> Vec<String> {
+    w.strings(
+        "SELECT e.title FROM birthday_alert_off o JOIN entity e ON e.id = o.person_id
+          WHERE e.deleted_at IS NULL ORDER BY e.title",
+        &[],
+    )
+}
+
+#[test]
+fn the_birthday_choice_says_what_it_replaced_and_setting_that_takes_it_back() {
+    let w = World::new("people_birthday_choice");
+    let (ada, mia) = (add(&w, "Ada"), add(&w, "Mia"));
+    let choice = |days: Json, people: Json| json!({ "on": true, "minute": 480, "before_days": days, "people": people });
+    let first = w.ok(
+        "person.set_birthday_alerts",
+        choice(
+            json!(7),
+            json!([{ "id": ada, "remind": false }, { "id": mia, "remind": true }]),
+        ),
+    );
+    assert_eq!(left_out(&w), ["Ada"]);
+    assert_eq!(
+        first["replaced"],
+        json!({ "on": false, "minute": 540, "before_days": null,
+                "people": [{ "id": ada, "remind": true }] })
+    );
+    assert_eq!(
+        w.ok("person.set_birthday_alerts", choice(json!(7), json!([])))["changed"],
+        false
+    );
+    w.ok("person.set_birthday_alerts", first["replaced"].clone());
+    assert!(left_out(&w).is_empty());
+    assert!(
+        w.refused("person.set_birthday_alerts", choice(json!(5), json!([])))
+            .contains("2 weeks")
+    );
+}
+
+#[test]
+fn whom_the_birthday_choice_leaves_out_is_kept_through_trash_restore_and_merge() {
+    let w = World::new("people_birthday_out");
+    let (ada, twin) = (add(&w, "Ada"), add(&w, "Ada L"));
+    let (mia, double) = (add(&w, "Mia"), add(&w, "Mia B"));
+    for (id, date) in [(&twin, "--03-04"), (&mia, "--05-06"), (&double, "--07-08")] {
+        birthday(&w, id, date);
+    }
+    w.ok(
+        "person.set_birthday_alerts",
+        json!({ "on": true, "minute": 540, "before_days": null, "people": [
+            { "id": twin, "remind": false }, { "id": double, "remind": false }] }),
+    );
+    w.ok("entity.trash", json!({ "ids": [twin] }));
+    assert_eq!(left_out(&w), ["Mia B"]);
+    w.ok("entity.restore", json!({ "id": twin }));
+    assert_eq!(left_out(&w), ["Ada L", "Mia B"]);
+
+    w.ok("person.merge", json!({ "from": twin, "into": ada }));
+    w.ok("person.merge", json!({ "from": double, "into": mia }));
+    assert_eq!(
+        left_out(&w),
+        ["Ada"],
+        "Ada took the other's birthday and its choice; Mia kept her own"
     );
 }
 
@@ -1312,9 +1502,114 @@ fn social_im_points_tier2_person_fields_department_orgs_and_merge() {
         base64::Engine::decode(&base64::engine::general_purpose::STANDARD, vcf_b64).unwrap(),
     )
     .unwrap();
-    let cards = centraid_vault::commands::person_portable::parse(&vcf);
+    let (cards, skipped) = centraid_vault::commands::person_portable::parse_with_skips(&vcf);
+    assert_eq!(skipped, 0);
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].prefix.as_deref(), Some("Dr."));
     assert_eq!(cards[0].middle.as_deref(), Some("Marie"));
     assert_eq!(cards[0].suffix.as_deref(), Some("Jr."));
+}
+
+#[test]
+fn keep_in_touch_is_opt_in_and_tracks_contact_without_moving_birthday_alerts() {
+    let w = World::new("keep_in_touch");
+    let ada = add(&w, "Ada");
+    let input = json!({"entity_id":ada, "offset_min":0,"cadence":true});
+    assert!(
+        w.refused("reminder.add", input.clone())
+            .contains("how often")
+    );
+    w.ok("person.edit", json!({"id":ada, "cadence_days":7}));
+    w.ok(
+        "person.add_date",
+        json!({"id":ada,"kind":"birthday","date":"02-14","reminders":[0]}),
+    );
+    let fires = || {
+        w.vault().advance_alerts().expect("refresh");
+        w.strings(
+            "SELECT a.fire_key FROM alert a JOIN reminder r ON r.id=a.reminder_id
+            WHERE r.entity_id=?1 ORDER BY a.fire_key",
+            &[&ada],
+        )
+    };
+    assert_eq!(fires(), ["2026-02-14T09:00"]);
+    let alert = id_of(&w.ok("reminder.add", input.clone()), "id");
+    let no_cadence = add(&w, "Bea");
+    for sql in [
+        "INSERT INTO reminder (id,entity_id,entity_kind,offset_min,cadence_from)
+         SELECT zeroblob(16),?1,entity_kind,offset_min,cadence_from FROM reminder WHERE id=?2",
+        "UPDATE reminder SET entity_id=?1 WHERE id=?2",
+    ] {
+        let attempt = w.vault().commit(|tx| {
+            tx.connection().execute(
+                sql,
+                [common::bind_param(&no_cadence), common::bind_param(&alert)],
+            )?;
+            Ok(())
+        });
+        assert!(attempt.is_err_and(|error| error.to_string().contains("how often")));
+    }
+    assert!(w.refused("reminder.add", input.clone()).contains("already"));
+    assert_eq!(fires(), ["2026-01-08T09:00", "2026-02-14T09:00"]);
+    w.scratch.clock.advance_days(7);
+    w.ok(
+        "alert.snooze",
+        json!({"entity_id":ada, "until":"2026-01-08T10:00:00Z"}),
+    );
+    assert!(fires()[0].starts_with("2026-01-08T10:00"));
+    w.ok(
+        "touch.add",
+        json!({"people":[ada],"kind":"Call","starts":"2026-01-08T00:00:00Z"}),
+    );
+    assert_eq!(fires(), ["2026-01-15T09:00", "2026-02-14T09:00"]);
+    w.ok("person.edit", json!({"id":ada,"cadence_days":14}));
+    assert_eq!(fires(), ["2026-01-22T09:00", "2026-02-14T09:00"]);
+    w.ok("entity.trash", json!({"id":ada}));
+    assert!(fires().is_empty());
+    w.ok("entity.restore", json!({"id":ada}));
+    assert_eq!(fires(), ["2026-01-22T09:00", "2026-02-14T09:00"]);
+    w.ok("reminder.remove", json!({"id":alert}));
+    assert_eq!(fires(), ["2026-02-14T09:00"]);
+    w.ok("reminder.add", input);
+    w.ok("person.edit", json!({"id":ada,"cadence_days":0}));
+    w.ok("person.edit", json!({"id":ada,"cadence_days":7}));
+    assert_eq!(fires(), ["2026-02-14T09:00"]);
+}
+
+#[test]
+fn keep_in_touch_is_postponed_by_a_linked_note_and_does_not_repeat_without_a_contact() {
+    let w = World::new("keep_in_touch_note");
+    let ada = add(&w, "Ada");
+    w.ok("person.edit", json!({"id":ada,"cadence_days":7}));
+    w.scratch.clock.advance_days(11);
+    w.scratch.clock.advance_ms(11 * 60 * 60 * 1000);
+    w.ok(
+        "reminder.add",
+        json!({"entity_id":ada,"cadence":true,"offset_min":0}),
+    );
+    let fires = || {
+        w.vault().advance_alerts().expect("refresh");
+        w.strings("SELECT a.fire_key FROM alert a JOIN reminder r ON r.id=a.reminder_id WHERE r.entity_id=?1", &[&ada])
+    };
+    assert_eq!(fires(), ["2026-01-13T09:00"]);
+    let note = id_of(
+        &w.ok(
+            "note.add",
+            json!({"title":"Coffee","body":"Mornings suit us."}),
+        ),
+        "id",
+    );
+    w.ok("edge.add", json!({"from":note,"rel":"about","to":ada}));
+    assert!(
+        w.vault()
+            .read(|c| centraid_vault::alerts::has_stale(c, w.vault().clock().now_ms()))
+            .expect("stale")
+    );
+    assert_eq!(fires(), ["2026-01-19T09:00"]);
+    w.vault().rebuild_index().expect("rebuild");
+    assert_eq!(fires(), ["2026-01-19T09:00"]);
+    w.scratch.clock.advance_days(12);
+    assert!(fires().is_empty());
+    w.vault().rebuild_index().expect("rebuild");
+    assert!(fires().is_empty());
 }

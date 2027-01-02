@@ -290,6 +290,7 @@ message AssistSendRequest {
   // Room context captured when opening Chat. Core resolves permitted, live rows itself.
   string focused_entity_id = 8;
   repeated string visible_entity_ids = 9;
+  bool starter = 10;
 }
 
 message AssistAttachment {
@@ -305,7 +306,7 @@ message AssistAttachment {
   repeated string ocr_lines = 5;
 }
 
-// 0-ms Rust execution of a quick-tap chip or Proposal pill edit ([Show more], slot fill, route).
+// A tap on a chip, or a detail of a waiting change set to `value`, without the model.
 message AssistChipTapRequest {
   uint64 session_id = 1;
   uint64 turn_id = 2;
@@ -387,8 +388,8 @@ message AssistSent {
   string thread_title = 6;
 }
 
-// One line of the model's text and the rows it found. The cards are the
-// answer; the line is the model's gloss on them.
+// An answer: what kind it is, the items it is about, and its sentence. The room says it again from
+// `reply` and `cards`, so an item reads as it is now; `text` is what the model reads back.
 message AssistAnswer {
   string text = 1;
   repeated AssistCard cards = 2;
@@ -397,19 +398,19 @@ message AssistAnswer {
   // The write this turn parked, waiting for the member's tap. Absent on a turn
   // that wrote nothing.
   AssistPending pending = 4;
-  // Quick-tap chips for 0-ms PendingDraft slot completion, [Show more] pagination, or route jumps.
+  // Quick-tap chips for 0-ms PendingDraft slot completion or route jumps.
   repeated AssistChip chips = 5;
   // Deep-link guide card when the assistant routes to a screen (including Locker).
   AssistGuide guide = 6;
-  // The read ran and matched no row: the shell says "Nothing in your vault answers that."
-  bool found_nothing = 7;
+  // The kind of answer and the days it is about, as the core's JSON. Empty for a change that waits
+  // and for a guide, whose sentence is `text`.
+  string reply = 7;
 }
 
 enum AssistChipKind {
   ASSIST_CHIP_KIND_UNSPECIFIED = 0;
   ASSIST_CHIP_KIND_RESOLVE_SLOT = 1;
-  ASSIST_CHIP_KIND_SHOW_MORE = 2;
-  ASSIST_CHIP_KIND_OPEN_ROUTE = 3;
+  ASSIST_CHIP_KIND_OPEN_ROUTE = 2;
 }
 
 message AssistChip {
@@ -432,21 +433,13 @@ enum AssistNotice {
   ASSIST_NOTICE_DOC_TRUNCATED = 1;
 }
 
-// A REFERENCE TO ONE REAL ROW, and enough to name it. The app's own tile draws
-// the row and taps through to it; the display fields are the fallback for a
-// shell that has no tile for the entity yet.
+// A reference to one real item, which the room reads and draws as its own app does.
 message AssistCard {
-  // The app id a shell routes by: `reminders`, `calendar`, `photos`…
-  string app = 1;
-  // What the row is, in the app's vocabulary: `task`, `event`, `person`…
-  string entity = 2;
-  string id = 3;
-  // A second key the app's route takes beside `id` — a repeating event's
-  // instance. Empty when there is none.
-  string qualifier = 4;
-  string title = 5;
-  string subtitle = 6;
-  string meta = 7;
+  // The entity's kind: `task`, `event`, `txn`.
+  string entity = 1;
+  string id = 2;
+  // `home` for what the items are from: a list, an album, a category.
+  string qualifier = 3;
 }
 
 enum AssistRefusalReason {
@@ -495,11 +488,10 @@ message AssistEvent {
   uint64 turn_id = 2;
   oneof kind {
     AssistActivity activity = 3;
-    AssistCards cards = 4;
     AssistToken token = 5;
     AssistAnswer answer = 6;
     AssistRefusal failed = 7;
-    // A write was parked: the card to draw. After `cards`, before `answer`.
+    // A write was parked: the card to draw. Before `answer`.
     AssistPending pending = 9;
     // The turn was stored: a new chat's first turn names its thread here. Before `answer`.
     AssistSaved saved = 10;
@@ -521,10 +513,8 @@ message AssistSaved {
 message AssistActivity {
   string app = 1;
   string tool = 2;
-}
-
-message AssistCards {
-  repeated AssistCard cards = 1;
+  // The model named the app but nothing has run yet: a status line, never a finished step.
+  bool planned = 3;
 }
 
 // A piece of the sentence. The final text is `AssistAnswer.text`, which may
@@ -538,15 +528,25 @@ message AssistToken {
 // The pending write: a card, and the tap that makes it (#1088).
 // ---------------------------------------------------------------------------
 
-// One quick-tap candidate choice for a missing or ambiguous Proposal field.
 message AssistProposalOption {
-  string id = 1;
-  string label = 2;
-  string value = 3;
+  string label = 1;
+  // Sent back as `AssistChipTapRequest.value`; empty takes the detail away.
+  string value = 2;
+  bool chosen = 3;
 }
 
-// One editable or missing field pill on an interactive Proposal Card.
+// How a detail is changed: one of `options`, a day with or without a time, or words. Unspecified is
+// shown and not changed here.
+enum AssistFieldKind {
+  ASSIST_FIELD_KIND_UNSPECIFIED = 0;
+  ASSIST_FIELD_KIND_CHOICE = 1;
+  ASSIST_FIELD_KIND_MOMENT = 2;
+  ASSIST_FIELD_KIND_WORDS = 3;
+}
+
+// One detail of a waiting change: what it holds, or what is still missing.
 message AssistProposalField {
+  // Sent back as `AssistChipTapRequest.field_name`: the step and the field ("0:due").
   string name = 1;
   string label = 2;
   string display_value = 3;
@@ -554,6 +554,8 @@ message AssistProposalField {
   bool ambiguous = 5;
   string question = 6;
   repeated AssistProposalOption options = 7;
+  AssistFieldKind kind = 8;
+  string value = 9;
 }
 
 // A write waiting for the member's tap. Nothing has been written.
@@ -578,8 +580,10 @@ message AssistPending {
   repeated AssistProposalField fields = 7;
   // Optional editor route for "[Open in Editor]" in 0 ms.
   string editor_route = 8;
-  // Canonical operation name (e.g. "transaction.add").
+  // Canonical operation name (e.g. "txn.add").
   string op = 9;
+  // Each step stands alone, so the member can leave any of them out.
+  bool can_leave = 10;
 }
 
 // ONE ROW A WRITE CHANGES, as one line the member reads before tapping.
@@ -602,12 +606,16 @@ message AssistPendingStep {
   // What moved on the row, spelled (`name "A" → "B"`): an edit's or a reschedule's own
   // line. Empty when the step names no field.
   string changes = 7;
+  // The row it changes, or the one it will make.
+  string id = 8;
 }
 
 // The member tapped Confirm.
 message AssistConfirmRequest {
   uint64 session_id = 1;
   string pending_id = 2;
+  // The steps the member left out, by their place in the card.
+  repeated uint32 left_out = 3;
 }
 
 // The member tapped Cancel. Nothing is written.
@@ -727,6 +735,8 @@ enum AssistPlanRefusal {
   ASSIST_PLAN_REFUSAL_NO_MEMORY = 2;
   // On mobile data the member has not allowed: ask first.
   ASSIST_PLAN_REFUSAL_ASK_MOBILE_DATA = 3;
+  // This phone's processor cannot run the engine this build carries.
+  ASSIST_PLAN_REFUSAL_UNSUPPORTED_PHONE = 4;
 }
 
 // One file for the shell to fetch, resumably, checking the SHA-256 the publisher states.

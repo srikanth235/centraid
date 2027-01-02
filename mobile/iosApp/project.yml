@@ -38,11 +38,45 @@ settings:
     # `lane-prebuilt-core.yml`; `dev` in a development build, which routes
     # `requireDigest` into its NOT-CHECKED branch and makes it say so.
     CENTRAID_CORE_DIGEST: ${CENTRAID_CORE_DIGEST:-dev}
+  configs:
+    Debug:
+      CENTRAID_CORE_PROFILE: debug
+    Release:
+      CENTRAID_CORE_PROFILE: dist
 
 packages:
   SwiftProtobuf:
     url: https://github.com/apple/swift-protobuf.git
     from: 1.28.2
+
+aggregateTargets:
+  SwiftProtos:
+    # THE SWIFT PROTOBUF TYPES ARE BUILT, NOT CARRIED (#1020).
+    #
+    # `Sources/Generated` is protoc's output over `crates/api-proto/proto`, and
+    # it used to be written only by a command a person ran from
+    # `mobile/README.md`. A tree that had not run it, or had run it before the
+    # last `.proto` edit, compiled against old messages with no error from
+    # anything. This target runs `mobile/scripts/generate-swift-protos.sh` before
+    # the app and its fill extension compile them, and Xcode re-runs it when a
+    # declared input is newer than a declared output: the lists name every
+    # `.proto` and every `.pb.swift`,
+    # and are written by the script from the tree (`options.preGenCommand`), so
+    # "which protos" is stated nowhere else. The script itself is an input, so
+    # editing it re-runs it. A machine without `protoc` or `protoc-gen-swift`
+    # fails HERE with the `brew install` that fixes it.
+    #
+    # A NEW `.proto` is a new output the project does not list yet: re-run
+    # `xcodegen generate`, which regenerates the lists and the project.
+    buildScripts:
+      - name: Generate Swift protobuf types
+        script: '"${SRCROOT}/../scripts/generate-swift-protos.sh" generate'
+        inputFiles:
+          - $(SRCROOT)/../scripts/generate-swift-protos.sh
+        inputFileLists:
+          - $(SRCROOT)/.generated/protos.input.xcfilelist
+        outputFileLists:
+          - $(SRCROOT)/.generated/protos.output.xcfilelist
 
 targets:
   Centraid:
@@ -79,7 +113,8 @@ targets:
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/CoreBridge
         # THE CORE, LINKED BY THE APP ITSELF (#1135): `libcentraid_core_ffi.a`,
         # the slice `mobile/scripts/ios-core.sh` builds for the SDK and
-        # architecture being built (`target/<triple>/debug/`).
+        # architecture being built (`target/<triple>/debug/` for Debug, `dist/`
+        # for Release, from `ios-core.sh --release`).
         #
         # `-u` ON EACH OF THE FIVE SYMBOLS, NOT `-force_load` OF THE ARCHIVE.
         # Apple's linker drops the members of a static archive nothing in the
@@ -106,11 +141,11 @@ targets:
           -Wl,-u,_centraid_open -Wl,-u,_centraid_call -Wl,-u,_centraid_next_event -Wl,-u,_centraid_free -Wl,-u,_centraid_close -framework SystemConfiguration -framework Network -framework Security -framework Metal -framework MetalKit -framework Foundation -framework Accelerate -lc++ -lresolv
         CENTRAID_CORE_TARGET: $(SRCROOT)/../../target
         "OTHER_LDFLAGS[sdk=iphoneos*]": >-
-          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios/debug/libcentraid_core_ffi.a
+          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios/$(CENTRAID_CORE_PROFILE)/libcentraid_core_ffi.a
         "OTHER_LDFLAGS[sdk=iphonesimulator*][arch=arm64]": >-
-          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios-sim/debug/libcentraid_core_ffi.a
+          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios-sim/$(CENTRAID_CORE_PROFILE)/libcentraid_core_ffi.a
         "OTHER_LDFLAGS[sdk=iphonesimulator*][arch=x86_64]": >-
-          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/x86_64-apple-ios/debug/libcentraid_core_ffi.a
+          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/x86_64-apple-ios/$(CENTRAID_CORE_PROFILE)/libcentraid_core_ffi.a
     sources:
       - path: Sources
       - path: Design
@@ -119,6 +154,7 @@ targets:
       # read it, and one decoder serves all three.
       - path: Shared
       - path: ShareExtension/ShareInboxWriter.swift
+      - path: FillShared
       # THE FACES, AS A BUILD PHASE — AND `resources:` IS NOT AN XCODEGEN KEY.
       #
       # This target carried `resources: - path: Resources` for its whole life
@@ -150,38 +186,17 @@ targets:
       # next to the catalogue (`ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`).
       - path: Resources/AppIcon.icon
         buildPhase: resources
-    # THE SWIFT PROTOBUF TYPES ARE BUILT, NOT CARRIED (#1020).
-    #
-    # `Sources/Generated` is protoc's output over `crates/api-proto/proto`, and
-    # it used to be written only by a command a person ran from
-    # `mobile/README.md`. A tree that had not run it, or had run it before the
-    # last `.proto` edit, compiled against old messages with no error from
-    # anything. This phase runs `mobile/scripts/generate-swift-protos.sh` before
-    # Compile Sources, and Xcode re-runs it when a declared input is newer than
-    # a declared output: the lists name every `.proto` and every `.pb.swift`,
-    # and are written by the script from the tree (`options.preGenCommand`), so
-    # "which protos" is stated nowhere else. The script itself is an input, so
-    # editing it re-runs it. A machine without `protoc` or `protoc-gen-swift`
-    # fails HERE with the `brew install` that fixes it.
-    #
-    # A NEW `.proto` is a new output the project does not list yet: re-run
-    # `xcodegen generate`, which regenerates the lists and the project.
-    preBuildScripts:
-      - name: Generate Swift protobuf types
-        script: '"${SRCROOT}/../scripts/generate-swift-protos.sh" generate'
-        inputFiles:
-          - $(SRCROOT)/../scripts/generate-swift-protos.sh
-        inputFileLists:
-          - $(SRCROOT)/.generated/protos.input.xcfilelist
-        outputFileLists:
-          - $(SRCROOT)/.generated/protos.output.xcfilelist
     dependencies:
       - package: SwiftProtobuf
+      - target: SwiftProtos
       # THE WIDGET EXTENSION, EMBEDDED AND SIGNED WITH THE APP (#1173).
       - target: CentraidWidgets
         embed: true
         codeSign: true
       - target: CentraidShareExtension
+        embed: true
+        codeSign: true
+      - target: CentraidFill
         embed: true
         codeSign: true
     # WITHOUT THIS THE KEYCHAIN IS DEAD AND PAIRING CANNOT PERSIST (#1025).
@@ -205,7 +220,9 @@ targets:
       path: Resources/Centraid.entitlements
       properties:
         keychain-access-groups:
+          # FIRST: an entry added with no group named goes here, out of every extension's reach.
           - $(AppIdentifierPrefix)$(CFBundleIdentifier)
+          - $(AppIdentifierPrefix)org.centraid.Centraid.fill
         # HEALTH READS APPLE HEALTH, AND NOTHING ELSE (#1129, R-1129-7). The
         # capability, and an EMPTY access list: no clinical records, no
         # verifiable health records — the daily totals and workouts the member
@@ -221,6 +238,7 @@ targets:
         # extension writes shared items to `share-inbox/` inside the same container.
         com.apple.security.application-groups:
           - group.org.centraid
+        com.apple.developer.authentication-services.autofill-credential-provider: true
     # `Resources/Info.plist` IS XCODEGEN'S OUTPUT, NOT A SOURCE FILE (#1020).
     #
     # The keys below are the source; `xcodegen generate` writes the plist from
@@ -234,6 +252,7 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: Centraid
+        CentraidLockerFillKeychainGroup: $(AppIdentifierPrefix)org.centraid.Centraid.fill
         # WITHOUT THIS THE APP RUNS LETTERBOXED, AND EVERY SCREENSHOT LIES.
         #
         # An iOS app with neither a launch storyboard nor `UILaunchScreen` is
@@ -276,6 +295,10 @@ targets:
         # app's, and the URL names no screen: the key is the core's, opaque, and the
         # core answers with the page (`AgendaIntentOpen`). The handler ignores any
         # other shape (`ShellModel.handleOpenURL`).
+        LSApplicationQueriesSchemes:
+          - tel
+          - sms
+          - mailto
         CFBundleURLTypes:
           - CFBundleURLName: org.centraid.Centraid.open
             CFBundleURLSchemes:
@@ -337,11 +360,13 @@ targets:
         # document camera, and pairing reads the QR `centraid-gateway serve`
         # or `centraid-gateway pair` prints (#1080). One key, so the sentence
         # names both; Upload runs out of process and needs none.
-        NSCameraUsageDescription: Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read the QR code when you pair a backup device.
+        NSCameraUsageDescription: Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read QR codes when you pair a backup device or add a one-time code to Locker.
         # WHY PEOPLE ASKS FOR CONTACTS: asked when the member taps "Connect your contacts" on
         # People's day-one empty state, never at launch, and read once into
         # their own vault on this phone.
         NSContactsUsageDescription: Centraid copies the contacts you choose into People, in your own vault on this phone.
+        NSLocationWhenInUseUsageDescription: Centraid can remind you when you arrive at a place or leave it, and can save your approximate location with new items in your vault.
+        NSLocationDefaultAccuracyReduced: true
         # AND CALENDAR → CALENDAR, REMINDERS → REMINDERS: asked at the tap on each
         # app's day-one empty state. iOS 17's full-access keys; the import reads.
         NSCalendarsFullAccessUsageDescription: Centraid copies your calendar's events into Calendar, in your own vault on this phone.
@@ -373,18 +398,18 @@ targets:
         # declaration that goes with it.
         ITSAppUsesNonExemptEncryption: false
 
-  # TODAY AND HEALTH WIDGETS: a WidgetKit extension, embedded in the app.
+  # Home Screen widgets share display data and intent definitions with the app.
   #
   # THE PRIVACY RULE: READ-ONLY, AND NEVER THE VAULT. The extension draws one JSON
-  # file the app keeps in the App Group container (`Shared/TodayGlanceSnapshot`:
-  # titles, times and counts Rust chose to disclose, finished in the member's
+  # file the app keeps in the App Group container (`WidgetBook` in `Shared/MemberWidgets`:
+  # cards Rust chose to disclose, finished in the member's
   # language). It does NOT link the Rust core (no `OTHER_LDFLAGS`, no `CoreBridge`),
   # does NOT depend on SwiftProtobuf, holds no keychain group and no HealthKit, and
-  # compiles none of `Sources/`. A new dependency here is a new way for a widget on a
+  # compiles only the icon renderer from Sources. A new dependency here is a new way for a widget on a
   # locked phone to reach the vault, and is the owner's call.
   #
   # ONLY THE DESIGN FILES IT NEEDS, listed by name: the words the gallery reads
-  # before any code runs (`GlanceWords`), the colour-set names (`DesignScale`) and
+  # before any code runs (`Words`), the colour-set names (`DesignScale`) and
   # the faces (`Theme`, which imports SwiftUI alone).
   # `Resources/Assets.xcassets` is a resource here too, so `Color(name)` resolves in
   # the extension's own bundle, and the faces are copied in and declared in
@@ -401,6 +426,7 @@ targets:
         # `org.centraid.Centraid` is the app's id (`bundleIdPrefix` + target name); an
         # extension's id must extend its host's.
         PRODUCT_BUNDLE_IDENTIFIER: org.centraid.Centraid.widgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CENTRAID_WIDGET"
         SWIFT_VERSION: "6.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     sources:
@@ -409,10 +435,13 @@ targets:
           - Info.plist
           - CentraidWidgets.entitlements
       - path: Shared
+      - path: Sources/Icon.swift
       - path: Design
         includes:
+          - Catalog.swift
           - DesignScale.swift
           - Theme.swift
+          - WidgetGrounds.swift
           - Words.swift
       - path: Resources/Fonts
         buildPhase: resources
@@ -467,6 +496,137 @@ targets:
               NSExtensionActivationSupportsMovieWithMaxCount: 10
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsWebURLWithMaxCount: 10
+
+  # LOCKER IN OTHER APPS (#1301): iOS starts this over the app the member is in, gives it little memory and
+  # may end it at any moment. It reads the sealed copy in the app group and never a vault, so it links
+  # `libcentraid_fill_ffi.a`, whose four functions can open no vault, and never `libcentraid_core_ffi.a`.
+  # `LockerFillTests` reads the built extension and fails when it holds a core entry point, a keychain group
+  # other than the one of the copy's key, or a name of the recovery seed's entry.
+  #
+  # It draws with the app's own blocks, listed by name: a page a block of the app opens is not one of them.
+  CentraidFill:
+    type: app-extension
+    platform: iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.centraid.Centraid.fill
+        SWIFT_VERSION: "6.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/FillExtension/Bridge
+        DEAD_CODE_STRIPPING: YES
+        # An exported symbol counts as used, so nothing of the core that filling never reaches would be stripped.
+        ENABLE_DEBUG_DYLIB: NO
+        LD_EXPORT_SYMBOLS: NO
+        CENTRAID_FILL_LINK: >-
+          -Wl,-u,_centraid_fill_open -Wl,-u,_centraid_fill_call -Wl,-u,_centraid_fill_free -Wl,-u,_centraid_fill_close -framework SystemConfiguration -framework Network -framework Security -framework Foundation -lresolv
+        CENTRAID_CORE_TARGET: $(SRCROOT)/../../target
+        "OTHER_LDFLAGS[sdk=iphoneos*]": >-
+          $(inherited) $(CENTRAID_FILL_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios/$(CENTRAID_CORE_PROFILE)/libcentraid_fill_ffi.a
+        "OTHER_LDFLAGS[sdk=iphonesimulator*][arch=arm64]": >-
+          $(inherited) $(CENTRAID_FILL_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios-sim/$(CENTRAID_CORE_PROFILE)/libcentraid_fill_ffi.a
+        "OTHER_LDFLAGS[sdk=iphonesimulator*][arch=x86_64]": >-
+          $(inherited) $(CENTRAID_FILL_LINK) $(CENTRAID_CORE_TARGET)/x86_64-apple-ios/$(CENTRAID_CORE_PROFILE)/libcentraid_fill_ffi.a
+    sources:
+      - path: FillExtension
+        excludes:
+          - Info.plist
+          - CentraidFill.entitlements
+          - Bridge
+      - path: FillShared
+      - path: Design
+      - path: Sources/Generated
+      - path: Sources
+        includes:
+          - Band.swift
+          - BlockingIO.swift
+          - CentraidMark.swift
+          - ContentImage.swift
+          - CourtyardMoments.swift
+          - CourtyardMotion.swift
+          - EffectReason.swift
+          - Haptic.swift
+          - Icon.swift
+          - OwnerCheckOutcome.swift
+          - PhotoAssetLookup.swift
+          - ThemeAccess.swift
+      - path: Sources/Kit
+        includes:
+          - AppAccent.swift
+          - CaptureProof.swift
+          - CardGrid.swift
+          - Controls.swift
+          - DismissOnTapOutside.swift
+          - DocPreview.swift
+          - HitArea.swift
+          - KitHeader.swift
+          - KitMenu.swift
+          - KitRichCode.swift
+          - KitRichPicture.swift
+          - KitRichTable.swift
+          - KitRichText.swift
+          - KitSuggestionList.swift
+          - MediaClock.swift
+          - MenuKey.swift
+          - NoteEditorCanvasView.swift
+          - NoteHistory.swift
+          - NoteMarkup.swift
+          - NotePage.swift
+          - NoteTextView.swift
+          - NoteToolbar.swift
+          - PageFade.swift
+          - PagePlace.swift
+          - PageState.swift
+          - PdfFiles.swift
+          - PopGesture.swift
+          - ReadStates.swift
+          - RoomBlocks.swift
+          - RoomFooterBlocks.swift
+          - RoomFormBlocks.swift
+          - RoomHeaderKey.swift
+          - RoomMadeBlock.swift
+          - RoomSearchInput.swift
+          - RoomSheetHeader.swift
+          - RoomTagsBlock.swift
+          - RoomTextField.swift
+          - Rooms.swift
+          - Rows.swift
+          - Sheets.swift
+          - SidewaysPan.swift
+          - StatusLineView.swift
+          - Surface.swift
+          - TypedText.swift
+      - path: Resources/Fonts
+        buildPhase: resources
+      - path: Resources/Assets.xcassets
+        buildPhase: resources
+    dependencies:
+      - package: SwiftProtobuf
+      - target: SwiftProtos
+    entitlements:
+      path: FillExtension/CentraidFill.entitlements
+      properties:
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)org.centraid.Centraid.fill
+        com.apple.security.application-groups:
+          - group.org.centraid
+    info:
+      path: FillExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Centraid
+        CentraidLockerFillKeychainGroup: $(AppIdentifierPrefix)org.centraid.Centraid.fill
+        NSFaceIDUsageDescription: Centraid uses Face ID to unlock Locker.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CredentialProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              ProvidesPasskeys: true
+              SupportsSavePasswordCredentials: true
+        UIAppFonts:
+          - InstrumentSans_470Book.ttf
+          - InstrumentSans-SemiBold.ttf
 
   CentraidTests:
     type: bundle.unit-test

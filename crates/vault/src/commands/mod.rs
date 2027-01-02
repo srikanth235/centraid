@@ -13,7 +13,7 @@
 //! `flag.*`, `edge.*`, `container.*`, `blob.*`, `derivative.*`, `person.merge`,
 //! `follow.<system>` — each serving every kind that allows it and refusing the
 //! rest with a sentence; and the **per-kind verbs** each app registers for its
-//! own kinds (`note.create`, `task.complete`, …). A per-kind verb that
+//! own kinds (`note.add`, `task.complete`, …). A per-kind verb that
 //! duplicates a shared verb is not written.
 //!
 //! ## The gate order, and each gate's reason
@@ -55,11 +55,13 @@ macro_rules! status_schema {
 
 pub mod alert;
 pub mod arrival;
+pub mod birthday;
 pub mod blob;
 pub mod concept;
 pub mod contact_point;
 pub mod container;
 pub mod csv;
+pub mod cycle;
 pub mod document;
 pub mod document_portable;
 pub mod edge;
@@ -68,18 +70,26 @@ pub mod event;
 pub mod event_portable;
 pub mod flag;
 pub mod follow;
+pub mod food;
+pub mod goal;
+pub mod gym;
+pub mod health_log;
 pub mod health_portable;
 pub mod history;
 pub mod ical;
 pub mod inline_tag;
+pub mod loan;
 pub mod locker;
 pub mod locker_portable;
 pub mod measurement;
+pub mod medicine;
 pub mod mention;
 pub mod money;
+pub mod money_repeat;
 pub mod note;
 pub mod note_portable;
 pub mod origin_cursor;
+pub mod pdf;
 pub mod person;
 pub mod person_date;
 pub mod person_portable;
@@ -92,6 +102,7 @@ pub mod rule;
 pub mod sealed;
 pub mod tag;
 pub mod task;
+pub mod task_filter;
 pub mod task_portable;
 pub mod task_section;
 pub mod thread;
@@ -101,6 +112,8 @@ pub mod txn_import;
 pub mod txn_portable;
 pub mod vault;
 pub mod vault_export;
+pub mod water;
+pub mod widget;
 pub mod workout;
 
 use std::collections::BTreeMap;
@@ -119,13 +132,21 @@ use crate::model::Kind;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Principal {
     device_id: String,
+    signature_key: Option<crate::pdf::SignatureKey>,
 }
 
 impl Principal {
     #[must_use]
+    pub fn with_signature_key(mut self, key: crate::pdf::SignatureKey) -> Self {
+        self.signature_key = Some(key);
+        self
+    }
+
+    #[must_use]
     pub fn owner(device_id: impl Into<String>) -> Self {
         Self {
             device_id: device_id.into(),
+            signature_key: None,
         }
     }
 }
@@ -177,6 +198,9 @@ impl Risk {
 /// What a handler is handed.
 pub struct CommandCtx<'tx, 'conn> {
     tx: &'tx CommitTx<'conn>,
+    /// Run a constituent verb through the same gates, inside this commit. A refusal
+    /// rolls back the enclosing command, including any earlier constituents.
+    apply: &'tx dyn Fn(&'static str, serde_json::Value) -> Result<serde_json::Value>,
     /// The command being run, so a handler's own error can name itself.
     pub command: &'static str,
     pub input: serde_json::Value,
@@ -383,6 +407,7 @@ impl<'conn> CommandCtx<'_, 'conn> {
         }
         CommandCtx {
             tx: self.tx,
+            apply: self.apply,
             command: self.command,
             input,
             principal: self.principal.clone(),
@@ -537,6 +562,7 @@ impl Registry {
             contact_point::definitions,
             container::definitions,
             document::definitions,
+            pdf::definitions,
             document_portable::definitions,
             edge::definitions,
             entity::definitions,
@@ -544,14 +570,23 @@ impl Registry {
             event_portable::definitions,
             flag::definitions,
             follow::definitions,
+            health_log::definitions,
             health_portable::definitions,
             history::definitions,
+            medicine::definitions,
+            cycle::definitions,
+            water::definitions,
+            food::definitions,
             measurement::definitions,
             locker::definitions,
+            goal::definitions,
+            loan::definitions,
             money::definitions,
+            money_repeat::definitions,
             note::definitions,
             mention::definitions,
             person::definitions,
+            birthday::definitions,
             reading::definitions,
             person_date::definitions,
             photo::definitions,
@@ -562,6 +597,8 @@ impl Registry {
             tag::definitions,
             thread::definitions,
             task::definitions,
+            task_filter::definitions,
+            widget::definitions,
             task_portable::definitions,
             task_section::definitions,
             touch::definitions,
@@ -665,36 +702,39 @@ pub struct Command {
 const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "account.add",
     "category.add",
-    "container.create",
+    "container.add",
+    "cycle_day.add",
     "document.add",
-    "document.create_text",
-    "event.propose",
-    "note.create",
+    "event.add",
+    "goal.add",
+    "widget.add",
+    "food_entry.add",
+    "measurement.add",
+    "medicine.add",
+    "locker.add_item",
+    "note.add",
     "person.add",
     "photo.add",
     "place.add",
-    "reading.add",
     "rule.add",
     "task.add",
-    "touch.log",
+    "touch.add",
     "txn.add",
-    "workout.log",
+    "txn.add_repeat",
+    "txn.transfer",
+    "water.add",
+    "workout.add",
 ];
 
 fn caller_minted_id_refusal(command: &str, input: &serde_json::Value) -> Option<String> {
-    let field = if command == "locker.add_item" {
-        Some("item_id")
-    } else if (command == "person.save"
-        && input.get("create") == Some(&serde_json::Value::Bool(true)))
-        || CALLER_MINTED_ID_COMMANDS.contains(&command)
+    if !(CALLER_MINTED_ID_COMMANDS.contains(&command)
+        || command == "person.save" && input.get("create")?.as_bool()?)
     {
-        Some("id")
-    } else {
-        None
-    }?;
-    let id = input.get(field)?.as_str()?;
+        return None;
+    }
+    let id = input.get("id")?.as_str()?;
     (!crate::model::is_minted_id(id))
-        .then(|| format!("`{field}` must be a lowercase UUIDv7 minted by this phone."))
+        .then(|| "`id` must be a lowercase UUIDv7 minted by this phone.".to_owned())
 }
 
 impl Command {
@@ -714,7 +754,7 @@ impl Command {
     #[must_use]
     pub fn teaching_starter_note(input: serde_json::Value) -> Self {
         Self {
-            name: "note.create".to_owned(),
+            name: "note.add".to_owned(),
             input,
             quiet: false,
             actor: crate::history::Actor::Member,
@@ -813,6 +853,19 @@ impl Vault {
         command: &Command,
         keyed: Option<&action_key::KeyMark<'_>>,
     ) -> Result<CommandOutcome> {
+        self.execute_keyed_if(registry, principal, command, keyed, |_, asked| {
+            Some(asked.to_owned())
+        })
+    }
+
+    pub fn execute_keyed_if(
+        &self,
+        registry: &Registry,
+        principal: &Principal,
+        command: &Command,
+        keyed: Option<&action_key::KeyMark<'_>>,
+        receipt: fn(&serde_json::Value, &str) -> Option<String>,
+    ) -> Result<CommandOutcome> {
         // Gate 3, first in the code because it is what the rest is about: the
         // LIVE definition.
         let entry = registry
@@ -875,8 +928,19 @@ impl Vault {
             }
 
             let now_ms = crate::clock::parse_iso_ms(&at).unwrap_or_else(|| self.clock().now_ms());
+            let apply = |name: &'static str, input| {
+                let mut part = Command::new(name, input).as_actor(command.actor.clone());
+                part.quiet = command.quiet;
+                let outcome = self.execute(registry, principal, &part)?;
+                tx.set_producer(&command.name);
+                if let Some(sentence) = outcome.reason {
+                    return Err(VaultError::Refused { sentence });
+                }
+                Ok(outcome.output)
+            };
             let ctx = CommandCtx {
                 tx,
+                apply: &apply,
                 command: definition.name,
                 input: command.input.clone(),
                 principal: principal.clone(),
@@ -924,8 +988,17 @@ impl Vault {
             }
 
             // Gate 7.
-            if let Some(mark) = keyed {
-                action_key::remember(connection, mark, self.clock())?;
+            if let Some(mark) = keyed
+                && let Some(asked) = receipt(&output, mark.asked)
+            {
+                action_key::remember(
+                    connection,
+                    &action_key::KeyMark {
+                        asked: &asked,
+                        ..*mark
+                    },
+                    self.clock(),
+                )?;
             }
             Ok(Ran {
                 refusal: None,

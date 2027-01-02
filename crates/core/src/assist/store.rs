@@ -9,11 +9,11 @@ use std::io::Cursor;
 
 use base64::Engine as _;
 use centraid_api_proto::core_v1 as wire;
-use centraid_assist::result::Card;
 use centraid_assist::state::{RecentTurn, SessionState, TurnContextCheckpoint};
 use centraid_vault::commands::CommandStatus;
 
 use super::attach::{ImageData, ResolvedAttachments};
+use super::reply::{Item, Reply};
 use crate::handle::HandleState as Handle;
 
 /// Long edge of a stored camera-roll thumbnail in pixels.
@@ -36,9 +36,9 @@ pub struct Said {
     pub text: String,
     pub refusal: Option<&'static str>,
     pub notice: Option<&'static str>,
-    pub cards: Vec<Card>,
-    /// The apps the answer read, in the order it read them.
-    pub apps: Vec<String>,
+    /// What kind of answer it is; the model's words and a change's have none to say again.
+    pub reply: Option<Reply>,
+    pub items: Vec<Item>,
 }
 
 /// Thread identity returned after a turn is saved.
@@ -56,7 +56,6 @@ pub struct Turned<'a> {
     pub thread: Option<&'a str>,
     /// The turn asks the last question again: it is saved as a new version of it.
     pub revise_last: bool,
-    pub append_to: Option<i64>,
     pub scope: Option<&'a str>,
     pub question: &'a str,
     pub attachments: &'a [AttachmentRef],
@@ -192,21 +191,27 @@ fn stored_code(qualifier: &str) -> Option<String> {
     closed.then(|| qualifier.to_owned())
 }
 
-fn card_json(card: &Card) -> serde_json::Value {
-    let mut out = serde_json::json!({ "entity_id": card.id });
-    if let Some(code) = stored_code(&card.qualifier) {
+fn card_json(item: &Item) -> serde_json::Value {
+    let mut out = serde_json::json!({ "entity_id": item.id });
+    if let Some(code) = stored_code(&item.qualifier) {
         out["qualifier"] = serde_json::json!(code);
     }
     out
+}
+
+pub(super) fn is_entity_backed_item(item: &Item) -> bool {
+    !matches!(item.kind.as_str(), "measurement" | "budget" | "rule")
 }
 
 fn command_input(turned: &Turned<'_>, thread: Option<&str>) -> serde_json::Value {
     let mut answer = serde_json::json!({
         "outcome": turned.said.outcome,
         "text": turned.said.text,
-        "cards": turned.said.cards.iter().map(card_json).collect::<Vec<_>>(),
-        "apps": turned.said.apps,
+        "cards": turned.said.items.iter().filter(|item| is_entity_backed_item(item)).map(card_json).collect::<Vec<_>>(),
     });
+    if let Some(reply) = &turned.said.reply {
+        answer["reply"] = serde_json::to_value(reply).unwrap_or_default();
+    }
     if let Some(word) = turned.said.refusal {
         answer["refusal"] = serde_json::json!(word);
     }
@@ -220,9 +225,6 @@ fn command_input(turned: &Turned<'_>, thread: Option<&str>) -> serde_json::Value
     let mut input = serde_json::json!({ "turn": { "question": question, "answer": answer } });
     if let Some(thread) = thread {
         input["thread_id"] = serde_json::json!(thread);
-        if let Some(ordinal) = turned.append_to {
-            input["append_to"] = ordinal.into();
-        }
         if turned.revise_last {
             input["revise_last"] = true.into();
         }
@@ -295,9 +297,6 @@ fn run_save(
 pub fn save(handle: &Handle, turned: &Turned<'_>) -> Option<Saved> {
     if let Some(saved) = run_save(handle, turned, turned.thread, turned.key) {
         return Some(saved);
-    }
-    if turned.append_to.is_some() {
-        return None;
     }
     turned.thread.and_then(|thread| {
         if handle
@@ -471,7 +470,6 @@ mod tests {
                 key: "test-checkpoint-save-1",
                 thread: None,
                 revise_last: false,
-                append_to: None,
                 scope: Some("reminders"),
                 question: "What is due?",
                 attachments: &[],
@@ -506,6 +504,51 @@ mod tests {
         assert!(
             reopened.state.pending_proposal.is_none(),
             "pending proposals are memory-only and never restored on reopen"
+        );
+    }
+
+    #[test]
+    fn non_entity_cards_do_not_persist_as_deleted_tombstones_on_reopen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        let said = Said {
+            outcome: "answered",
+            text: "Found 1 daily figure: Sleep (7 hr 15 min, today).".to_owned(),
+            items: vec![Item {
+                kind: "measurement".to_owned(),
+                id: "2026-12-20:sleep_min".to_owned(),
+                qualifier: String::new(),
+            }],
+            ..Said::default()
+        };
+        let saved = save(
+            &handle,
+            &Turned {
+                key: "test-non-entity-cards-1",
+                thread: None,
+                revise_last: false,
+                scope: Some("health"),
+                question: "How much did I sleep?",
+                attachments: &[],
+                said: &said,
+                checkpoint: None,
+            },
+        )
+        .expect("turn saves");
+
+        let stored = handle
+            .with_vault(|vault| Ok(vault.chat_thread(&saved.thread_id)?))
+            .unwrap()
+            .expect("thread exists");
+        assert!(
+            stored.messages[1].cards.is_empty(),
+            "{:?}",
+            stored.messages[1].cards
         );
     }
 }

@@ -1,6 +1,7 @@
 //! Result cards, quick-tap chips, and guide deep-links returned by a turn.
 
-/// How many cards one answer page shows before a `[Show more]` chip paginates `@s*`.
+use crate::state::WorkingSet;
+
 pub const CARD_CAP: usize = 6;
 
 /// A reference to one real row, with just enough words to name it.
@@ -13,7 +14,6 @@ pub struct Card {
     pub title: String,
     pub subtitle: String,
     pub meta: String,
-    /// What an answer says after the title, in a member's words; never shown to the model.
     pub said: String,
 }
 
@@ -44,12 +44,6 @@ impl Card {
     }
 
     #[must_use]
-    pub fn said(mut self, said: impl Into<String>) -> Self {
-        self.said = said.into();
-        self
-    }
-
-    #[must_use]
     pub fn meta(mut self, meta: impl Into<String>) -> Self {
         self.meta = meta.into();
         self
@@ -60,23 +54,48 @@ impl Card {
         self.qualifier = qualifier.into();
         self
     }
+
+    #[must_use]
+    pub fn said(mut self, said: impl Into<String>) -> Self {
+        self.said = said.into();
+        self
+    }
 }
 
 /// Kind of quick-tap chip rendered beside an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChipKind {
     ResolveSlot,
-    ShowMore,
     OpenRoute,
 }
 
-/// One 0-ms quick-tap chip (`Proposal` slot fill, `[Show more]` cursor, or route jump).
+/// One 0-ms quick-tap chip (`Proposal` slot fill or route jump).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chip {
     pub id: String,
     pub label: String,
     pub kind: ChipKind,
     pub payload: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ran {
+    Told,
+    Talked {
+        attached: bool,
+    },
+    Read {
+        set: Box<WorkingSet>,
+        reduced: Option<Reduced>,
+        /// The name the member used, when it fits two or more items.
+        shared_name: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reduced {
+    pub op: String,
+    pub field: String,
 }
 
 /// Deep-link guide card (e.g. `open("locker.wall")`).

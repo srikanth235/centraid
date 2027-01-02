@@ -49,7 +49,7 @@ fn world() -> World {
         .collect();
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon plans", "body": "Rooftops first", "format": "plain" }),
         "note",
     );
@@ -74,14 +74,14 @@ fn world() -> World {
     let txn = made(
         &handle,
         "txn.add",
-        json!({ "account_id": account, "title": "Trattoria Roma", "posted_on": "2026-11-20", "amount_minor": -2400 }),
+        json!({ "account_id": account, "title": "Trattoria Roma", "posted_on": "2026-11-20", "amount": "24.00", "flow": "out"}),
         "txn",
     );
     let secret = "018f0000-0000-7000-8000-000000000001";
     command(
         &handle,
         "locker.add_item",
-        json!({ "item_id": secret, "title": "Hotel login", "type": "login" }),
+        json!({ "id": secret, "title": "Hotel login", "type": "login" }),
         "locker",
     );
     let mut worn: Vec<&str> = photos.iter().map(String::as_str).collect();
@@ -185,7 +185,7 @@ fn a_tag_is_renamed_merged_and_removed_from_its_page() {
 
     let extra = made(
         &world.handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Pack", "body": "Socks", "format": "plain" }),
         "extra",
     );
@@ -234,7 +234,7 @@ fn a_tag_on_more_items_than_one_command_takes_is_removed_with_one_undo() {
         .map(|n| {
             made(
                 &handle,
-                "note.create",
+                "note.add",
                 json!({ "title": format!("Note {n}"), "body": "x", "format": "plain" }),
                 &format!("n{n}"),
             )
@@ -264,4 +264,54 @@ fn a_tag_on_more_items_than_one_command_takes_is_removed_with_one_undo() {
     let again = tag_named(&handle, "wide").expect("the tag is back");
     let page = rendered(&open(&handle, &format!("notes/tag/{again}")));
     assert!(page.contains(&format!("{total} items in 1 app")), "{page}");
+}
+
+#[test]
+fn a_chip_in_the_note_editor_names_the_note_that_back_reopens() {
+    let world = world();
+    let note = format!("notes/note/{}", world.note);
+    open(&world.handle, "notes");
+    let editor = push(&world.handle, &note);
+    let tag = last(send(
+        &world.handle,
+        &editor,
+        tap(&format!("tag-field/{}", world.tag)),
+    ));
+    let back = tag
+        .room
+        .as_ref()
+        .unwrap()
+        .header
+        .as_ref()
+        .unwrap()
+        .back
+        .as_ref()
+        .unwrap();
+    assert_eq!(back.label, "Lisbon plans");
+    let returned = last(send(&world.handle, &tag, tap(&back.selector_id)));
+    assert_eq!(returned.instance, editor.instance);
+    assert_eq!(returned.room.unwrap().key, note);
+}
+
+#[test]
+fn a_chip_under_a_reminder_title_returns_to_that_reminder() {
+    let world = world();
+    let task = format!("reminders/task/{}", world.task);
+    open(&world.handle, &format!("notes/tag/{}", world.tag));
+    let page = push(&world.handle, &task);
+    let tag = last(send(
+        &world.handle,
+        &page,
+        tap(&format!("tag-field/{}", world.tag)),
+    ));
+    let back = tag
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .and_then(|header| header.back.as_ref())
+        .expect("back to the task");
+    assert_eq!(back.label, "Buy a plug adapter");
+    let returned = last(send(&world.handle, &tag, tap(&back.selector_id)));
+    assert_eq!(page.instance, returned.instance);
+    assert_eq!(returned.room.expect("task").key, task);
 }

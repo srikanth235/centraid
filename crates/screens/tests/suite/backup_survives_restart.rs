@@ -266,7 +266,7 @@ fn a_paired_phone_is_still_paired_and_still_backs_up_after_the_process_dies() {
 
     // AND A SECOND BACKUP GOES THROUGH: something new to send, acknowledged by the gateway.
     core.command(
-        "note.create",
+        "note.add",
         &serde_json::json!({"title": "After the restart", "body": "Still backed up."}),
         "after-the-restart",
     )
@@ -374,7 +374,7 @@ fn work_queued_before_the_process_dies_is_still_queued_and_goes_out_after_the_re
 
     // A note is written and the process dies before any backup carried it.
     core.command(
-        "note.create",
+        "note.add",
         &serde_json::json!({"title": "Queued", "body": "Written before the process died."}),
         "queued-before-the-restart",
     )

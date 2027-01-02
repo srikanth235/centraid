@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use super::door::Door;
 use super::screen::{Event, Input, Outcome};
+use super::selector::Handler;
 use crate::effect_reason;
 use crate::strings::{Locale, shared};
 
@@ -11,6 +12,10 @@ const OWNER: &str = "room-export:owner:";
 const SAVE: &str = "room-export:save:";
 const SHARE: &str = "room-share:done:";
 const CLIPBOARD: &str = "room-clipboard:done:";
+const COPY: &str = "room-copy:";
+const OPENED: &str = "room-open:done";
+/// Before a web address: the tap opens it in the phone's own app.
+pub const OPEN: &str = "room-open:address:";
 
 pub fn cleanup_pending(door: &dyn Door, tag: &str) {
     if let Some(payload) = tag.strip_prefix(SAVE)
@@ -38,7 +43,7 @@ pub fn share(title: &str, noun: &str, text: Option<&str>, done_words: &str) -> O
     share_items(vec![item], title, done_words, &[], false)
 }
 
-fn share_items(
+pub(super) fn share_items(
     mut items: Vec<wire::ShellShareItem>,
     subject: &str,
     done_words: &str,
@@ -122,6 +127,12 @@ pub fn copy(text: &str, done_words: &str) -> Outcome {
     )
 }
 
+/// A tap that copies `text` and then says `done_words`.
+#[must_use]
+pub fn copies(text: &str, done_words: &str) -> Handler {
+    Handler::Tag(format!("{COPY}{done_words}\n{text}"))
+}
+
 pub fn download_original(e: &mut Event<'_>, blob: &str) -> Outcome {
     fetch_original(e, blob).unwrap_or_else(|sentence| Outcome::refuse(&sentence))
 }
@@ -139,6 +150,26 @@ pub fn ask(command: &str, input: Value, reason: &str) -> Outcome {
 }
 
 pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
+    if let Some((done_words, text)) = tag
+        .strip_prefix(COPY)
+        .and_then(|asked| asked.split_once('\n'))
+    {
+        return Some(copy(text, done_words));
+    }
+    if let Some(url) = tag.strip_prefix(OPEN) {
+        return Some(Outcome::effect(
+            OPENED,
+            wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl {
+                url: url.to_owned(),
+            }),
+        ));
+    }
+    if tag == OPENED {
+        return Some(match effect_outcome(input) {
+            Some(wire::shell_effect_result::Outcome::Done(_)) => Outcome::default(),
+            _ => Outcome::refuse(&crate::strings::notes::link_failed(EN)),
+        });
+    }
     if let Some(done_words) = tag.strip_prefix(CLIPBOARD) {
         return Some(match effect_outcome(input) {
             Some(wire::shell_effect_result::Outcome::Done(_)) => Outcome::say(done_words),
@@ -332,7 +363,10 @@ pub fn fetch_original(e: &mut Event<'_>, blob: &str) -> Result<Outcome, String> 
         .door
         .call(&wire::Request {
             kind: Some(wire::request::Kind::FetchOriginal(
-                wire::FetchOriginalRequest { content_hash },
+                wire::FetchOriginalRequest {
+                    content_hash,
+                    paint_marks: false,
+                },
             )),
         })
         .map_err(|_| shared::original_unavailable(EN))?;
@@ -352,7 +386,7 @@ pub fn fetch_original(e: &mut Event<'_>, blob: &str) -> Result<Outcome, String> 
     }
 }
 
-fn decode_hash(hex: &str) -> Option<Vec<u8>> {
+pub(super) fn decode_hash(hex: &str) -> Option<Vec<u8>> {
     if hex.len() != 64 {
         return None;
     }

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Save a new login</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div style="height: 844px; box-sizing: border-box; padding: 96px 28px 0; background: var(--surface-card);"><div data-keep style="width: 56px; height: 56px; border-radius: 16px; background: #1F5C7A; color: #FFFFFF; font-size: 26px; font-weight: 700; display: flex; align-items: center; justify-content: center;">H</div><div style="font-size: 26px; font-weight: 600; margin-top: 16px;">Harbour Rail</div><p style="margin: 4px 0 6px; font-size: 15px; color: var(--text-meta);">Sign in to see your tickets</p><div style="margin-top: 14px; min-height: 52px; box-sizing: border-box; padding: 6px 14px; border-radius: 12px; border: 1px solid var(--stroke-strong);"><div style="font-size: 12px; color: var(--text-meta);">Email</div><div style="font-size: 16px; min-height: 20px;">alex@example.com</div></div><div style="margin-top: 14px; min-height: 52px; box-sizing: border-box; padding: 6px 14px; border-radius: 12px; border: 1px solid var(--stroke-strong);"><div style="font-size: 12px; color: var(--text-meta);">Password</div><div style="font-size: 16px; min-height: 20px;">••••••••••••••</div></div><div style="margin-top: 16px; min-height: 50px; border-radius: 12px; background: var(--surface-fill); display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600;">Sign in</div></div>
+<div aria-hidden="true" style="position: absolute; left: 0; right: 0; top: 0; bottom: 0; background: var(--scrim-soft);"></div>
+<div role="dialog" style="position: absolute; left: 8px; right: 8px; bottom: 8px; min-height: 330px; box-sizing: border-box; border-radius: 32px; background: var(--surface-page); padding: 20px 16px 24px;"><div style="display: flex; align-items: center; gap: 12px;"><span aria-hidden="true" style="flex: none; width: 40px; height: 40px; border-radius: 10px; background: var(--app-locker-fill); display: inline-flex; align-items: center; justify-content: center;"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 018 0v3"></path></svg></span><div style="font-size: 20px; font-weight: 600;">Save this login in Locker?</div></div><div style="margin: 16px 0px 0; background: var(--surface-card); border-radius: 16px; overflow: hidden;"><div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; font-weight: 600;">Harbour Rail</span><span style="display: block; margin-top: 1px; font-size: 13px; line-height: 1.35; color: var(--text-meta);">harbour-rail.example</span></span></div></div>
+<div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">Username</span></span><span style="font-size: 16px; text-align: end; font-weight: 600;">alex@example.com</span></div></div>
+<div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">Password</span></span><span style="font-size: 16px; text-align: end; color: var(--text-meta);">••••••••••••••</span><button aria-label="Show password" style="width: 44px; height: 44px; border: none; background: none; padding: 0; flex-shrink: 0; display: flex; align-items: center; justify-content: center; margin: -4px -10px -4px 0;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></button></div></div>
+<button style="display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% - 0px); box-sizing: border-box; min-height: 50px; margin: 16px 0px 0; border-radius: 25px; font-size: 16px; font-weight: 600; text-decoration: none; border: none; background: var(--accent); color: var(--on-accent);">Save</button>
+<button style="display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% - 0px); box-sizing: border-box; min-height: 50px; margin: 8px 0px 0; border-radius: 25px; font-size: 16px; font-weight: 600; text-decoration: none; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink);">Not now</button>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 //! span, its place, its figures and its own `notes`, and whose kind of workout (`type_id`) is a
 //! `workout_kind` concept. The people it was done with are `with` edges.
 //!
-//! A member logs one by hand (`workout.log`) and changes it (`workout.edit`); the trash, a star,
+//! A member logs one by hand (`workout.add`) and changes it (`workout.edit`); the trash, a star,
 //! a tag and a rename of the shared kind are the shared verbs. A workout the health store follows
 //! is the same row with a `source`: **`workout.edit` does not refuse it** (L6, A12). The follower's
 //! three-way merge ([`crate::commands::follow`]) keeps the figure the member set and shows the
@@ -200,7 +200,7 @@ fn place_refusal(connection: &rusqlite::Connection, place: &str) -> Result<Optio
 
 /// A sentence when the people a workout is `with` are not live people.
 fn with_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let Some(people) = ctx.input.get("with").and_then(Json::as_array) else {
+    let Some(people) = ctx.input.get("people").and_then(Json::as_array) else {
         return Ok(None);
     };
     if people.len() > MAX_WITH {
@@ -230,7 +230,7 @@ fn notes_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
         .then(|| "Those notes are too long. Shorten them and try again.".to_owned())
 }
 
-fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     let starts = match instant(connection, ctx.required_str("starts")?)? {
         Ok(starts) => starts,
@@ -257,10 +257,9 @@ fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 }
 
 #[derive(serde::Deserialize)]
-struct LogWorkoutInput {
+struct AddWorkoutInput {
     id: Option<String>,
-    #[serde(rename = "type")]
-    workout_type: Option<String>,
+    kind: Option<String>,
     title: Option<String>,
     starts: String,
     ends: Option<String>,
@@ -268,7 +267,8 @@ struct LogWorkoutInput {
     place_id: Option<String>,
     notes: Option<String>,
     #[serde(default)]
-    with: Vec<String>,
+    people: Vec<String>,
+    exercises: Option<Vec<super::gym::Exercise>>,
     recorded_by: Option<String>,
     #[serde(default, deserialize_with = "whole")]
     moving_s: Option<i64>,
@@ -299,10 +299,14 @@ fn set_with(ctx: &CommandCtx<'_, '_>, id: &str, people: &[String]) -> Result<()>
     Ok(())
 }
 
-fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
-    let input: LogWorkoutInput = ctx.parse_input()?;
+fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let input: AddWorkoutInput = ctx.parse_input()?;
     let connection = ctx.connection();
-    let word = input.workout_type.as_deref().unwrap_or("workout");
+    let word = if input.exercises.is_some() {
+        "Strength"
+    } else {
+        input.kind.as_deref().unwrap_or("workout")
+    };
     let kind = ensure_concept(ctx, Kind::WorkoutKind, word)?;
     let kind_bytes = crate::id::parse_id_bytes(&kind)?;
     let named: String = connection.query_row(
@@ -365,7 +369,11 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 .filter(|notes| !notes.trim().is_empty()),
         ],
     )?;
-    set_with(ctx, &id, &input.with)?;
+    set_with(ctx, &id, &input.people)?;
+    if let Some(exercises) = &input.exercises {
+        super::gym::save(ctx, &id, exercises)?;
+        return super::health_log::saved(ctx, &id);
+    }
     Ok(serde_json::json!({ "id": id, "workout_id": id }))
 }
 
@@ -435,8 +443,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 #[derive(serde::Deserialize)]
 struct EditWorkoutInput {
     id: String,
-    #[serde(rename = "type")]
-    workout_type: Option<String>,
+    kind: Option<String>,
     title: Option<String>,
     starts: Option<String>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
@@ -447,7 +454,8 @@ struct EditWorkoutInput {
     place_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     notes: Option<Option<String>>,
-    with: Option<Vec<String>>,
+    people: Option<Vec<String>>,
+    exercises: Option<Vec<super::gym::Exercise>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     recorded_by: Option<Option<String>>,
     #[serde(default, deserialize_with = "whole_patch")]
@@ -470,7 +478,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         entity::rename(ctx, &input.id, title)?;
     }
     let mut sets: Vec<(&str, Sql)> = Vec::new();
-    if let Some(word) = input.workout_type.as_deref() {
+    if let Some(word) = input.kind.as_deref() {
         let kind = ensure_concept(ctx, Kind::WorkoutKind, word)?;
         sets.push((
             "type_id",
@@ -576,8 +584,11 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             rusqlite::params_from_iter(values),
         )?;
     }
-    if let Some(people) = &input.with {
+    if let Some(people) = &input.people {
         set_with(ctx, &input.id, people)?;
+    }
+    if let Some(exercises) = &input.exercises {
+        super::gym::save(ctx, &input.id, exercises)?;
     }
     ctx.touch(&input.id)?;
     require(connection, &input.id)?;
@@ -798,10 +809,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
         predicate: "workout_kind_is_new_and_named",
         check: pre_new_kind,
     }];
-    const LOG: &[CommandCondition] = &[CommandCondition {
-        predicate: "a_workout_starts_on_a_day_and_does_not_end_before_in_a_place_with_people",
-        check: pre_log,
-    }];
+    const ADD: &[CommandCondition] = &[
+        super::gym::VALID,
+        CommandCondition {
+            predicate: "a_workout_starts_on_a_day_and_does_not_end_before_in_a_place_with_people",
+            check: pre_add,
+        },
+    ];
     const EDIT: &[CommandCondition] = &[
         STALE_GUARD[0],
         STALE_GUARD[1],
@@ -809,19 +823,30 @@ pub fn definitions() -> Vec<CommandDefinition> {
             predicate: "a_live_workout_that_does_not_end_before_it_starts",
             check: pre_edit,
         },
+        super::gym::VALID,
     ];
     vec![
         CommandDefinition::plain(
-            "workout.log",
+            "workout.add",
             "workout",
             concat!(
                 r#"{
               "type": "object",
               "required": ["starts"],
+              "if": {"required":["exercises"]},
+              "then": {
+                "required": ["id"],
+                "propertyNames": {"enum":["id","starts","ends","title","offset_min","exercises"]},
+                "properties": {
+                  "offset_min": {"type":"integer"},
+                  "starts": {"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,3})?)?Z$"},
+                  "ends": {"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,3})?)?Z$"}
+                }
+              },
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
-                "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+                "kind": { "type": "string", "minLength": 1, "maxLength": 40 },
                 "title": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "starts": { "type": "string", "minLength": 1 },
                 "ends": { "type": "string", "minLength": 1 },
@@ -830,8 +855,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "notes": { "type": "string" },
                 "#,
                 crate::commands::mention::pins_property!(),
+                ",",
+                super::gym::exercises_property!(),
                 r#",
-                "with": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 50 },
+                "people": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 50 },
                 "recorded_by": { "type": "string", "minLength": 1 },
                 "moving_s": { "type": "integer", "minimum": 1 },
                 "distance_m": { "type": "number", "minimum": 0 },
@@ -842,8 +869,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             }"#
             ),
             Idempotency::Once,
-            LOG,
-            log,
+            ADD,
+            add,
         ),
         CommandDefinition::plain(
             "workout.edit",
@@ -852,10 +879,16 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 r#"{
               "type": "object",
               "required": ["id"],
+              "if": {"required":["exercises"]},
+              "then": {
+                "required": ["expected_rev"],
+                "propertyNames": {"enum":["id","expected_rev","ends","exercises"]},
+                "properties": {"ends": {"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,3})?)?Z$"}}
+              },
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
-                "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+                "kind": { "type": "string", "minLength": 1, "maxLength": 40 },
                 "title": { "type": "string", "maxLength": 200 },
                 "starts": { "type": "string", "minLength": 1 },
                 "ends": { "type": ["string", "null"], "minLength": 1 },
@@ -864,8 +897,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "notes": { "type": ["string", "null"] },
                 "#,
                 crate::commands::mention::pins_property!(),
+                ",",
+                super::gym::exercises_property!(),
                 r#",
-                "with": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 50 },
+                "people": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 50 },
                 "recorded_by": { "type": ["string", "null"] },
                 "moving_s": { "type": ["integer", "null"], "minimum": 1 },
                 "distance_m": { "type": ["number", "null"], "minimum": 0 },
@@ -900,17 +935,17 @@ pub fn definitions() -> Vec<CommandDefinition> {
 
 #[cfg(test)]
 mod whole_number_tests {
-    use super::{EditWorkoutInput, LogWorkoutInput};
+    use super::{AddWorkoutInput, EditWorkoutInput};
     use serde_json::json;
 
     #[test]
     fn whole_measures_read_integers_and_integer_valued_floats_alike() {
         for heart in [json!(142), json!(142.0)] {
-            let log: LogWorkoutInput = serde_json::from_value(
+            let add: AddWorkoutInput = serde_json::from_value(
                 json!({ "starts": "2026-03-04", "moving_s": 1800.0, "heart_bpm": heart }),
             )
-            .expect("log input");
-            assert_eq!((log.moving_s, log.heart_bpm), (Some(1800), Some(142)));
+            .expect("add input");
+            assert_eq!((add.moving_s, add.heart_bpm), (Some(1800), Some(142)));
             let edit: EditWorkoutInput = serde_json::from_value(
                 json!({ "id": "w", "moving_s": 1800.0, "heart_bpm": heart }),
             )

@@ -274,10 +274,11 @@ fn write_day(writer: &mut Writer, exdates: &[(String, String)], day: &Day<'_>) {
         writer.line("BEGIN:VALARM");
         writer.line("ACTION:DISPLAY");
         writer.text("DESCRIPTION", day.title);
-        writer.line(&if minutes == 0 {
-            "TRIGGER:PT0S".to_owned()
-        } else {
-            format!("TRIGGER:-PT{minutes}M")
+        let minutes = crate::alerts::lead_for_file(minutes, day.timing == "all-day");
+        writer.line(&match minutes {
+            0 => "TRIGGER:PT0S".to_owned(),
+            1.. => format!("TRIGGER:-PT{minutes}M"),
+            _ => format!("TRIGGER:PT{}M", -minutes),
         });
         writer.line("END:VALARM");
     }

@@ -236,6 +236,7 @@ const DEPENDENTS: &str = "\
     UNION ALL SELECT id FROM activity WHERE type_id = ?1
     UNION ALL SELECT txn_id FROM txn_split WHERE category_id = ?1
     UNION ALL SELECT id FROM txn WHERE account_id = ?1
+    UNION ALL SELECT account_id FROM money_repeat WHERE to_account_id = ?1
     UNION ALL SELECT event_id FROM event_guest WHERE person_id = ?1
     UNION ALL SELECT from_id FROM edge WHERE to_id = ?1 AND rel IN ('tagged','depicts','with')
     UNION ALL SELECT to_id FROM edge WHERE from_id = ?1 AND rel IN ('contains','attached')
@@ -714,11 +715,12 @@ fn apply_id(connection: &Connection, id: &str, now: i64) -> Result<()> {
 }
 
 fn apply(connection: &Connection, row: &Row, now: i64) -> Result<()> {
-    crate::alerts::sync(connection, row.n, now)?;
     let entries = entries_for(connection, &[row.n])?;
     let Some(entry) = entries.first() else {
-        return forget_all(connection, row.n);
+        forget_all(connection, row.n)?;
+        return crate::alerts::sync(connection, row.n, now);
     };
+    crate::alerts::sync(connection, row.n, now)?;
     geo::sync(connection, row.n, &row.id, entry.kind)?;
     projection::write(connection, entry)?;
     past::sync(connection, row.n, &row.id, entry.kind)

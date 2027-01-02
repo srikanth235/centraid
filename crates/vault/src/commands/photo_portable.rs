@@ -17,7 +17,6 @@
 //! not be read) and `left_out` names the first of them, by the name each would have had; the
 //! archive carries `Left out.txt` naming every one. It writes nothing to the vault.
 
-use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
@@ -27,13 +26,14 @@ use rusqlite::Connection;
 use crate::bytes::BlobStore;
 use crate::commands::document::no_store;
 use crate::commands::document_portable::{
-    LeftOut, NOT_HERE, UNREADABLE, add_left_out, clear, left_out_json, unique,
+    LeftOut, NOT_HERE, UNREADABLE, add_left_out, clear, left_out_json,
 };
 use crate::commands::entity::lookup_live;
 use crate::commands::note_portable::file_stem;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
+use crate::portable::ArchivePaths;
 use crate::portable::zip::ZipWriter;
 
 /// Where the archive goes, or why it cannot.
@@ -241,7 +241,7 @@ fn write_archive(
     let mut zip = ZipWriter::new(BufWriter::new(File::create(target)?));
     let (added, left) = add_photos(&mut zip, blobs, items, "")?;
     add_left_out(&mut zip, &left)?;
-    zip.finish()?;
+    zip.finish_file()?;
     Ok((added, left))
 }
 
@@ -255,7 +255,7 @@ pub fn add_photos<W: Write + Seek>(
     items: Vec<Item>,
     prefix: &str,
 ) -> Result<(u64, Vec<LeftOut>)> {
-    let mut used: BTreeSet<String> = BTreeSet::new();
+    let mut paths = ArchivePaths::default();
     let mut added = 0_u64;
     let mut left: Vec<LeftOut> = Vec::new();
     for item in items {
@@ -267,54 +267,33 @@ pub fn add_photos<W: Write + Seek>(
                 item.blob.chars().take(12).collect::<String>()
             ),
         };
-        let located = blobs.locate(&item.blob);
-        match located {
-            Ok(crate::bytes::Located::Store(path)) => {
-                let Some((file, size)) = File::open(path).ok().and_then(|file| {
-                    let size = file.metadata().ok()?.len();
-                    Some((file, size))
-                }) else {
-                    left.push(LeftOut {
-                        name: format!("{prefix}{name}"),
-                        why: UNREADABLE,
-                    });
-                    continue;
-                };
-                let name = unique(&mut used, format!("{prefix}{name}"));
-                zip.add(&name, size, file)?;
-                added += 1;
-            }
+        let name = paths.file(&format!("{prefix}{name}"));
+        let mut why = UNREADABLE;
+        let included = match blobs.locate(&item.blob) {
+            Ok(crate::bytes::Located::Store(path)) => match File::open(path) {
+                Ok(file) => zip.add_verified_file(&name, item.size, &item.blob, file)?,
+                Err(_) => false,
+            },
             Ok(crate::bytes::Located::OsLibrary(os_ref)) => {
-                if let Some((file, size)) = File::open(&os_ref).ok().and_then(|file| {
-                    let size = file.metadata().ok()?.len();
-                    Some((file, size))
-                }) {
-                    let name = unique(&mut used, format!("{prefix}{name}"));
-                    zip.add(&name, size, file)?;
-                    added += 1;
+                if let Ok(file) = File::open(os_ref) {
+                    zip.add_verified_file(&name, item.size, &item.blob, file)?
                 } else if let Ok(bytes) = blobs.get(&item.blob) {
-                    let name = unique(&mut used, format!("{prefix}{name}"));
-                    zip.add(&name, bytes.len() as u64, bytes.as_slice())?;
-                    added += 1;
+                    zip.add_verified_file(&name, item.size, &item.blob, bytes.as_slice())?
                 } else {
-                    left.push(LeftOut {
-                        name: format!("{prefix}{name}"),
-                        why: "stored in the phone's photo library",
-                    });
+                    why = "stored in the phone's photo library";
+                    false
                 }
             }
             Ok(crate::bytes::Located::Nowhere) => {
-                left.push(LeftOut {
-                    name: format!("{prefix}{name}"),
-                    why: NOT_HERE,
-                });
+                why = NOT_HERE;
+                false
             }
-            Err(_) => {
-                left.push(LeftOut {
-                    name: format!("{prefix}{name}"),
-                    why: UNREADABLE,
-                });
-            }
+            Err(_) => false,
+        };
+        if included {
+            added += 1;
+        } else {
+            left.push(LeftOut { name, why });
         }
     }
     Ok((added, left))

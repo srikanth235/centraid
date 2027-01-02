@@ -17,6 +17,7 @@
 //! started: anything staged since is newer, and staging an identical file
 //! again refreshes the older file's time (`centraid_blobs::ByteStore`).
 
+use std::path::Path;
 use std::time::SystemTime;
 
 use crate::commands::{Command, CommandStatus, Registry};
@@ -24,7 +25,7 @@ use crate::error::{Result, VaultError};
 use crate::file::Vault;
 
 /// What one bounded pass of the trash did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Emptied {
     /// Entities purged, the ones that went with them included.
     pub purged: usize,
@@ -40,6 +41,20 @@ pub struct Emptied {
 
 /// How many blobs one step of the pass collects: about the call budget's order of size.
 const COLLECT_PIECE: usize = 300;
+
+const COLLECTION_PENDING: &str = "collect-pending";
+
+/// A launch may stop between the last purge and the last collection batch. Remember that
+/// work before committing the purge, even if no overdue record will remain to trigger it.
+/// A rollback can leave the empty marker behind. Rechecking references is safe on retry.
+pub(crate) fn defer_collection(vault: &Path) -> Result<()> {
+    let pending = vault.with_added_extension(COLLECTION_PENDING);
+    if !pending.try_exists()? {
+        std::fs::File::create_new(&pending)?.sync_all()?;
+        crate::file::sync_directory(&pending)?;
+    }
+    Ok(())
+}
 
 /// What one bounded sweep of the byte store did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,18 +111,13 @@ impl Vault {
         after: Option<&str>,
     ) -> Result<Emptied> {
         let owner = crate::Principal::owner("launch");
-        let mut purged = 0usize;
         // A CLOCK FAR FROM THE VAULT'S LAST COMMIT PURGES NOTHING and writes nothing (#1191, V19):
         // it would read the whole trash as overdue, and a purge is for ever. The pass resumes on
         // one where the clock is within `CLOCK_BOUND_DAYS` of the last commit.
         if !self.read(|connection| crate::clock::is_credible(connection, self.clock().now_ms()))? {
-            return Ok(Emptied {
-                purged: 0,
-                more: false,
-                collecting: false,
-                next: None,
-            });
+            return Ok(Emptied::default());
         }
+        let pending = self.path().with_added_extension(COLLECTION_PENDING);
         if !collecting {
             // THE COMMON LAUNCH FINDS NOTHING OVERDUE, and then writes nothing: one
             // indexed read (`entity_purge`) instead of a commit.
@@ -120,12 +130,7 @@ impl Vault {
                 )?)
             })?;
             if !due {
-                return Ok(Emptied {
-                    purged: 0,
-                    more: false,
-                    collecting: false,
-                    next: None,
-                });
+                return self.collect_trash_piece(&pending, 0);
             }
             let mut input = serde_json::json!({
                 "due_only": true,
@@ -138,7 +143,7 @@ impl Vault {
             let outcome =
                 self.execute(registry, &owner, &Command::new("entity.empty_trash", input))?;
             Self::executed(&outcome, "the launch pass of the trash was refused")?;
-            purged = outcome
+            let purged = outcome
                 .output
                 .get("purged")
                 .and_then(serde_json::Value::as_u64)
@@ -154,7 +159,7 @@ impl Vault {
                 .get("next")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
-            if more || purged == 0 {
+            if more {
                 return Ok(Emptied {
                     purged,
                     more,
@@ -162,24 +167,45 @@ impl Vault {
                     next,
                 });
             }
+            return self.collect_trash_piece(&pending, purged);
         }
-        let outcome = self.execute(
-            registry,
-            &owner,
-            &Command::new(
-                "blob.collect",
-                serde_json::json!({ "limit": COLLECT_PIECE }),
-            ),
-        )?;
-        Self::executed(
-            &outcome,
-            "the launch pass could not collect the bytes it released",
-        )?;
-        let more = outcome
-            .output
-            .get("more")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+        self.collect_trash_piece(&pending, 0)
+    }
+
+    fn collect_trash_piece(&self, pending: &Path, purged: usize) -> Result<Emptied> {
+        let before = match std::fs::metadata(pending) {
+            Ok(metadata) => metadata.modified()?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Emptied {
+                    purged,
+                    ..Emptied::default()
+                });
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let more = self
+            .commit(|tx| {
+                tx.set_producer("blob.collect");
+                let released = crate::blob::collect_up_to(tx.connection(), COLLECT_PIECE)?;
+                for hash in &released {
+                    // Importing identical bytes again refreshes their mtime. The file can already
+                    // belong to a new staging whose owner has not been committed yet. Let the next
+                    // launch's file sweep decide if such a staging was abandoned.
+                    if let Some(store) = self.blobs()
+                        && let Ok(Some(path)) = store.path_of(hash)
+                        && std::fs::metadata(path)
+                            .and_then(|m| m.modified())
+                            .is_ok_and(|t| t < before)
+                    {
+                        tx.defer_blob_release(hash);
+                    }
+                }
+                Ok(released.len() >= COLLECT_PIECE)
+            })?
+            .value;
+        if !more {
+            std::fs::remove_file(pending)?;
+        }
         Ok(Emptied {
             purged,
             more,

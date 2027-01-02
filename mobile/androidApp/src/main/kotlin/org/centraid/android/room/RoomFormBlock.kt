@@ -1,6 +1,7 @@
 package org.centraid.android.room
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import centraid.core.v1.RoomMark
 import org.centraid.android.kit.appAccent
 import androidx.compose.material3.MaterialTheme
@@ -11,8 +12,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -28,7 +32,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TimePicker
@@ -37,14 +43,14 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +69,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
@@ -86,6 +94,7 @@ import centraid.core.v1.RoomTone
 import org.centraid.android.kit.rememberLargestText
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.ChoiceStack
+import org.centraid.android.kit.HoldGridText
 import org.centraid.android.kit.IconKey
 import org.centraid.android.kit.InkButton
 import org.centraid.android.kit.KitGeometry
@@ -98,9 +107,11 @@ import org.centraid.android.kit.NoAutofill
 import org.centraid.android.kit.SheetRoom
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.kit.kitCard
 import org.centraid.android.kit.KitSwitch
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.kitBorderedCard
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -111,6 +122,27 @@ internal val LocalChoiceInline = compositionLocalOf<(@Composable () -> Unit)?> {
 
 internal val LocalFlatFields = compositionLocalOf { false }
 private val LocalRowsCard = compositionLocalOf { false }
+
+private typealias FieldFrame = @Composable (Modifier, @Composable () -> Unit) -> Unit
+private val LocalFieldFrame = compositionLocalOf<FieldFrame?> { null }
+
+// A single target owns its row's insets and glyph. The menu still anchors to the inset content.
+@Composable
+internal fun FieldTarget(tap: Modifier, content: @Composable (Modifier) -> Unit) {
+    val frame = LocalFieldFrame.current
+    if (frame == null) content(tap) else frame(tap) { content(Modifier) }
+}
+
+private fun RoomField.hasSingleTarget(): Boolean {
+    if (accessory != null || info_selector_id.isNotEmpty() || inline_with_previous) return false
+    return when {
+        choice != null -> choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU && hint.isEmpty()
+        toggle != null -> toggle!!.disclosure
+        item != null -> item!!.clear_selector_id.isEmpty() && (!item!!.value_at_end || hint.isEmpty())
+        file_ != null -> file_!!.clear_selector_id.isEmpty()
+        else -> false
+    }
+}
 
 /** The row's label is spoken, not drawn: a repeated phone or email wears its kind and its value only. */
 internal val LocalLabelHidden = compositionLocalOf { false }
@@ -138,8 +170,6 @@ internal fun RoomFormBlock(
 ) {
     val capture = form.fields.firstOrNull()?.info_selector_id == "capture/info"
     val cards = form.fields.any { it.icon != null }
-    var notesHeight by remember { mutableIntStateOf(0) }
-    val notesInset = with(LocalDensity.current) { notesHeight.toDp() }
     Column(
         modifier
             .fillMaxWidth()
@@ -168,9 +198,16 @@ internal fun RoomFormBlock(
                     field = field,
                     onTap = onTap,
                     onChange = onChange,
-                    modifier = if (isNotes) Modifier.padding(start = captureWords(), bottom = 12.dp).onSizeChanged { notesHeight = it.height } else Modifier,
-                    bringIntoViewBottomInset = bringIntoViewBottomInset + if (capture && index == 0) notesInset + 8.dp else 0.dp,
+                    modifier = if (isNotes) Modifier.padding(start = captureWords(), bottom = 12.dp) else Modifier,
+                    bringIntoViewBottomInset = if (capture) null else bringIntoViewBottomInset,
                 )
+            }
+        }
+        val framed: @Composable (Int, FieldFrame) -> Unit = { index, frame ->
+            if (form.fields[index].hasSingleTarget() && form.fields.getOrNull(index + 1)?.inline_with_previous != true) {
+                CompositionLocalProvider(LocalFieldFrame provides frame) { shown(index) }
+            } else {
+                frame(Modifier) { shown(index) }
             }
         }
         val lead = if (form.lead == 0) form.fields.size else minOf(form.lead, form.fields.size)
@@ -181,15 +218,17 @@ internal fun RoomFormBlock(
                 if (run.carded) {
                     CompositionLocalProvider(LocalRowsCard provides true) {
                         Column(Modifier.fillMaxWidth().kitCard()) {
-                            run.indices.forEachIndexed { at, index ->
-                                Box(Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)) { shown(index) }
+                            run.indices.forEachField(form) { at, index ->
+                                framed(index) { tap, body ->
+                                    Box(tap.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)) { body() }
+                                }
                                 if (at < run.indices.lastIndex) RoomHairline(startIndent = KitGeometry.CARD_INSET)
                             }
                         }
                     }
                     run.indices.map { form.fields[it] }.filter { it.isAnswered() }.forEach { RoomFieldAnswer(it, onTap) }
                 } else {
-                    run.indices.forEach { shown(it) }
+                    run.indices.forEachField(form) { _, index -> shown(index) }
                 }
             }
         }
@@ -198,18 +237,20 @@ internal fun RoomFormBlock(
         } else {
             iconCards(lines) { form.fields[it].starts_group }.forEach { card ->
                 Column(Modifier.fillMaxWidth().kitCard()) {
-                    card.forEachIndexed { at, index ->
+                    card.forEachField(form) { at, index ->
                         val field = form.fields[index]
                         val inset = if ((field.text != null && !field.text!!.row) || field.moment != null) 10.dp else 2.dp
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = inset),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = if (field.text?.kind == RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH) Alignment.Top else Alignment.CenterVertically,
-                        ) {
-                            field.icon?.let {
-                                RoomMarkView(RoomMark(glyph = it), onTap, size = 32.dp)
+                        framed(index) { tap, body ->
+                            Row(
+                                tap.fillMaxWidth().padding(horizontal = 12.dp, vertical = inset),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = if (field.text?.kind == RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH) Alignment.Top else Alignment.CenterVertically,
+                            ) {
+                                field.icon?.let {
+                                    RoomMarkView(RoomMark(glyph = it), onTap, size = 32.dp)
+                                }
+                                Box(Modifier.weight(1f)) { body() }
                             }
-                            Box(Modifier.weight(1f)) { shown(index) }
                         }
                         if (at < card.lastIndex) RoomHairline(startIndent = if (form.fields[card[at + 1]].icon != null) 56.dp else 12.dp)
                     }
@@ -226,6 +267,14 @@ internal fun RoomFormBlock(
         form.explicit?.takeUnless { LocalSaveInHeader.current }?.let { explicit ->
             RoomExplicitSaveBar(explicit = explicit, onTap = onTap)
         }
+    }
+}
+
+@Composable
+private fun List<Int>.forEachField(form: RoomForm, content: @Composable (Int, Int) -> Unit) {
+    forEachIndexed { at, index ->
+        val selector = form.fields[index].selector_id
+        key(if (selector.isEmpty()) index else selector) { content(at, index) }
     }
 }
 
@@ -257,7 +306,7 @@ internal fun RoomFieldView(
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
-    bringIntoViewBottomInset: Dp = 0.dp,
+    bringIntoViewBottomInset: Dp? = 0.dp,
 ) {
     val accessory = field.accessory
     if (accessory == null || field.isAnswered() || field.secret != null) {
@@ -276,9 +325,7 @@ internal fun RoomFieldView(
                 androidx.compose.foundation.layout.Box(
                     Modifier
                         .heightIn(min = KitGeometry.ROW_MIN)
-                        .clip(CircleShape)
-                        .background(Surface.card)
-                        .border(1.dp, Surface.border, CircleShape)
+                        .kitBorderedCard(CircleShape)
                         .clickable { onTap(accessory.selector_id) }
                         .padding(horizontal = 14.dp)
                         .testTag(accessory.selector_id),
@@ -307,7 +354,7 @@ private fun RoomFieldBody(
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
-    bringIntoViewBottomInset: Dp = 0.dp,
+    bringIntoViewBottomInset: Dp? = 0.dp,
 ) {
     when {
         field.text != null -> RoomTextField(
@@ -328,9 +375,9 @@ private fun RoomFieldBody(
             field = field,
             moment = field.moment!!,
             onChange = onChange,
-            modifier = modifier,
+            modifier = modifier.revealRequestedPicker(field),
         )
-        field.choice != null -> Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        field.choice != null -> Column(modifier.revealRequestedPicker(field), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             RoomChoiceBlock(choice = field.choice!!, onChange = onChange, inForm = true)
             if (field.hint.isNotEmpty()) KitText(field.hint, KitType.Meta, Surface.meta)
         }
@@ -346,6 +393,10 @@ private fun RoomFieldBody(
             onChange = onChange,
             modifier = modifier,
         )
+        field.item?.value_at_end == true -> Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            RoomValueRow(field, field.item!!.display, onTap)
+            if (field.hint.isNotEmpty()) KitText(field.hint, KitType.Meta, Surface.meta)
+        }
         field.item != null -> RoomPickField(
             field,
             display = field.item!!.display,
@@ -362,6 +413,7 @@ private fun RoomFieldBody(
             onTap,
             modifier,
         )
+        field.slider != null -> RoomSliderField(field, field.slider!!, onChange, modifier)
         field.secret != null -> RoomSecretField(
             field = field,
             secret = field.secret!!,
@@ -406,9 +458,7 @@ private fun RoomMoneyField(
                 .then(
                     if (LocalFlatFields.current) Modifier
                     else Modifier
-                        .clip(shape)
-                        .background(Surface.card)
-                        .border(KitGeometry.HAIRLINE, if (field.error.isNotEmpty()) StateColor.Red.text else Surface.border, shape)
+                        .kitBorderedCard(shape, if (field.error.isNotEmpty()) StateColor.Red.text else Surface.border)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
             verticalAlignment = Alignment.CenterVertically,
@@ -444,6 +494,113 @@ private fun RoomMoneyField(
     }
 }
 
+@Composable
+private fun Modifier.revealRequestedPicker(field: RoomField): Modifier {
+    if (!field.focused) return this
+    val reveal = remember(field.selector_id) { BringIntoViewRequester() }
+    val focus = remember(field.selector_id) { FocusRequester() }
+    LaunchedEffect(reveal) {
+        androidx.compose.runtime.withFrameNanos { }
+        focus.requestFocus()
+        reveal.bringIntoView()
+    }
+    return bringIntoViewRequester(reveal).focusRequester(focus)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun rememberDayPresses(day: String?, onPick: (String) -> Unit): DatePickerState {
+    val calendar = rememberDatePickerState(initialSelectedDateMillis = day?.let { dayFormat().parse(it)?.time })
+    LaunchedEffect(day) { calendar.selectedDateMillis = day?.let { dayFormat().parse(it)?.time } }
+    val pick by rememberUpdatedState(onPick)
+    // Intercept the user's day press, including a second press on the selected day.
+    // Observing changes instead would miss a same-day tap and could submit restored state.
+    return remember(calendar) {
+        object : DatePickerState by calendar {
+            override var selectedDateMillis: Long?
+                get() = calendar.selectedDateMillis
+                set(value) {
+                    if (value != null) pick(dayFormat().format(Date(value)))
+                }
+        }
+    }
+}
+
+/** The month needs 360 dp of its own, so a narrower card draws it a little smaller. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OpenMonth(day: String?, modifier: Modifier, onPick: (String) -> Unit) {
+    val picker = rememberDayPresses(day, onPick)
+    HoldGridText {
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            val whole = LocalDensity.current
+            val fits = (maxWidth / 360.dp).coerceAtMost(1f)
+            CompositionLocalProvider(LocalDensity provides Density(whole.density * fits, whole.fontScale)) {
+                AccentPickers {
+                    DatePicker(
+                        state = picker,
+                        title = null,
+                        headline = null,
+                        showModeToggle = false,
+                        colors = DatePickerDefaults.colors(containerColor = Color.Transparent),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A fact moves just the day. The core preserves a timed reminder's wall clock and zone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun RoomFactDayPicker(label: String, moment: RoomMoment, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val day = moment.value_.substringBefore('T').takeIf { it.isNotEmpty() }
+    val picker = rememberDayPresses(day, onPick)
+    AccentPickers {
+        DatePickerDialog(
+            onDismissRequest = onDismiss,
+            confirmButton = {
+                if (moment.clearable && day != null) {
+                    KitLink(
+                        KitWords.REMOVE_DATE,
+                        onClick = { onPick("") },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("remove-date"),
+                    )
+                }
+            },
+        ) {
+            Column {
+                val header = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = KitGeometry.CARD_INSET, vertical = 12.dp)
+                    .semantics(mergeDescendants = true) { heading() }
+                if (rememberLargestText()) {
+                    Column(header) {
+                        KitText(label, KitType.Key, Surface.ink)
+                        KitText(moment.display, KitType.Row, Surface.meta)
+                    }
+                } else {
+                    Row(
+                        header,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        KitText(label, KitType.Key, Surface.ink)
+                        KitText(moment.display, KitType.Row, Surface.meta, Modifier.weight(1f), textAlign = TextAlign.End)
+                    }
+                }
+                DatePicker(
+                    state = picker,
+                    modifier = Modifier.testTag("fact-calendar"),
+                    title = null,
+                    headline = null,
+                    showModeToggle = false,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RoomMomentField(
@@ -458,6 +615,16 @@ private fun RoomMomentField(
     var pickedDay by remember(field.selector_id) { mutableStateOf<String?>(null) }
     val large = LocalDensity.current.fontScale >= 1.5f
 
+    val dayTime = moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME
+    val initial = moment.value_.ifEmpty { moment.suggested_value }
+    val initialDay = initial.take(10).takeIf { it.length == 10 && it[4] == '-' }
+    val initialTime = initial.substringAfter('T')
+    val valueDay = initialDay.takeIf { moment.value_.isNotEmpty() }
+    fun send(value: String) {
+        seq += 1L
+        onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = value))
+    }
+
     @Composable
     fun Keys() {
         FlowRow(
@@ -470,7 +637,9 @@ private fun RoomMomentField(
                     if (moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_TIME) showTime = true else showDate = true
                 }
             }
-            if (moment.day_label.isNotEmpty()) {
+            if (moment.month_open) {
+                KitText(moment.day_label, KitType.Key, Surface.ink)
+            } else if (moment.day_label.isNotEmpty()) {
                 MomentKey(field.label, moment.day_label, Surface.ink, Modifier.testTag("${field.selector_id}-day")) {
                     showDate = true
                 }
@@ -481,7 +650,7 @@ private fun RoomMomentField(
                 }
             }
             if (moment.clearable && moment.value_.isNotEmpty()) {
-                IconKey("X", KitWords.DISMISS, "${field.selector_id}-clear", bordered = false) {
+                IconKey("X", "${field.label}, ${KitWords.REMOVE_DATE}", "${field.selector_id}-clear", bordered = false) {
                     seq += 1L
                     onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = ""))
                 }
@@ -494,12 +663,18 @@ private fun RoomMomentField(
             KitText(field.label, KitType.Row, Surface.ink)
             Keys()
         } else {
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth().heightIn(min = KitGeometry.ROW_MIN),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                KitText(field.label, KitType.Row, Surface.ink, Modifier.weight(1f).padding(end = 12.dp))
+                KitText(field.label, KitType.Row, Surface.ink, Modifier.padding(end = 12.dp))
                 Keys()
+            }
+        }
+        if (moment.month_open) {
+            OpenMonth(valueDay, Modifier.testTag("${field.selector_id}-month")) { day ->
+                send(if (dayTime) "${day}T$initialTime" else day)
             }
         }
         if (field.error.isNotEmpty()) {
@@ -507,16 +682,8 @@ private fun RoomMomentField(
         }
     }
 
-    val dayTime = moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME
-    val valueDay = moment.value_.take(10).takeIf { it.length == 10 && it[4] == '-' }
-    val valueTime = moment.value_.substringAfter('T', moment.value_)
-    fun send(value: String) {
-        seq += 1L
-        onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = value))
-    }
-
     if (showDate) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = valueDay?.let { dayFormat().parse(it)?.time })
+        val state = rememberDatePickerState(initialSelectedDateMillis = initialDay?.let { dayFormat().parse(it)?.time })
         AccentPickers {
         DatePickerDialog(
             onDismissRequest = { showDate = false },
@@ -548,8 +715,8 @@ private fun RoomMomentField(
             showTime = false
         }
         val timeState = rememberTimePickerState(
-            initialHour = valueTime.take(2).toIntOrNull()?.coerceIn(0, 23) ?: 9,
-            initialMinute = valueTime.drop(3).take(2).toIntOrNull()?.coerceIn(0, 59) ?: 0,
+            initialHour = initialTime.take(2).toIntOrNull()?.coerceIn(0, 23) ?: 9,
+            initialMinute = initialTime.drop(3).take(2).toIntOrNull()?.coerceIn(0, 59) ?: 0,
             is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current),
         )
         AccentPickers {
@@ -574,10 +741,11 @@ private fun RoomMomentField(
 
 @Composable
 private fun MomentKey(label: String, words: String, ink: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val press = rememberInsetPress()
     Box(
         modifier
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .clickable(role = Role.Button, onClick = onClick)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .then(press.button(onClick = onClick))
             .semantics(mergeDescendants = true) { contentDescription = "$label, $words" },
         contentAlignment = Alignment.Center,
     ) {
@@ -585,8 +753,7 @@ private fun MomentKey(label: String, words: String, ink: Color, modifier: Modifi
             words,
             KitType.Row,
             ink,
-            Modifier
-                .clip(RoundedCornerShape(10.dp))
+            press.face(RoundedCornerShape(10.dp))
                 .background(Surface.fill)
                 .padding(horizontal = 12.dp, vertical = 7.dp),
         )
@@ -626,19 +793,21 @@ private fun RoomDisclosureField(
     modifier: Modifier = Modifier,
 ) {
     var seq by remember(field.selector_id) { mutableLongStateOf(0L) }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .clickable(role = Role.Button) {
-                seq += 1L
-                onChange(RoomChange(selector_id = field.selector_id, seq = seq, flag = !toggle.on))
-            }
-            .testTag(field.selector_id),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        KitText(field.label, KitType.Row, Surface.ink, Modifier.weight(1f))
-        CentraidIcon(if (toggle.on) "ChevronUp" else "ChevronDown", tint = Surface.meta, size = 16.dp)
+    val tap = Modifier.clickable(role = Role.Button) {
+        seq += 1L
+        onChange(RoomChange(selector_id = field.selector_id, seq = seq, flag = !toggle.on))
+    }.testTag(field.selector_id)
+    FieldTarget(tap) { press ->
+        Row(
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = KitGeometry.ROW_MIN)
+                .then(press),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KitText(field.label, KitType.Row, Surface.ink, Modifier.weight(1f))
+            CentraidIcon(if (toggle.on) "ChevronUp" else "ChevronDown", tint = Surface.meta, size = 16.dp)
+        }
     }
 }
 
@@ -680,6 +849,30 @@ private fun RoomToggleField(
 internal val LABELLED_FIELD_MIN = 54.dp
 private val CARET_WIDTH = 2.dp
 
+/** A setting's row: its label, then its value at the end of the line, or under it when they do not fit. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun RoomValueRow(field: RoomField, value: String, onTap: (String) -> Unit) {
+    val tap = Modifier.clickable(role = Role.Button) { onTap(field.selector_id) }.testTag(field.selector_id)
+    FieldTarget(tap) { press ->
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = KitGeometry.ROW_MIN).then(press),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FlowRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                KitText(field.label, KitType.Row, Surface.ink, Modifier.padding(end = 12.dp))
+                KitText(value, KitType.Row, Surface.meta)
+            }
+            CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
+        }
+    }
+}
+
 @Composable
 private fun RoomPickField(
     field: RoomField,
@@ -704,24 +897,26 @@ private fun RoomPickField(
         return
     }
     val flat = LocalFlatFields.current
-    Row(
-        modifier
-            .fillMaxWidth()
-            .then(if (flat) Modifier else Modifier.kitCard())
-            .heightIn(min = LABELLED_FIELD_MIN)
-            .clickable(role = Role.Button) { onTap(field.selector_id) }
-            .then(if (flat) Modifier else Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp))
-            .testTag(field.selector_id),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (field.label.isNotEmpty()) KitText(field.label, KitType.Meta, Surface.meta)
-            KitText(display.ifEmpty { waiting }, KitType.Row, if (display.isEmpty()) Surface.meta else Surface.ink)
-        }
-        if (clearSelector.isNotEmpty() && display.isNotEmpty()) {
-            IconKey("X", KitWords.DISMISS, clearSelector, bordered = false) { onTap(clearSelector) }
-        } else {
-            CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
+    val tap = Modifier.clickable(role = Role.Button) { onTap(field.selector_id) }.testTag(field.selector_id)
+    FieldTarget(tap) { press ->
+        Row(
+            modifier
+                .fillMaxWidth()
+                .then(if (flat) Modifier else Modifier.kitCard())
+                .heightIn(min = LABELLED_FIELD_MIN)
+                .then(press)
+                .then(if (flat) Modifier else Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (field.label.isNotEmpty()) KitText(field.label, KitType.Meta, Surface.meta)
+                KitText(display.ifEmpty { waiting }, KitType.Row, if (display.isEmpty()) Surface.meta else Surface.ink)
+            }
+            if (clearSelector.isNotEmpty() && display.isNotEmpty()) {
+                IconKey("X", KitWords.DISMISS, clearSelector, bordered = false) { onTap(clearSelector) }
+            } else {
+                CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
+            }
         }
     }
 }
@@ -769,9 +964,7 @@ private fun RoomSecretField(
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
     val stacked = rememberLargestText()
     val boxed = Modifier
-        .clip(shape)
-        .background(Surface.card)
-        .border(KitGeometry.HAIRLINE, Surface.border, shape)
+        .kitBorderedCard(shape)
         .padding(horizontal = 12.dp, vertical = 8.dp)
     val value: @Composable (Modifier) -> Unit = { room ->
         Column(room, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -988,14 +1181,15 @@ internal fun RoomAutosave.notSaved(): Boolean = refused ||
     phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT
 
 @Composable
-private fun RoomAutosaveBar(
+internal fun RoomAutosaveBar(
     autosave: RoomAutosave,
     onTap: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val color = if (autosave.notSaved()) StateColor.Red.text else Surface.meta
     if (autosave.label.isEmpty() && autosave.reload_label.isEmpty()) return
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("form-autosave"),
+        modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("form-autosave"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         KitText(autosave.label, KitType.Meta, color, Modifier.weight(1f))
@@ -1004,7 +1198,7 @@ private fun RoomAutosaveBar(
                 label = autosave.reload_label,
                 onClick = { onTap(autosave.reload_selector_id) },
                 dense = true,
-                modifier = Modifier.testTag(autosave.reload_selector_id),
+                modifier = Modifier.heightIn(min = 48.dp).testTag(autosave.reload_selector_id),
             )
         }
     }
@@ -1060,7 +1254,7 @@ internal fun isCardable(field: RoomField): Boolean = when {
     field.text != null -> field.text!!.kind != RoomTextKind.ROOM_TEXT_KIND_SEARCH
     field.choice != null -> field.choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU
     else -> field.money != null || field.moment != null || field.toggle != null ||
-        field.item != null || field.file_ != null || field.secret != null
+        field.item != null || field.file_ != null || field.secret != null || field.slider != null
 }
 
 /** The fields' cards: each one that starts a group opens the next. */

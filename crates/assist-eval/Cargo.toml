@@ -28,15 +28,18 @@ cuda = ["engine", "dep:llama-cpp-2"]
 anyhow.workspace = true
 centraid-assist = { path = "../assist" }
 centraid-assist-llama = { path = "../assist-llama", optional = true }
+centraid-core = { path = "../core" }
+centraid-demo = { path = "../demo" }
 centraid-domain = { path = "../domain" }
+centraid-vault = { path = "../vault" }
 clap.workspace = true
 hex.workspace = true
+jiff.workspace = true
 llama-cpp-2 = { version = "=0.1.161", default-features = false, features = [
   "cuda",
 ], optional = true }
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 
-[dev-dependencies]
-tempfile.workspace = true

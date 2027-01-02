@@ -1,7 +1,9 @@
 //! ALERTS: the index of "what fires next" (#1188, A5; #1214 D2), kept by the index writer.
 //!
-//! THE ONE NOTIFICATION RULE: every alert comes from a `reminder` row with its own id. An event or a
-//! task takes one directly; a person only through a named `person_date`; a Locker item only through
+//! THE ONE NOTIFICATION RULE: every alert comes from a `reminder` row with its own id, from the one
+//! choice that covers every birthday ([`birthdays`]), or from the place a task's own row holds, which
+//! the phone watches for ([`places`]). An event or a
+//! task takes one directly; a person through their cadence or a named `person_date`; a Locker item only through
 //! a named `date` field (`reminder_target` and the composite keys say so, the commands say it in a
 //! sentence). `alert` (the index file, schema `ix`) holds each reminder's NEXT firing:
 //!
@@ -11,10 +13,11 @@
 //!   [`DAY_ALERT_TIME`] local on the day, and the lead is counted BACK from that 09:00. A person's
 //!   date repeats every year (a yearless `--MM-DD` has no origin year, a dated one starts at its
 //!   year); Feb 29 falls on Feb 28 in a year with no leap day. A Locker date fires once;
+//! - a MEDICINE has one reminder per dose time and holds a firing for each of the next doses, so a
+//!   phone nobody opens keeps ringing; a dose already recorded has none ([`medicine`]);
 //! - a repeating event or task holds its NEXT firing ([`advance`] moves it on); a one-day override
-//!   (`occurrence`) and a cancelled day are honoured; a `snooze` row is the one alert of its target
-//!   (an event, a task, a person's date, a Locker date) until its instant has passed (attached to the
-//!   target's smallest lead).
+//!   (`occurrence`) and a cancelled day are honoured; a reminder that is snoozed holds that instant
+//!   until it has passed, and the item's other reminders keep their own.
 //!
 //! The rows are DERIVED DATA, written after the commit from the same queue as search
 //! (`index::after_commit`, the idle pass, `index::rebuild`), by [`sync`], one entity at a time and
@@ -26,6 +29,14 @@
 //! instant text, 'floating' a wall clock `YYYY-MM-DDTHH:MM` compared by the reader with the member's
 //! own now; the vault knows its own zone at most, so a floating row is worked out against that and
 //! the reader leaves [`FLOATING_SLACK_MS`] of room.
+
+pub mod birthdays;
+mod medicine;
+pub mod places;
+mod reconnect;
+pub(crate) use medicine::recorded;
+pub use medicine::{SUPPLY_LEAD, firing_id, named, slot_lead};
+pub use reconnect::contact_due_day;
 
 use std::collections::HashSet;
 
@@ -45,12 +56,21 @@ const DAY_MS: i64 = 86_400_000;
 /// moment ago is the item's. One-off rows age out after this window; resolving an item removes its
 /// reminder rows with it.
 pub const KEEP_PAST_MS: i64 = 2 * DAY_MS;
+/// Ids bound in one statement.
+const BATCH_CHUNK: usize = 250;
 /// How much earlier than its own now a reader asks for floating rows: a phone in another zone than
 /// the vault's. The widest offset between two zones is 26 hours; a day and a half covers it.
 pub const FLOATING_SLACK_MS: i64 = 36 * 60 * MINUTE_MS;
 /// When the alert of a day with no time sounds, on that day, wherever the member is (#1188, NA6).
 pub const DAY_ALERT_TIME: &str = "09:00";
-const DAY_ALERT_MS: i64 = 9 * 60 * MINUTE_MS;
+/// [`DAY_ALERT_TIME`] in minutes after midnight: an all-day event's lead of this many minutes sounds
+/// at midnight, and a lower one later on the day itself.
+pub const DAY_LEAD_MIN: i64 = 9 * 60;
+const DAY_ALERT_MS: i64 = DAY_LEAD_MIN * MINUTE_MS;
+/// The lead of the last minute of the day itself, the lowest an all-day event takes.
+pub const LAST_DAY_LEAD_MIN: i64 = DAY_LEAD_MIN - (24 * 60 - 1);
+/// The most alerts a member puts on one event. An imported event keeps as many as it came with.
+pub const MAX_ALERTS: usize = 10;
 /// How far ahead a repeating item looks for its next firing.
 const HORIZON_MS: i64 = 3 * 366 * DAY_MS;
 /// The most occurrences one look expands.
@@ -68,6 +88,29 @@ pub fn longest_first(mut leads: Vec<i64>) -> Vec<i64> {
     leads.sort_unstable_by(|a, b| b.cmp(a));
     leads.dedup();
     leads
+}
+
+/// The least lead an event takes: an all-day one can alert later on its day than [`DAY_ALERT_TIME`],
+/// and one with a time not after it starts.
+#[must_use]
+pub const fn least_lead(all_day: bool) -> i64 {
+    if all_day { LAST_DAY_LEAD_MIN } else { 0 }
+}
+
+/// The lead a calendar file's trigger stands for. A file counts an all-day event's alerts from
+/// midnight. `None` for an alert the event cannot hold.
+#[must_use]
+pub fn lead_from_file(before_start: i64, all_day: bool) -> Option<i64> {
+    let lead = before_start.saturating_add(if all_day { DAY_LEAD_MIN } else { 0 });
+    (least_lead(all_day)..=crate::commands::reminder::MAX_OFFSET_MIN)
+        .contains(&lead)
+        .then_some(lead)
+}
+
+/// [`lead_from_file`] the other way round.
+#[must_use]
+pub const fn lead_for_file(lead: i64, all_day: bool) -> i64 {
+    if all_day { lead - DAY_LEAD_MIN } else { lead }
 }
 
 /// The time of a commit, in milliseconds.
@@ -191,6 +234,17 @@ struct Fire {
     until: Option<i64>,
 }
 
+impl Fire {
+    const fn once(space: Timing, at: i64) -> Self {
+        Self {
+            space,
+            at,
+            repeats: false,
+            until: None,
+        }
+    }
+}
+
 /// A reminder row as the writer reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReminderRow {
@@ -199,6 +253,9 @@ pub struct ReminderRow {
     pub date_id: Option<String>,
     pub field_id: Option<String>,
     pub offset_min: i64,
+    pub snoozed_until: Option<i64>,
+    /// The day of the medicine dose the snooze moves.
+    pub snoozed_day: Option<String>,
 }
 
 /// The reminders of an entity, smallest lead first (then by id): the READ of "what is this item
@@ -210,7 +267,7 @@ pub fn reminders_of(connection: &Connection, entity_id: &str) -> Result<Vec<Remi
     let entity_id_bytes = crate::id::parse_id_bytes(entity_id)?;
     connection
         .prepare_cached(
-            "SELECT id, entity_id, date_id, field_id, offset_min FROM reminder
+            "SELECT id, entity_id, date_id, field_id, offset_min, snoozed_until, snoozed_day FROM reminder
               WHERE entity_id = ?1 ORDER BY offset_min, id",
         )?
         .query_map([entity_id_bytes], |row| {
@@ -220,6 +277,8 @@ pub fn reminders_of(connection: &Connection, entity_id: &str) -> Result<Vec<Remi
                 date_id: crate::id::get_opt_id(row, 2)?,
                 field_id: crate::id::get_opt_id(row, 3)?,
                 offset_min: row.get(4)?,
+                snoozed_until: row.get(5)?,
+                snoozed_day: row.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()
@@ -249,34 +308,11 @@ pub fn sync(connection: &Connection, n: i64, now: i64) -> Result<()> {
     if !TARGET_KINDS.contains(&kind.as_str()) {
         return Ok(());
     }
-    let reminders = reminders_of(connection, &id)?;
-    if reminders.is_empty() {
-        return Ok(());
-    }
-    // ONE ALERT PER REAL THING (#1188, NA2): the phone's own app alerts for what it holds.
-    if phone_holds(connection, &id, &kind, &reminders)? {
-        return Ok(());
-    }
-    let refs = Refs::read(connection, now);
-    let fires = match kind.as_str() {
-        "event" => event_fires(connection, &id, &reminders, refs)?,
-        "task" => task_fires(connection, &id, &reminders, refs)?,
-        "document" => date_fires(connection, &reminders, refs, DateOf::Document)?,
-        "person" => date_fires(connection, &reminders, refs, DateOf::Person)?,
-        _ => date_fires(connection, &reminders, refs, DateOf::Field)?,
-    };
-    let fires = snoozed(connection, &id, &reminders, fires, refs)?;
+    let fires = fires_of(connection, &id, &kind, Refs::read(connection, now))?;
     let mut insert = connection.prepare_cached(
         "INSERT INTO alert (reminder_id, n, timing, fire_key, repeats) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for (reminder, fire) in fires {
-        // A one-off that came due longer ago than the keep window is no banner any more.
-        if !fire.repeats
-            && fire.at < refs.of(fire.space) - KEEP_PAST_MS
-            && fire.until.is_none_or(|end| end <= refs.of(fire.space))
-        {
-            continue;
-        }
         let reminder_bytes = crate::id::parse_id_bytes(&reminder)?;
         insert.execute(params![
             reminder_bytes,
@@ -289,49 +325,82 @@ pub fn sync(connection: &Connection, n: i64, now: i64) -> Result<()> {
     Ok(())
 }
 
-/// A SNOOZE MOVES THE ALERT, NOT THE ITEM (#1214 S9): a target (the item, or one of its dates or
-/// fields) with a `snooze` row whose instant has not yet passed has one alert, at that instant, on
-/// its smallest lead. Nothing else about the item moves. A repeating target keeps its repeat flag,
-/// so once the snoozed alert has fired the next pass takes the item's own schedule back.
-fn snoozed(
+/// What each of an item's reminders has next, a snooze in place of its own firing, and the one-off
+/// ones that rang inside the keep window.
+fn fires_of(
     connection: &Connection,
     id: &str,
+    kind: &str,
+    refs: Refs,
+) -> Result<Vec<(String, Fire)>> {
+    let reminders = reminders_of(connection, id)?;
+    let at_a_place = if kind == "task" {
+        places::snoozed_until(connection, id)?.flatten()
+    } else {
+        None
+    }
+    .map(|at| {
+        let fire = Fire {
+            space: Timing::Fixed,
+            at,
+            repeats: false,
+            until: None,
+        };
+        (id.to_owned(), fire)
+    });
+    // ONE ALERT PER REAL THING (#1188, NA2): the phone's own app alerts for what it holds.
+    if reminders.is_empty() || phone_holds(connection, id, kind, &reminders)? {
+        return Ok(at_a_place
+            .into_iter()
+            .filter(|(_, fire)| fire.at >= refs.fixed - KEEP_PAST_MS)
+            .collect());
+    }
+    let fires = match kind {
+        "event" => event_fires(connection, id, &reminders, refs)?,
+        "task" => task_fires(connection, id, &reminders, refs)?,
+        "document" => date_fires(connection, &reminders, refs, DateOf::Document)?,
+        "person" => date_fires(connection, &reminders, refs, DateOf::Person)?,
+        "medicine" => medicine::fires(connection, id, &reminders, refs)?,
+        _ => date_fires(connection, &reminders, refs, DateOf::Field)?,
+    };
+    let mut fires = if kind == "medicine" {
+        fires
+    } else {
+        snoozed(&reminders, fires, refs)
+    };
+    fires.extend(at_a_place);
+    if kind == "person" && reminders.iter().any(|r| r.date_id.is_none()) {
+        let person = Some(crate::id::parse_id_bytes(id)?);
+        for (_, reminder, fire) in reconnect::changes(connection, person, refs, 1)? {
+            fires.retain(|(held, _)| *held != reminder);
+            fires.extend(fire.map(|fire| (reminder, fire)));
+        }
+    }
+    fires.retain(|(_, fire)| {
+        let now = refs.of(fire.space);
+        fire.repeats || fire.at >= now - KEEP_PAST_MS || fire.until.is_some_and(|end| end > now)
+    });
+    Ok(fires)
+}
+
+/// A SNOOZE MOVES ONE ALERT, NOT THE ITEM (#1214 S9): a reminder whose `snoozed_until` is still ahead
+/// fires then, in place of its own next firing, and the item's other alerts stay where they are. A
+/// repeating one keeps its repeat flag, so the pass after it has fired takes its own schedule back.
+fn snoozed(
     reminders: &[ReminderRow],
     mut fires: Vec<(String, Fire)>,
     refs: Refs,
-) -> Result<Vec<(String, Fire)>> {
-    let id_bytes = crate::id::parse_id_bytes(id)?;
-    let held = connection
-        .prepare_cached(
-            "SELECT DISTINCT date_id, field_id, snoozed_until
-               FROM reminder
-              WHERE entity_id = ?1 AND snoozed_until IS NOT NULL",
-        )?
-        .query_map([id_bytes], |row| {
-            Ok((
-                crate::id::get_opt_id(row, 0)?,
-                crate::id::get_opt_id(row, 1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (date_id, field_id, at) in held {
-        if at <= refs.fixed {
-            continue;
-        }
-        let target: Vec<&ReminderRow> = reminders
-            .iter()
-            .filter(|r| r.date_id == date_id && r.field_id == field_id)
-            .collect();
-        let Some(first) = target.first() else {
+) -> Vec<(String, Fire)> {
+    for reminder in reminders {
+        let Some(at) = reminder.snoozed_until.filter(|at| *at > refs.fixed) else {
             continue;
         };
         let repeats = fires
             .iter()
-            .any(|(reminder, fire)| fire.repeats && target.iter().any(|r| r.id == *reminder));
-        fires.retain(|(reminder, _)| !target.iter().any(|r| r.id == *reminder));
+            .any(|(id, fire)| *id == reminder.id && fire.repeats);
+        fires.retain(|(id, _)| *id != reminder.id);
         fires.push((
-            first.id.clone(),
+            reminder.id.clone(),
             Fire {
                 space: Timing::Fixed,
                 at,
@@ -340,7 +409,63 @@ fn snoozed(
             },
         ));
     }
-    Ok(fires)
+    fires
+}
+
+/// The alert a snooze moves when it names none, as [`named`] reads it: the one that rang last, while its
+/// banner may still be up, else the one that rings next. `None` when the item has no alert.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn rang_or_next(
+    connection: &Connection,
+    entity_id: &str,
+    kind: &str,
+    now: i64,
+) -> Result<Option<String>> {
+    let refs = Refs::read(connection, now);
+    let fires = fires_of(connection, entity_id, kind, refs)?;
+    let instant = |fire: &Fire| refs.instant(fire.space, fire.at);
+    let rang = fires
+        .iter()
+        .filter(|(_, fire)| instant(fire) <= now)
+        .max_by_key(|(_, fire)| instant(fire));
+    let next = fires.iter().min_by_key(|(_, fire)| instant(fire));
+    let Some((reminder, fire)) = rang.or(next) else {
+        return Ok(None);
+    };
+    if kind == "medicine" {
+        let held = reminders_of(connection, entity_id)?;
+        let row = held.iter().find(|row| row.id == *reminder);
+        return Ok(row.map(|row| medicine::firing_of(row, fire)));
+    }
+    Ok(Some(reminder.clone()))
+}
+
+/// Which of these live items have an alert: one still to come, or one that rang inside the keep
+/// window.
+///
+/// # Errors
+/// A malformed id, or SQLite's refusal.
+pub fn alerting(connection: &Connection, ids: &[String]) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    for chunk in ids.chunks(BATCH_CHUNK) {
+        let keys = chunk
+            .iter()
+            .map(|id| crate::id::parse_id_bytes(id))
+            .collect::<Result<Vec<_>>>()?;
+        let mut query = connection.prepare_cached(&format!(
+            "SELECT e.id FROM entity e WHERE e.id IN ({})
+                AND EXISTS (SELECT 1 FROM alert WHERE alert.n = e.n)",
+            vec!["?"; keys.len()].join(",")
+        ))?;
+        for id in query.query_map(rusqlite::params_from_iter(keys), |row| {
+            crate::id::get_id(row, 0)
+        })? {
+            found.push(id?);
+        }
+    }
+    Ok(found)
 }
 
 /// Remove every alert of the entity numbered `n`.
@@ -915,7 +1040,7 @@ pub fn has_stale(connection: &Connection, now: i64) -> Result<bool> {
             return Ok(true);
         }
     }
-    Ok(false)
+    Ok(!reconnect::changes(connection, None, refs, 1)?.is_empty())
 }
 
 /// Move on the repeating rows whose firing has passed (the entity's rows are written again), and
@@ -927,7 +1052,10 @@ pub fn has_stale(connection: &Connection, now: i64) -> Result<bool> {
 /// SQLite's refusal.
 pub fn advance(connection: &Connection, now: i64) -> Result<usize> {
     let refs = Refs::read(connection, now);
-    let mut stale: Vec<i64> = Vec::new();
+    let mut stale: Vec<i64> = reconnect::changes(connection, None, refs, ADVANCE_BATCH)?
+        .into_iter()
+        .map(|(n, _, _)| n)
+        .collect();
     for timing in [Timing::Fixed, Timing::Floating] {
         let reference = refs.of(timing);
         stale.extend(
@@ -1059,7 +1187,7 @@ pub const NEXT_SQL: &str = "SELECT reminder_id, n, fire_key, repeats FROM alert
 pub struct Notice {
     pub reminder_id: String,
     pub entity_id: String,
-    /// `event`, `task`, `person` or `locker_item`.
+    /// `event`, `task`, `person`, `document`, `locker_item` or `medicine`.
     pub kind: String,
     /// The item's title: the event's, the task's, the person's, the Locker item's.
     pub title: String,
@@ -1071,181 +1199,39 @@ pub struct Notice {
     /// How `at` reads: `zoned`, `floating`, `all-day` or `date`.
     pub timing: String,
     /// A person's date: its label if the member gave one, else its kind (`birthday`).
-    /// A Locker date: the field's label. Else `None`.
+    /// A Locker date: the field's label. A medicine's dose: how much to take, and `None` when it is
+    /// the supply that runs low. Else `None`.
     pub what: Option<String>,
-    /// An event's place, by its title; `None` for everything else, and for an event with no place.
+    /// The note on a medicine's dose.
+    pub note: Option<String>,
+    /// An event's place, by its title, or the place a task's own place alert is for; `None` for
+    /// everything else.
     pub place: Option<String>,
+    /// `enter` or `leave` for a task's snoozed place alert; `None` for every other.
+    pub crossing: Option<String>,
     pub offset_min: i64,
 }
 
-type NoticeRow = (
-    String,
-    String,
-    String,
-    String,
-    i64,
-    Option<String>,
-    Option<String>,
-);
-
-/// The notice for a reminder's alert, or `None` when it has none (not written, or gone).
+/// The notice for a reminder's first alert, or `None` when it has none (not written, or gone).
 ///
 /// # Errors
-/// SQLite's refusal.
+/// As [`notices_for`].
 pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notice>> {
-    let reminder_id_bytes = crate::id::parse_id_bytes(reminder_id)?;
-    let row: Option<NoticeRow> = connection
-        .prepare_cached(
-            "SELECT r.entity_id, e.kind, e.title, a.fire_key, r.offset_min, r.date_id, r.field_id
-                   FROM alert a JOIN reminder r ON r.id = a.reminder_id
-                   JOIN entity e ON e.id = r.entity_id WHERE a.reminder_id = ?1",
-        )?
-        .query_row([reminder_id_bytes], |row| {
-            Ok((
-                crate::id::get_id(row, 0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                crate::id::get_opt_id(row, 5)?,
-                crate::id::get_opt_id(row, 6)?,
-            ))
-        })
-        .optional()?;
-    let Some((entity_id, kind, title, fire_key, offset_min, date_id, field_id)) = row else {
-        return Ok(None);
-    };
-    let entity_id_bytes = crate::id::parse_id_bytes(&entity_id)?;
-    let date_id_bytes = crate::id::parse_opt_id_bytes(date_id.as_deref())?;
-    let field_id_bytes = crate::id::parse_opt_id_bytes(field_id.as_deref())?;
-    let timing_of_alert: String = connection
-        .prepare_cached("SELECT timing FROM alert WHERE reminder_id = ?1")?
-        .query_row([reminder_id_bytes], |row| row.get(0))?;
-    let space = if timing_of_alert == "fixed" {
-        Timing::Fixed
-    } else {
-        Timing::Floating
-    };
-    let shifted = ms_in(space, &fire_key).map(|ms| space.key_of(ms + offset_min * MINUTE_MS));
-    let fire_ms = crate::clock::parse_iso_ms(&fire_key);
-    let snoozed: bool = match fire_ms {
-        Some(fire_ms) => connection
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM reminder
-                                 WHERE entity_id = ?1 AND ifnull(date_id, x'') = ifnull(?2, x'')
-                                   AND ifnull(field_id, x'') = ifnull(?3, x'') AND snoozed_until = ?4)",
-            )?
-            .query_row(
-                params![entity_id_bytes, date_id_bytes, field_id_bytes, fire_ms],
-                |row| row.get(0),
-            )?,
-        None => false,
-    };
-    let shifted = shifted.filter(|_| !snoozed);
-    let (at, timing, what) = match kind.as_str() {
-        "person" => {
-            let what: Option<(String, Option<String>)> = match date_id_bytes {
-                Some(bytes) => connection
-                    .prepare_cached("SELECT kind, label FROM person_date WHERE id = ?1")?
-                    .query_row([bytes], |row| Ok((row.get(0)?, row.get(1)?)))
-                    .optional()?,
-                None => None,
-            };
-            (
-                shifted.map(|text| text[..10].to_owned()),
-                "date".to_owned(),
-                what.map(|(kind, label)| label.unwrap_or(kind)),
-            )
-        }
-        "locker_item" => {
-            let label: Option<String> = match field_id_bytes {
-                Some(bytes) => connection
-                    .prepare_cached("SELECT label FROM locker_item_field WHERE id = ?1")?
-                    .query_row([bytes], |row| row.get(0))
-                    .optional()?,
-                None => None,
-            };
-            (
-                shifted.map(|text| text[..10].to_owned()),
-                "date".to_owned(),
-                label,
-            )
-        }
-        "document" => (
-            shifted.map(|text| text[..10].to_owned()),
-            "date".to_owned(),
-            Some("expiry".to_owned()),
-        ),
-        "event" => {
-            let timing: String = connection
-                .prepare_cached("SELECT timing FROM event WHERE id = ?1")?
-                .query_row([entity_id_bytes], |row| row.get(0))?;
-            let at = if timing == "all-day" {
-                shifted.map(|text| text[..10].to_owned())
-            } else {
-                shifted
-            };
-            (at, timing, None)
-        }
-        _ => {
-            let row: (Option<String>, Option<String>) = connection
-                .prepare_cached("SELECT due, due_timing FROM task WHERE id = ?1")?
-                .query_row([entity_id_bytes], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            let timing = row.1.unwrap_or_else(|| "zoned".to_owned());
-            let at = if snoozed {
-                row.0
-            } else if timing == "all-day" {
-                shifted.map(|text| text[..10].to_owned())
-            } else {
-                shifted
-            };
-            (at, timing, None)
-        }
-    };
-    let place: Option<String> = if kind == "event" {
-        connection
-            .prepare_cached(
-                "SELECT pe.title FROM event ev JOIN entity pe ON pe.id = ev.place_id
-                  WHERE ev.id = ?1 AND pe.deleted_at IS NULL",
-            )?
-            .query_row([entity_id_bytes], |row| row.get(0))
-            .optional()?
-            .filter(|title: &String| !title.trim().is_empty())
-    } else {
-        None
-    };
-    Ok(Some(Notice {
-        reminder_id: reminder_id.to_owned(),
-        entity_id,
-        kind,
-        title,
-        at,
-        timing,
-        what,
-        place,
-        offset_min,
-    }))
-}
-
-/// A resolved alert notice plus its optional person-date / Locker-field target ids.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedAlert {
-    pub notice: Notice,
-    pub date_id: Option<String>,
-    pub field_id: Option<String>,
+    Ok(notices_for(connection, &[reminder_id])?
+        .into_iter()
+        .min_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, notice)| notice))
 }
 
 struct RawNoticeRow {
     reminder_id: String,
     entity_id: String,
-    entity_id_bytes: [u8; 16],
     kind: String,
     title: String,
     fire_key: String,
     alert_timing: String,
     offset_min: i64,
-    date_id: Option<String>,
-    field_id: Option<String>,
+    snoozed_until: Option<i64>,
     person_date_kind: Option<String>,
     person_date_label: Option<String>,
     locker_field_label: Option<String>,
@@ -1254,6 +1240,10 @@ struct RawNoticeRow {
     task_due: Option<String>,
     task_due_timing: Option<String>,
     place: Option<String>,
+    crossing: Option<String>,
+    snoozed_day: Option<String>,
+    dose: Option<String>,
+    dose_note: Option<String>,
 }
 
 fn placeholders(count: usize) -> String {
@@ -1267,17 +1257,15 @@ fn placeholders(count: usize) -> String {
     out
 }
 
-/// Batched equivalent of [`notice`] for many alerts at once: 1 chunked `JOIN` over alert targets
-/// plus at most 1 chunked snooze lookup for fixed-timing alerts.
+/// The notices of many reminders' alerts at once, by reminder and `fire_key`: one `JOIN` over their targets a chunk.
 ///
 /// # Errors
 /// SQLite's refusal, an unparseable reminder id, or a missing target row.
 pub fn notices_for(
     connection: &Connection,
     reminder_ids: &[&str],
-) -> Result<std::collections::HashMap<String, ResolvedAlert>> {
+) -> Result<std::collections::HashMap<(String, String), Notice>> {
     use std::collections::{HashMap, HashSet};
-    const BATCH_CHUNK: usize = 250;
 
     if reminder_ids.is_empty() {
         return Ok(HashMap::new());
@@ -1295,14 +1283,13 @@ pub fn notices_for(
     for chunk in ids.chunks(BATCH_CHUNK) {
         let sql = format!(
             "SELECT a.reminder_id,
-                    r.entity_id,
+                    e.id,
                     e.kind,
                     e.title,
                     a.fire_key,
                     a.timing,
-                    r.offset_min,
-                    r.date_id,
-                    r.field_id,
+                    COALESCE(r.offset_min, 0),
+                    r.snoozed_until,
                     pd.kind,
                     pd.label,
                     lif.label,
@@ -1310,86 +1297,57 @@ pub fn notices_for(
                     CASE WHEN t.id IS NOT NULL THEN 1 ELSE 0 END,
                     t.due,
                     t.due_timing,
-                    (SELECT pe.title FROM entity pe
-                      WHERE pe.id = ev.place_id AND pe.deleted_at IS NULL)
+                    CASE WHEN r.id IS NULL THEN t.location_name ELSE
+                      (SELECT pe.title FROM entity pe
+                        WHERE pe.id = ev.place_id AND pe.deleted_at IS NULL) END,
+                    CASE WHEN r.id IS NULL THEN t.location_proximity END,
+                    r.snoozed_day,
+                    mp.dose,
+                    mp.note
                FROM alert a
-               JOIN reminder r ON r.id = a.reminder_id
-               JOIN entity e ON e.id = r.entity_id
+               LEFT JOIN reminder r ON r.id = a.reminder_id
+               JOIN entity e ON e.id = COALESCE(r.entity_id, a.reminder_id)
                LEFT JOIN person_date pd ON pd.id = r.date_id
                LEFT JOIN locker_item_field lif ON lif.id = r.field_id
                LEFT JOIN event ev ON ev.id = r.entity_id
-               LEFT JOIN task t ON t.id = r.entity_id
+               LEFT JOIN task t ON t.id = e.id
+               LEFT JOIN medicine_plan mp ON mp.medicine_id = r.entity_id AND r.offset_min <= 0
+                AND mp.starts_on = (SELECT max(starts_on) FROM medicine_plan
+                     WHERE medicine_id = r.entity_id
+                       AND starts_on <= CASE a.timing WHEN 'fixed' THEN r.snoozed_day
+                                                      ELSE substr(a.fire_key, 1, 10) END)
               WHERE a.reminder_id IN ({})",
             placeholders(chunk.len())
         );
         let mut stmt = connection.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
-            let entity_id = crate::id::get_id(row, 1)?;
-            let entity_blob: Vec<u8> = row.get(1)?;
-            let entity_id_bytes: [u8; 16] = entity_blob.try_into().map_err(|_| {
-                rusqlite::Error::InvalidColumnType(
-                    1,
-                    "entity_id".to_owned(),
-                    rusqlite::types::Type::Blob,
-                )
-            })?;
             Ok(RawNoticeRow {
                 reminder_id: crate::id::get_id(row, 0)?,
-                entity_id,
-                entity_id_bytes,
+                entity_id: crate::id::get_id(row, 1)?,
                 kind: row.get(2)?,
                 title: row.get(3)?,
                 fire_key: row.get(4)?,
                 alert_timing: row.get(5)?,
                 offset_min: row.get(6)?,
-                date_id: crate::id::get_opt_id(row, 7)?,
-                field_id: crate::id::get_opt_id(row, 8)?,
-                person_date_kind: row.get(9)?,
-                person_date_label: row.get(10)?,
-                locker_field_label: row.get(11)?,
-                event_timing: row.get(12)?,
-                has_task: row.get::<_, i64>(13)? != 0,
-                task_due: row.get(14)?,
-                task_due_timing: row.get(15)?,
+                snoozed_until: row.get(7)?,
+                person_date_kind: row.get(8)?,
+                person_date_label: row.get(9)?,
+                locker_field_label: row.get(10)?,
+                event_timing: row.get(11)?,
+                has_task: row.get::<_, i64>(12)? != 0,
+                task_due: row.get(13)?,
+                task_due_timing: row.get(14)?,
                 place: row
-                    .get::<_, Option<String>>(16)?
+                    .get::<_, Option<String>>(15)?
                     .filter(|title| !title.trim().is_empty()),
+                crossing: row.get(16)?,
+                snoozed_day: row.get(17)?,
+                dose: row.get(18)?,
+                dose_note: row.get(19)?,
             })
         })?;
         for row in rows {
             raw_rows.push(row?);
-        }
-    }
-
-    let mut snooze_entity_ids: Vec<[u8; 16]> = Vec::new();
-    let mut seen_entities = HashSet::new();
-    for row in &raw_rows {
-        if crate::clock::parse_iso_ms(&row.fire_key).is_some()
-            && seen_entities.insert(row.entity_id_bytes)
-        {
-            snooze_entity_ids.push(row.entity_id_bytes);
-        }
-    }
-    let mut snoozed_targets: HashSet<(String, Option<String>, Option<String>, i64)> =
-        HashSet::new();
-    for chunk in snooze_entity_ids.chunks(BATCH_CHUNK) {
-        let sql = format!(
-            "SELECT DISTINCT entity_id, date_id, field_id, snoozed_until
-               FROM reminder
-              WHERE entity_id IN ({}) AND snoozed_until IS NOT NULL",
-            placeholders(chunk.len())
-        );
-        let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
-            Ok((
-                crate::id::get_id(row, 0)?,
-                crate::id::get_opt_id(row, 1)?,
-                crate::id::get_opt_id(row, 2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })?;
-        for row in rows {
-            snoozed_targets.insert(row?);
         }
     }
 
@@ -1405,14 +1363,9 @@ pub fn notices_for(
             Timing::Floating => parse_wall_iso(&row.fire_key).map(wall_epoch),
         }
         .map(|ms| space.key_of(ms + row.offset_min * MINUTE_MS));
-        let snoozed = crate::clock::parse_iso_ms(&row.fire_key).is_some_and(|ms| {
-            snoozed_targets.contains(&(
-                row.entity_id.clone(),
-                row.date_id.clone(),
-                row.field_id.clone(),
-                ms,
-            ))
-        });
+        let snoozed = row
+            .snoozed_until
+            .is_some_and(|until| crate::clock::parse_iso_ms(&row.fire_key) == Some(until));
         let shifted = shifted.filter(|_| !snoozed);
         let (at, timing, what) = match row.kind.as_str() {
             "person" => (
@@ -1430,6 +1383,17 @@ pub fn notices_for(
                 shifted.map(|text| text.get(..10).unwrap_or(&text).to_owned()),
                 "date".to_owned(),
                 Some("expiry".to_owned()),
+            ),
+            "medicine" => (
+                row.dose.as_ref().map(|_| {
+                    let day = match space {
+                        Timing::Fixed => row.snoozed_day.as_deref().unwrap_or_default(),
+                        Timing::Floating => row.fire_key.get(..10).unwrap_or_default(),
+                    };
+                    medicine::moment_of(day, row.offset_min)
+                }),
+                "floating".to_owned(),
+                row.dose,
             ),
             "event" => {
                 let Some(timing) = row.event_timing else {
@@ -1469,17 +1433,12 @@ pub fn notices_for(
             at,
             timing,
             what,
+            note: row.dose_note,
             place: row.place,
+            crossing: row.crossing,
             offset_min: row.offset_min,
         };
-        out.insert(
-            row.reminder_id,
-            ResolvedAlert {
-                notice,
-                date_id: row.date_id,
-                field_id: row.field_id,
-            },
-        );
+        out.insert((row.reminder_id, row.fire_key), notice);
     }
     Ok(out)
 }

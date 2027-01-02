@@ -18,17 +18,24 @@ from pathlib import Path
 from adapter_train import config, storage
 
 
-def read_job(where: str, scratch: Path) -> config.Job:
+def _read_text(where: str, scratch: Path) -> str:
     text = storage.read_text(where, scratch) if "://" in where or Path(where).exists() else None
     if text is None:
         raise config.ConfigError("no job file at %s" % where)
-    return config.loads(text)
+    return text
+
+
+def read_job(where: str, scratch: Path) -> config.Job:
+    return config.loads(_read_text(where, scratch))
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="adapter_train")
-    ap.add_argument("command", choices=("train", "check"))
-    ap.add_argument("--config", required=True)
+    ap.add_argument("command", choices=("train", "check", "soup", "prefer"))
+    ap.add_argument("--config", default=None)
+    ap.add_argument("--adapters", nargs="+", default=None)
+    ap.add_argument("--weights", nargs="+", type=float, default=None)
+    ap.add_argument("--out", default=None)
     ap.add_argument("--workdir", default=None, help="local scratch (default: a temporary directory)")
     a = ap.parse_args(argv)
     if a.workdir:
@@ -39,6 +46,34 @@ def main(argv: list[str] | None = None) -> int:
 
 def _execute(a: argparse.Namespace, work: Path) -> int:
     work.mkdir(parents=True, exist_ok=True)
+    if a.command == "soup":
+        if not a.adapters or not a.out:
+            print("soup requires --adapters and --out", file=sys.stderr)
+            return 2
+        from adapter_train import soup
+
+        try:
+            result = soup.average_adapters(a.adapters, a.out, weights=a.weights)
+        except config.ConfigError as e:
+            print("soup: %s" % e, file=sys.stderr)
+            return 2
+        print(json.dumps(result))
+        return 0
+    if not a.config:
+        print("%s requires --config" % a.command, file=sys.stderr)
+        return 2
+    if a.command == "prefer":
+        from adapter_train import preference
+
+        try:
+            raw = json.loads(_read_text(a.config, work))
+            cfg = preference.parse_preference_config(raw)
+        except (config.ConfigError, json.JSONDecodeError) as e:
+            print("preference config: %s" % e, file=sys.stderr)
+            return 2
+        result = preference.run_preference(cfg, work)
+        print(json.dumps(result))
+        return 0
     try:
         job = read_job(a.config, work)
     except config.ConfigError as e:
@@ -52,6 +87,8 @@ def _execute(a: argparse.Namespace, work: Path) -> int:
 
     halt = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: halt.set())
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, lambda *_: halt.set())
     result = trainer.run(job, work, stop=halt.is_set)
     print(json.dumps({k: v for k, v in result.items() if k != "adapted_modules"}))
     return 0

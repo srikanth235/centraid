@@ -1,7 +1,7 @@
 //! The demo vault seeder: a world file of dated steps, run as the owner through the vault's typed
 //! commands into a fresh vault. `mobile/scripts/demo-vault.sh` drives it.
 
-mod blobs;
+pub mod blobs;
 mod dates;
 mod seed;
 

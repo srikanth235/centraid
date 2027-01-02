@@ -35,6 +35,7 @@
         {
           "title": "Parts",
           "boards": [
+            {"name": "PartAttachmentPlayback", "title": "Part · Attachment playback"},
             {"name": "PartAttachments", "title": "Part · Attachments"},
             {"name": "PartBand", "title": "Part · Band"},
             {"name": "PartCanvasCalendarGrid", "title": "Part · CanvasCalendarGrid"},
@@ -88,6 +89,7 @@
           "title": "Welcome, Home, Backup and Chat",
           "boards": [
             {"name": "Welcome", "title": "1 · Welcome (onboarding)"},
+            {"name": "WelcomeShort", "title": "1 · Welcome on a short phone"},
             {"name": "HomeWidgets", "title": "2 · Home as widgets"},
             {"name": "HomeAdd", "title": "2 · Home, + tapped"},
             {"name": "HomeAddTyped", "title": "2 · Home, + with words typed"},
@@ -101,6 +103,7 @@
             {"name": "VaultSettingUpLong", "title": "0d · Setting up, taking longer"},
             {"name": "TrashPhotosConfirm", "title": "Photos trash, delete a photo that is not backed up (#1209)"},
             {"name": "BackupBehindFull", "title": "4 · The backup device is full (#1188)"},
+            {"name": "BackupRestoreSpace", "title": "4 · This phone needs space to restore"},
             {"name": "BackupDamaged", "title": "4 · The newest backup is damaged"},
             {"name": "TrashPhotosConfirmMany", "title": "Photos trash, delete several photos, some not backed up (#1209)"}
           ]
@@ -196,6 +199,19 @@
           ]
         },
         {
+          "title": "Calendar, everyday",
+          "boards": [
+            {"name": "CalendarDrag", "title": "1 · Move an event by dragging"},
+            {"name": "CalendarThree", "title": "1 · Three days side by side"},
+            {"name": "CalendarViewThree", "title": "1 · The view menu, with 3 days"},
+            {"name": "EventMenuCopy", "title": "12 · An event’s menu, with Duplicate and Add as widget"},
+            {"name": "EventCopy", "title": "12 · Duplicate an event, pick its day"},
+            {"name": "EventAlerts", "title": "12 · As many alerts as you need, any time ahead"},
+            {"name": "CalendarAlertDefault", "title": "9 · An alert on every new event"},
+            {"name": "EventZone", "title": "12 · Any city’s time zone"}
+          ]
+        },
+        {
           "title": "Locker, after Apple Passwords",
           "boards": [
             {"name": "Locker", "title": "1 · Locker home"},
@@ -207,6 +223,27 @@
             {"name": "LockerSearchNone", "title": "Locker search, no match"},
             {"name": "BackupStaleNotice", "title": "4 · Backup is stale: notification (#1188)"},
             {"name": "RestoreOpened", "title": "Home, restored, previews coming back (#1209)"}
+          ]
+        },
+        {
+          "title": "Locker, words, codes and files",
+          "boards": [
+            {"name": "LockerScanCode", "title": "3 · Scan the QR code for one-time codes"},
+            {"name": "LockerPhrase", "title": "3 · Generate words that are easy to type"},
+            {"name": "LockerPin", "title": "3 · Generate a PIN"},
+            {"name": "LockerFiles", "title": "2 · Files kept inside an item"}
+          ]
+        },
+        {
+          "title": "Locker, filling in other apps",
+          "boards": [
+            {"name": "LockerFill", "title": "6 · Fill a password in another app"},
+            {"name": "LockerFillPick", "title": "6 · Choose the login, after the owner check"},
+            {"name": "LockerFillSave", "title": "6 · Save a new login, offered by the phone"},
+            {"name": "LockerFillOn", "title": "6 · Turn on filling in other apps"},
+            {"name": "LockerPasskeyNew", "title": "7 · Create a passkey"},
+            {"name": "LockerPasskeyBackup", "title": "7 · Create a passkey, backup first (iPhone)"},
+            {"name": "LockerPasskeyUse", "title": "7 · Sign in with a passkey"}
           ]
         },
         {
@@ -227,6 +264,16 @@
           ]
         },
         {
+          "title": "People, everyday",
+          "boards": [
+            {"name": "PersonRelationNew", "title": "2 · Add a relationship"},
+            {"name": "PersonPhotoMenu", "title": "2 · Give a person a photo"},
+            {"name": "PersonPhotoCrop", "title": "2 · Fit the photo in the circle"},
+            {"name": "PersonWays", "title": "2 · Every number, address and link does something"},
+            {"name": "PeopleBirthdays", "title": "7 · Birthday reminders for everyone"}
+          ]
+        },
+        {
           "title": "Docs, after Apple Files",
           "boards": [
             {"name": "Docs", "title": "1 · Docs home"},
@@ -234,8 +281,21 @@
             {"name": "DocsFolder", "title": "2 · A folder"},
             {"name": "DocViewer", "title": "2 · A document"},
             {"name": "DocPreview", "title": "2 · A document, full screen"},
+            {"name": "DocMedia", "title": "2 · Playing a file from Docs"},
             {"name": "DocsTextEditing", "title": "Docs · Text document, editing"},
             {"name": "BackupCheckNotRun", "title": "4 · Check my backup, not checked (#1188)"}
+          ]
+        },
+        {
+          "title": "Docs, inside a PDF",
+          "boards": [
+            {"name": "DocFind", "title": "2 · Find words inside a PDF"},
+            {"name": "DocHighlight", "title": "2 · Highlight and draw on a PDF"},
+            {"name": "DocFill", "title": "2 · Fill in a PDF form"},
+            {"name": "DocSign", "title": "2 · Draw your signature"},
+            {"name": "DocSignPlace", "title": "2 · Place the signature on the page"},
+            {"name": "DocPages", "title": "2 · Turn, move, remove and add pages"},
+            {"name": "DocMerge", "title": "1 · Combine documents into one"}
           ]
         },
         {
@@ -257,6 +317,32 @@
           ]
         },
         {
+          "title": "Health, everyday",
+          "boards": [
+            {"name": "HealthGym", "title": "4 · Gym: sets, reps, weight and a rest timer"},
+            {"name": "HealthExercises", "title": "4 · Choose exercises"},
+            {"name": "HealthMedicines", "title": "4 · Medicines for today"},
+            {"name": "HealthMedicineNew", "title": "4 · Add a medicine and its times"},
+            {"name": "HealthCycle", "title": "4 · Cycle, with the likely next dates"},
+            {"name": "HealthCycleLog", "title": "4 · Note a day"},
+            {"name": "HealthFood", "title": "4 · What you ate today"},
+            {"name": "HealthFoodAdd", "title": "4 · Add food in one tap"},
+            {"name": "HealthWater", "title": "4 · Water, one tap a glass"}
+          ]
+        },
+        {
+          "title": "Reminders, everyday",
+          "boards": [
+            {"name": "ReminderRepeat", "title": "11 · Repeat on chosen days, or from when it is done"},
+            {"name": "ReminderTyped", "title": "2 · Typed dates and repeats are understood"},
+            {"name": "ReminderSnooze", "title": "6 · Choose how long to snooze"},
+            {"name": "ReminderAlerts", "title": "6 · An alert at a place, and snooze choices on an alert"},
+            {"name": "RemindersFilters", "title": "2 · Saved filters on the Reminders page"},
+            {"name": "RemindersFilterNew", "title": "2 · Make a filter"},
+            {"name": "ReminderPlace", "title": "1 · Remind me at a place"}
+          ]
+        },
+        {
           "title": "Money, after Wallet and Copilot",
           "boards": [
             {"name": "Money", "title": "1 · Activity"},
@@ -268,7 +354,24 @@
           ]
         },
         {
-          "title": "Money, more: accounts, categories, rules, recurring, budget, import, search",
+          "title": "Money, planning",
+          "boards": [
+            {"name": "MoneyTransferNew", "title": "Money · Move money between accounts in one step"},
+            {"name": "MoneyRepeat", "title": "Money · Repeat a transaction"},
+            {"name": "MoneyComingUp", "title": "Money · What is coming up"},
+            {"name": "MoneyGoals", "title": "Money · Savings goals"},
+            {"name": "MoneyGoalNew", "title": "Money · Make a savings goal"},
+            {"name": "MoneyReport", "title": "Money · Report by category"},
+            {"name": "MoneyReportCategory", "title": "Money · One category over time"},
+            {"name": "MoneyStartBalance", "title": "Money · Start an account from what is in it today"},
+            {"name": "MoneyLoan", "title": "Money · A loan, and when it ends"},
+            {"name": "MoneyLoans", "title": "Money · Loans"},
+            {"name": "MoneyLoanTerms", "title": "Money · What the lender set"},
+            {"name": "MoneyLoanPay", "title": "Money · Record a loan payment"}
+          ]
+        },
+        {
+          "title": "Money, more: accounts, categories, rules, budget, import, search",
           "boards": [
             {"name": "BackupNotifyOff", "title": "4 · Backup, notifications off (#1188)"},
             {"name": "MoneyAccounts", "title": "1 · Accounts"},
@@ -278,7 +381,7 @@
             {"name": "MoneyCategories", "title": "2 · Categories"},
             {"name": "MoneyCategoryDelete", "title": "2 · Delete a category"},
             {"name": "MoneyRules", "title": "3 · Rules"},
-            {"name": "MoneyRecurring", "title": "4 · Recurring"},
+            {"name": "MoneyBill", "title": "Confirm a bill reminder"},
             {"name": "MoneyBudget", "title": "5 · Budget"},
             {"name": "MoneyImport", "title": "6 · Import statement"},
             {"name": "MoneyImportUnchanged", "title": "Import statement · unchanged result"},
@@ -295,6 +398,7 @@
             {"name": "MoneyNewTransactionDetails", "title": "Money · New transaction, More details open"},
             {"name": "MoneySplit", "title": "Money · Split, some left"},
             {"name": "MoneySplitOver", "title": "Money · Split, too much"},
+            {"name": "MoneyNewTransactionCurrency", "title": "Money · Review amount after changing currency"},
             {"name": "MoneyNewTransactionNoAccount", "title": "Money · New transaction, no account yet"},
             {"name": "RestoreNewer", "title": "4 · Restore, a newer Centraid made the backup (#1188)"}
           ]
@@ -325,6 +429,24 @@
           ]
         },
         {
+          "title": "Notes, richer text",
+          "boards": [
+            {"name": "NoteRich", "title": "2 · A note with a link, a picture and a table"},
+            {"name": "NoteTextMarks", "title": "2 · Text style, with strikethrough and highlight"},
+            {"name": "NoteUndo", "title": "2 · Writing, after Undo"},
+            {"name": "NoteInsert", "title": "2 · Insert a photo, a table or code"},
+            {"name": "NoteTableEdit", "title": "2 · Writing in a table"},
+            {"name": "NoteTableColumn", "title": "2 · A table, the Column menu"},
+            {"name": "NoteTableRow", "title": "2 · A table, the Row menu"},
+            {"name": "NoteTableWide", "title": "2 · A table wider than the page"},
+            {"name": "NoteCode", "title": "2 · Writing in a code block"},
+            {"name": "NoteListIndent", "title": "2 · A list inside a list"},
+            {"name": "NoteWebLink", "title": "2 · Add a web link"},
+            {"name": "NoteLinkMenu", "title": "2 · A web link, held"},
+            {"name": "NotePictureMenu", "title": "2 · A picture in the text, held"}
+          ]
+        },
+        {
           "title": "Photos, after Apple Photos",
           "boards": [
             {"name": "PhotosLibrary", "title": "1 · Library"},
@@ -332,6 +454,21 @@
             {"name": "PhotoViewer", "title": "2 · A photo"},
             {"name": "PhotoViewerInfo", "title": "2 · A photo, details open"},
             {"name": "PhotosSearch", "title": "7 · Search, one grid for whatever matched"}
+          ]
+        },
+        {
+          "title": "Photos, editing",
+          "boards": [
+            {"name": "PhotoEditAdjust", "title": "5 · Adjust brightness and colour"},
+            {"name": "PhotoEditAuto", "title": "5 · Auto-fix, held to compare"},
+            {"name": "PhotoEditFilters", "title": "5 · Filters, each seen on the photo"},
+            {"name": "PhotoEditDraw", "title": "5 · Draw and write on a photo"},
+            {"name": "VideoTrim", "title": "5 · Edit a video: trim"},
+            {"name": "VideoEditCrop", "title": "5 · Edit a video: crop"},
+            {"name": "VideoEditAdjust", "title": "5 · Edit a video: adjust"},
+            {"name": "VideoEditFilters", "title": "5 · Edit a video: filters"},
+            {"name": "VideoEditSaving", "title": "5 · Edit a video, saving"},
+            {"name": "PhotoLive", "title": "2 · A Live Photo, playing"}
           ]
         },
         {
@@ -383,10 +520,12 @@
             {"name": "PhotosPicker", "title": "3 · Add to an album"},
             {"name": "PhotoAlbumPick", "title": "3 · A photo’s menu, add to an album"},
             {"name": "PhotoPlacePick", "title": "3 · A photo’s menu, set its place"},
-            {"name": "PhotoSend", "title": "3 · Send a copy, its location left out"},
+            {"name": "PhotoSend", "title": "3 · Share a photo, its location left out"},
             {"name": "PhotosShelf", "title": "4 · An album"},
             {"name": "LockerExport", "title": "5 · Locker export"},
             {"name": "PhotosCollections", "title": "1 · Collections"},
+            {"name": "PhotosCollectionsEmpty", "title": "1 · Collections before the first album"},
+            {"name": "PhotosUtilities", "title": "1 · Library utilities"},
             {"name": "PhotosConnected", "title": "1 · Collections, connected"},
             {"name": "PhotosConnectedDetail", "title": "Photos connected · detail"},
             {"name": "PhotosConnectedPartial", "title": "Photos connected · detail, partly read"},
@@ -408,6 +547,10 @@
             {"name": "LockScreen", "title": "5 · Locker locked"},
             {"name": "Settings", "title": "6 · Settings"},
             {"name": "ConnectedApps", "title": "6 · Connected apps, from Settings (#1301)"},
+            {"name": "LocationConnection", "title": "Connect location"},
+            {"name": "LocationConnected", "title": "Location connected"},
+            {"name": "LocationSaved", "title": "Location when saved"},
+            {"name": "LocationRemove", "title": "Remove this location?"},
             {"name": "ExportEverything", "title": "6 · Export everything, from Settings (#1301)"},
             {"name": "SearchWhyMatched", "title": "2 · Search, why each result matched"},
             {"name": "FilterSheet", "title": "2 · Filter sheet"}
@@ -465,6 +608,7 @@
           "title": "Android: Locker, People, Docs, Money, Notes, Photos, Chat, recovery key",
           "boards": [
             {"name": "AndroidLocker", "title": "1 · Locker on Android"},
+            {"name": "AndroidLockerFill", "title": "1 · Fill a password on Android"},
             {"name": "AndroidPeople", "title": "2 · People on Android"},
             {"name": "AndroidCalendar", "title": "2 · Calendar day on Android"},
             {"name": "AndroidDocs", "title": "3 · Docs on Android"},
@@ -473,7 +617,8 @@
             {"name": "AndroidPhotos", "title": "6 · Photos on Android"},
             {"name": "AndroidChat", "title": "7 · Chat on Android"},
             {"name": "AndroidRecoveryKey", "title": "8 · Recovery key on Android"},
-            {"name": "AndroidScanCapture", "title": "3 · One-page scan on Android"},
+            {"name": "AndroidScanCapture", "title": "3 · Review a scan on Android"},
+            {"name": "AndroidOffice", "title": "Office files on Android"},
             {"name": "BackupHeld", "title": "4 · Old backup files waiting to go, with Undo (#1191)"}
           ]
         },
@@ -505,6 +650,20 @@
             {"name": "PersonLinks", "title": "8 · Person links (Money, Photos, Docs, Locker)"},
             {"name": "CalendarReminders", "title": "A day with reminders: tick, repeat, overdue"},
             {"name": "RestoreAsk", "title": "Restore, the newest backup found may not be the newest (#1191)"}
+          ]
+        },
+        {
+          "title": "Widgets you make",
+          "boards": [
+            {"name": "WidgetMenu", "title": "1 · Add a list as a widget, from its menu"},
+            {"name": "WidgetNew", "title": "1 · Make it yours: size, color and what it shows"},
+            {"name": "WidgetPlace", "title": "1 · Put it on the Home Screen, on iPhone"},
+            {"name": "WidgetSmall", "title": "2 · One widget, one answer: the whole set"},
+            {"name": "WidgetMyDay", "title": "3 · My day through the day"},
+            {"name": "WidgetParts", "title": "3 · My day: choose and order its parts"},
+            {"name": "WidgetsYours", "title": "4 · Choose a widget, in Settings"},
+            {"name": "WidgetHome", "title": "5 · On the Home Screen"},
+            {"name": "WidgetAnyHome", "title": "5 · The same widget in every setting"}
           ]
         },
         {
@@ -547,8 +706,8 @@
             {"name": "MoreHealth", "title": "2 · Health More, with Trash"},
             {"name": "MoreMoney", "title": "3 · Money More, with What Money may read and Trash"},
             {"name": "MoneyCategoriesRules", "title": "3 · Categories and rules"},
-            {"name": "MoneyPlans", "title": "3 · Budgets and recurring"},
-            {"name": "MoneyImportExport", "title": "3 · Import and export"},
+            {"name": "MoneyPlans", "title": "3 · Budgets and plans"},
+            {"name": "MoneyExport", "title": "3 · Export transactions"},
             {"name": "MoneyReview", "title": "3 · To review"},
             {"name": "UndoNotes", "title": "4 · Notes, after a delete"},
             {"name": "UndoPeople", "title": "5 · People, after a delete"},
@@ -601,18 +760,19 @@
             {"name": "ChatDownload", "title": "Chat · download"},
             {"name": "ChatCellular", "title": "Chat · mobile data choice"},
             {"name": "ChatDownloading", "title": "Chat · downloading"},
+            {"name": "ChatDownloadInterrupted", "title": "Chat · interrupted download"},
             {"name": "ChatWaitingWifi", "title": "Chat · waiting for Wi‑Fi"},
             {"name": "ChatLowStorage", "title": "Chat · low storage"},
             {"name": "ChatUnavailable", "title": "Chat · unavailable (reasons: memory, processor, no engine in this build)"},
             {"name": "ChatChecking", "title": "Chat · checking"},
             {"name": "ChatModelUpdate", "title": "Chat · model update card (empty chat only)"},
             {"name": "ChatUpdateNeeded", "title": "Chat · update needed"},
-            {"name": "ChatStreaming", "title": "Chat · streaming, work line, jump to latest"},
+            {"name": "ChatStreaming", "title": "Chat · open conversation streaming, jump to latest"},
             {"name": "ChatStoppedFailed", "title": "Chat · stopped and failed"},
-            {"name": "ChatCards", "title": "Chat · cards: proposed, done with Undo, undone, Undo refused"},
+            {"name": "ChatCards", "title": "Chat · one change: added with Undo, then a card to confirm"},
             {"name": "ChatMessageActions", "title": "Chat · long press (Edit on the last member message, Try again on the last answer)"},
             {"name": "ChatEditResend", "title": "Chat · edit the last question in place"},
-            {"name": "ChatRichText", "title": "Chat · lists, tables, code"},
+            {"name": "ChatRichText", "title": "Chat · lists and code in open conversation"},
             {"name": "ChatDictation", "title": "Chat · dictation (the button is absent, not disabled, where on-device recognition cannot be guaranteed)"},
             {"name": "ChatsSearch", "title": "Chats drawer · search results"},
             {"name": "ChatsSearchNone", "title": "Chats drawer · search found nothing"},
@@ -620,15 +780,28 @@
             {"name": "ChatsError", "title": "Chats drawer · change not saved"},
             {"name": "ChatRename", "title": "Chat · rename sheet"},
             {"name": "ChatDelete", "title": "Chat · deleted, with Undo"},
-            {"name": "ChatCardsMore", "title": "Chat · cards: a chain of changes, stale, gone"},
+            {"name": "ChatCardsMore", "title": "Chat · several changes, one left out"},
+            {"name": "ChatCardsDone", "title": "Chat · several changes made, and one refused"},
             {"name": "ChatReveal", "title": "Chat · card reveal: shut, revealed, a code, gone, check cancelled"},
-            {"name": "ChatFoundNothing", "title": "Chat · found nothing"},
+            {"name": "ChatFoundNothing", "title": "Chat · found nothing, and where it looked"},
             {"name": "ChatTooLong", "title": "Chat · message too long"},
-            {"name": "ChatAnswer", "title": "Chat · an answer with its sources"},
+            {"name": "ChatAnswer", "title": "Chat · one fact"},
+            {"name": "ChatSleep", "title": "Chat · a graph: sleep, a week"},
+            {"name": "ChatSleepMonth", "title": "Chat · a graph: sleep, a month"},
+            {"name": "ChatSteps", "title": "Chat · a graph: steps, days still to come"},
+            {"name": "ChatSpending", "title": "Chat · a graph: spending by week"},
+            {"name": "ChatSpendingCategory", "title": "Chat · a graph: spending, one category"},
+            {"name": "ChatItems", "title": "Chat · a list, ticked in place"},
+            {"name": "ChatPhotos", "title": "Chat · photos"},
+            {"name": "ChatWhich", "title": "Chat · which one"},
+            {"name": "ChatWhichPicked", "title": "Chat · which one, picked"},
+            {"name": "ChatTalk", "title": "Chat · open conversation"},
+            {"name": "ChatCannot", "title": "Chat · a question it cannot answer yet"},
+            {"name": "ChatLooking", "title": "Chat · looking"},
             {"name": "ChatVersions", "title": "Chat · an edited question, versions one tap apart"},
             {"name": "ChatTitleMenu", "title": "Chat · title menu: rename, pin, delete"},
             {"name": "ChatSettings", "title": "Chat · settings: the model, delete all"},
-            {"name": "ChatNotUnderstood", "title": "Chat · not understood"}
+            {"name": "ChatNotUnderstood", "title": "Chat · not understood, with two questions that work"}
           ]
         },
         {
@@ -653,6 +826,7 @@
             {"name": "HomeRemindersEmpty", "title": "Home · nothing left today: what is next"},
             {"name": "DocsText", "title": "Docs · Imported text preview"},
             {"name": "PhotosFilteredEmpty", "title": "Photos · filtered view with no matches"},
+            {"name": "PhotosShelfEmpty", "title": "Photos · Videos after the last item is removed"},
             {"name": "PhotoVideo", "title": "Photos · Video playback"},
             {"name": "BackupPending", "title": "Backup · Changes waiting"},
             {"name": "HomePhotoOne", "title": "Home · One photo"},
@@ -674,15 +848,17 @@
             {"name": "FirstOpenHealth", "title": "6 · Health, first open"},
             {"name": "HealthTyped", "title": "Health, readings typed by hand"},
             {"name": "LockerFirstCheck", "title": "7 · Locker, step 1: the owner check"},
+            {"name": "AndroidLockerSetup", "title": "Locker on Android without a screen lock"},
             {"name": "LockerFirstItem", "title": "8 · Locker, step 2: the first item"},
             {"name": "FirstHomeRefused", "title": "9 · Home, photo access refused"},
             {"name": "PhotosRefused", "title": "10 · Photos, access refused"},
             {"name": "PhotosLimited", "title": "10 · Photos, only the photos chosen"},
             {"name": "RemindersRefused", "title": "10 · Reminders, access refused"},
             {"name": "BackupUnpaired", "title": "11 · Backup, before anything is paired"},
-            {"name": "PeopleTouchEmpty", "title": "10 · People, Touch with no one yet"},
+            {"name": "PeopleTouchEmpty", "title": "10 · People, Activity with no one yet"},
             {"name": "HomeBackupDayTwo", "title": "12 · Home, a day after the first item"},
-            {"name": "PeopleTouch", "title": "1 · Touch"},
+            {"name": "PeopleTouch", "title": "1 · Activity"},
+            {"name": "PeopleActivityPicker", "title": "1 · Log interaction with someone"},
             {"name": "NotesJournalEmpty", "title": "10 · Notes, Journal with no entries"},
             {"name": "AndroidFirstHome", "title": "1 · Home on first run, Android"},
             {"name": "AndroidEmptyReminders", "title": "2 · Reminders first open, Android"},
@@ -698,14 +874,16 @@
             {"name": "BackupDiscovery", "title": "Backup while finding photos"},
             {"name": "PhotosScrubber", "title": "Photos, scrub by date (proposal)"},
             {"name": "PhotosSelectDrag", "title": "Photos, selecting, a drag picks a run"},
+            {"name": "PhotosSelectionMenu", "title": "Photos, edit selected items"},
             {"name": "PhotoViewerStrip", "title": "Photos viewer, strip of neighbours (proposal)"},
-            {"name": "PhotosOnThisDay", "title": "Photos, on this day (proposal)"},
+            {"name": "PhotosOnThisDay", "title": "Photos, on this day, opened from Home"},
             {"name": "PhotoViewerCamera", "title": "Photos viewer, camera and file details (proposal)"},
             {"name": "PhotosScrolling", "title": "Photos, scrolling shows the zoom switch"},
+            {"name": "PhotosMonths", "title": "Photos by month, scrolled"},
             {"name": "PhotosFew", "title": "Photos, a few photos under a plain bar"},
             {"name": "PhotoViewerChromeHidden", "title": "Photos viewer, chrome hidden"},
             {"name": "ConnectApps", "title": "1 · Connect your apps (onboarding)"},
-            {"name": "CourtyardSheet", "title": "2 · Finish setting up (from the Home mark)"},
+            {"name": "CourtyardSheet", "title": "2 · Your setup (from the Home mark)"},
             {"name": "CourtyardSheetDone", "title": "2 · Your setup, all four done"}
           ]
         }

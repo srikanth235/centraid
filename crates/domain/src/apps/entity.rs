@@ -281,6 +281,13 @@ pub const HAS_OWN_ITEM: Read<bool> = read(
     |row| row.get(0),
 );
 
+/// Kinds shown by Home, setup, People or the replacement warning.
+macro_rules! displayed_kinds {
+    () => {
+        "('person','event','task','photo','txn','account','document','workout','reading','touch','note','locker_item')"
+    };
+}
+
 /// The live member-owned counts Home shows, across every parent. The founding person and trusted
 /// teaching notes are excluded by their stored provenance, never by title.
 pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
@@ -290,7 +297,30 @@ pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
         sql: concat!(
             "SELECT e.kind AS kind, count(*) AS count ",
             live_member_rows!(),
-            " AND e.kind > '' GROUP BY e.kind"
+            " AND e.kind IN ",
+            displayed_kinds!(),
+            " GROUP BY e.kind"
+        ),
+        params: &[],
+        reads: &["entity", "note"],
+        across: &["vault"],
+        bound: 25,
+        cursor: &[],
+    },
+    Held::of,
+);
+
+/// The rest of the shelf's inventory. Cycle entries stay private to Health.
+pub const OTHER_LIVE_COUNTS_BY_KIND: Read<Held> = read(
+    ReadDecl {
+        name: "entity.other_live_counts_by_kind",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT e.kind AS kind, count(*) AS count ",
+            live_member_rows!(),
+            " AND e.kind > '' AND e.kind <> 'cycle_day' AND e.kind NOT IN ",
+            displayed_kinds!(),
+            " GROUP BY e.kind"
         ),
         params: &[],
         reads: &["entity", "note"],
@@ -419,7 +449,7 @@ pub const REVISIONS: Read<RevisionRow> = read(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityMarks {
     pub kind: String,
-    pub version: i64,
+    pub edit_version: i64,
     pub trashed: bool,
     pub starred: bool,
     pub archived: bool,
@@ -429,7 +459,7 @@ impl EntityMarks {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             kind: row.get("kind")?,
-            version: row.get("version")?,
+            edit_version: row.get("edit_version")?,
             trashed: row.get("trashed")?,
             starred: row.get("starred")?,
             archived: row.get("archived")?,
@@ -441,7 +471,7 @@ pub const MARKS: Read<EntityMarks> = read(
     ReadDecl {
         name: "entity.marks",
         shape: Shape::ByKey,
-        sql: "SELECT kind, edit_version AS version, deleted_at IS NOT NULL AS trashed, \
+        sql: "SELECT kind, edit_version, deleted_at IS NOT NULL AS trashed, \
                      starred_at IS NOT NULL AS starred, \
                      archived_at IS NOT NULL AS archived \
               FROM entity WHERE id = :id",
@@ -483,6 +513,43 @@ pub const NAMEABLE: Read<Nameable> = read(
         cursor: &[],
     },
     Nameable::of,
+);
+
+pub const ACTION_SUBJECT: Read<(String, String)> = read(
+    ReadDecl {
+        name: "entity.action_subject",
+        shape: Shape::ByKey,
+        sql: "SELECT CASE WHEN kind = 'photo' AND (SELECT form FROM photo WHERE id = :id) = 'video' \
+                          THEN 'video' ELSE kind END AS kind, title \
+              FROM entity WHERE id = :id AND deleted_at IS NULL",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity", "photo"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| Ok((row.get("kind")?, row.get("title")?)),
+);
+
+pub const CREATION_PLACE: Read<centraid_vault::creation_place::CreationPlace> = read(
+    ReadDecl {
+        name: "entity.creation_place",
+        shape: Shape::ByKey,
+        sql: "SELECT lat_e2, lon_e2 FROM creation_place \
+              CROSS JOIN entity ON entity.id=creation_place.entity_id AND entity.kind=creation_place.entity_kind \
+              WHERE creation_place.entity_id=:id AND entity.deleted_at IS NULL",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["creation_place", "entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(centraid_vault::creation_place::CreationPlace {
+            lat_e2: row.get("lat_e2")?,
+            lon_e2: row.get("lon_e2")?,
+        })
+    },
 );
 
 pub const META_BY_ID: Read<EntityMeta> = read(
@@ -553,34 +620,44 @@ pub const SAME_NAME: Read<Named> = read(
     },
 );
 
+/// Homed files use the home index, followed by references in edge order. A cursor in
+/// the second group skips the first. A file that is also a reference appears once.
 pub const ATTACHMENTS: Read<AttachmentRow> = read(
     ReadDecl {
         name: "entity.attachments",
-        shape: Shape::BoundedChild,
-        sql: "SELECT id, kind, title, media_type, size FROM (
-                SELECT e.id AS id, e.kind AS kind, e.title AS title,
-                       COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
+        shape: Shape::PagedList,
+        sql: "SELECT linked, at, id, kind, title, media_type, size FROM (
+                SELECT 0 AS linked, e.updated_at AS at, e.id AS id, e.kind AS kind, e.title AS title,
+                       COALESCE(d.media_type, p.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
                 FROM entity e INDEXED BY entity_by_home
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
-                WHERE e.parent_id = :id AND e.parent_kind <> 'folder' AND e.kind IN ('document','photo')
-                  AND e.deleted_at IS NULL LIMIT 41
+                WHERE :after_linked <= 0 AND e.parent_id = :id AND e.parent_kind <> 'folder'
+                  AND e.kind IN ('document','photo') AND e.deleted_at IS NULL
+                  AND (e.kind, e.updated_at, e.id) > (:after_kind, :after_at, :after_id)
+                ORDER BY e.kind, e.updated_at, e.id LIMIT :n
               ) UNION ALL
-              SELECT id, kind, title, media_type, size FROM (
-                SELECT e.id AS id, e.kind AS kind, e.title AS title,
-                       COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
-                FROM edge x JOIN entity e ON e.id = x.to_id
+              SELECT linked, at, id, kind, title, media_type, size FROM (
+                SELECT 1 AS linked, 0 AS at, x.to_id AS id, e.kind AS kind, e.title AS title,
+                       COALESCE(d.media_type, p.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
+                FROM edge x CROSS JOIN entity e ON e.id = x.to_id
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
                 WHERE x.from_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL
+                  AND x.to_id > CASE WHEN :after_linked = 1 THEN :after_id ELSE x'' END
                   AND (e.parent_id IS NOT :id OR e.parent_kind = 'folder')
-                LIMIT 41
-              ) LIMIT 41",
+                ORDER BY x.to_id LIMIT :n
+              ) LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge"],
         across: &["entity", "document", "photo", "blob"],
         bound: 40,
-        cursor: &[],
+        cursor: &[
+            asc_int("linked", "after_linked"),
+            asc("kind", "after_kind"),
+            asc_int("at", "after_at"),
+            asc_id("id", "after_id"),
+        ],
     },
     AttachmentRow::of,
 );
@@ -589,15 +666,15 @@ pub const ATTACHMENTS: Read<AttachmentRow> = read(
 pub const PEOPLE_ON: Read<(String, String)> = read(
     ReadDecl {
         name: "entity.people_on",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT e.id AS id, e.title AS title FROM edge x JOIN entity e ON e.id = x.to_id \
               WHERE x.from_id = :id AND x.rel = :rel AND e.kind = 'person' AND e.deleted_at IS NULL \
-              ORDER BY x.to_id LIMIT 51",
+              AND x.to_id > :after_id ORDER BY x.to_id LIMIT :n",
         params: &[param("id", ParamTy::Id), param("rel", ParamTy::Text)],
         reads: &["edge"],
         across: &["entity"],
         bound: 50,
-        cursor: &[],
+        cursor: &[asc_id("id", "after_id")],
     },
     |row| Ok((id(row, "id")?, row.get("title")?)),
 );
@@ -1021,19 +1098,19 @@ pub const PHONE_DIFFERENCES: Read<PhoneDifferenceRow> = read(
 pub const EARLIER_VERSIONS: Read<EarlierVersionRow> = read(
     ReadDecl {
         name: "entity.earlier_versions",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT r.seq, r.at, r.touched_at, r.actor, r.origin_id, r.cause, r.state, r.body, \
                      r.autosave, rb.blob AS blob, b.size AS blob_size \
               FROM revision r \
               LEFT JOIN revision_blob rb ON rb.entity_id = r.entity_id AND rb.seq = r.seq \
                                         AND rb.slot = 'blob' \
               LEFT JOIN blob b ON b.hash = rb.blob \
-              WHERE r.entity_id = :id ORDER BY r.seq DESC LIMIT 51",
+              WHERE r.entity_id = :id AND r.seq < :before_seq ORDER BY r.seq DESC LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["revision", "revision_blob", "blob"],
         across: &[],
         bound: 50,
-        cursor: &[],
+        cursor: &[desc_int("seq", "before_seq")],
     },
     EarlierVersionRow::of,
 );
@@ -1099,11 +1176,32 @@ pub const CALENDAR_SOURCE_IDS: Read<FollowedExternalId> = read(
     FollowedExternalId::of,
 );
 
+pub const OUTSIDE_LIBRARY: Read<i64> = read(
+    ReadDecl {
+        name: "entity.outside_library",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) + (SELECT count(*) FROM entity INDEXED BY entity_archived \
+                                  WHERE :kind = 'photo' AND kind = 'photo' AND archived_at IS NOT NULL \
+                                    AND deleted_at IS NULL AND parent_id IS NULL) \
+              FROM entity INDEXED BY entity_live_kind \
+              WHERE kind = :kind AND deleted_at IS NULL AND parent_id IS NOT NULL \
+                AND (:kind = 'photo' OR parent_kind <> 'folder')",
+        params: &[param("kind", ParamTy::Text)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 pub const READS: &[ReadDecl] = &[
     STARRED.decl,
     IN_HOME.decl,
     HELD_COUNTS.decl,
     LIVE_COUNTS_BY_KIND.decl,
+    OTHER_LIVE_COUNTS_BY_KIND.decl,
+    OUTSIDE_LIBRARY.decl,
     LIVE_OF_KIND.decl,
     HAS_LIVE_MEMBER_ITEM.decl,
     HAS_TRASHED.decl,
@@ -1116,6 +1214,8 @@ pub const READS: &[ReadDecl] = &[
     MARKS.decl,
     NAMEABLE.decl,
     SOURCE_ENTITY.decl,
+    ACTION_SUBJECT.decl,
+    CREATION_PLACE.decl,
     META_BY_ID.decl,
     SAME_NAME.decl,
     ATTACHMENTS.decl,

@@ -5,7 +5,7 @@
 //! `is`, `contains` or `matches` (a wildcard: `*` any run, `?` one character,
 //! everything else literal; no regex) — and optionally by an amount range on the
 //! **magnitude** and by account. The pattern is one JSON value on the row:
-//! `{"match", "text", "min", "max", "account"}`, the keys a rule does not use
+//! `{"match_mode", "match_text", "min", "max", "account"}`, the keys a rule does not use
 //! left out.
 //!
 //! All matching rules apply in reverse [`Rule::by_priority`] order; the last one
@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value as Json, json};
 
-use crate::commands::money::{fileable, is_live};
+use crate::commands::money::{self, fileable, is_live};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk};
 use crate::error::Result;
 use crate::model::Kind;
@@ -169,6 +169,7 @@ struct Draft {
     text: String,
     min: Option<i64>,
     max: Option<i64>,
+    currency: Option<String>,
     account: Option<String>,
     category: Option<String>,
     display_name: Option<String>,
@@ -178,27 +179,22 @@ struct Draft {
 // Pin global bounds to the vault currency at creation, even if the default later changes.
 fn amount_currency(
     ctx: &CommandCtx<'_, '_>,
-    draft: &Draft,
+    account: Option<&str>,
     previous: Option<&Rule>,
-) -> Result<Option<String>> {
-    if draft.min.is_none() && draft.max.is_none() {
-        return Ok(None);
-    }
-    if let Some(account) = &draft.account {
-        return Ok(Some(ctx.connection().query_row(
-            "SELECT currency FROM account WHERE id = ?1",
-            [crate::id::parse_id_bytes(account)?],
-            |row| row.get(0),
-        )?));
+) -> Result<String> {
+    if let Some(id) = account {
+        return money::account_currency(ctx.connection(), id);
     }
     if let Some(currency) = previous.and_then(|rule| rule.amount_currency.clone()) {
-        return Ok(Some(currency));
+        return Ok(currency);
     }
-    Ok(Some(ctx.connection().query_row(
-        "SELECT currency FROM vault",
-        [],
-        |row| row.get(0),
-    )?))
+    Ok(ctx
+        .connection()
+        .query_row("SELECT currency FROM vault", [], |row| row.get(0))?)
+}
+
+fn bound(value: Option<i64>, currency: Option<&str>) -> Option<String> {
+    value.zip(currency).map(|(n, code)| money::decimal(n, code))
 }
 
 fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Rule> {
@@ -243,16 +239,32 @@ pub fn load(connection: &rusqlite::Connection) -> Result<Vec<Rule>> {
 }
 
 /// The draft a command states, over the stored one when it edits.
-fn draft(ctx: &CommandCtx<'_, '_>, base: Option<&Rule>, held_text: Option<&str>) -> Draft {
+fn draft(ctx: &CommandCtx<'_, '_>, base: Option<&Rule>, held_text: Option<&str>) -> Result<Draft> {
     let stated = |key: &str| ctx.input.get(key);
     let text = |key: &str, held: Option<String>| match stated(key) {
         None => held,
         Some(value) => value.as_str().map(|text| text.trim().to_owned()),
     };
-    let int = |key: &str, held: Option<i64>| match stated(key) {
-        None => held,
-        Some(value) => value.as_i64(),
+    let account = text("account_id", base.and_then(|rule| rule.account.clone()));
+    let currency = amount_currency(ctx, account.as_deref(), base)?;
+    let amount = |key: &str, held: Option<i64>| -> Result<Option<i64>> {
+        match stated(key) {
+            None => held
+                .map(|v| {
+                    let old = base
+                        .and_then(|rule| rule.amount_currency.as_deref())
+                        .unwrap_or(&currency);
+                    money::Flow::In.restate(v, old, &currency)
+                })
+                .transpose(),
+            Some(value) => value
+                .as_str()
+                .map(|v| money::parse(v, &currency))
+                .transpose(),
+        }
     };
+    let min = amount("min", base.and_then(|rule| rule.min))?;
+    let max = amount("max", base.and_then(|rule| rule.max))?;
     let enabled = match stated("enabled").and_then(Json::as_bool) {
         Some(flag) => flag,
         None => base.is_none_or(|rule| rule.enabled),
@@ -262,23 +274,24 @@ fn draft(ctx: &CommandCtx<'_, '_>, base: Option<&Rule>, held_text: Option<&str>)
         Some(Json::Null) => None,
         Some(value) => Some(value.clone()),
     };
-    Draft {
+    Ok(Draft {
         scope: text("scope", base.map(|rule| rule.scope.clone()))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "txn".to_owned()),
         enabled,
-        kind: text("match", base.map(|rule| rule.kind.clone())).unwrap_or_default(),
-        text: text("text", held_text.map(str::to_owned)).unwrap_or_default(),
-        min: int("min", base.and_then(|rule| rule.min)),
-        max: int("max", base.and_then(|rule| rule.max)),
-        account: text("account_id", base.and_then(|rule| rule.account.clone())),
+        kind: text("match_mode", base.map(|rule| rule.kind.clone())).unwrap_or_default(),
+        text: text("match_text", held_text.map(str::to_owned)).unwrap_or_default(),
+        min,
+        max,
+        currency: (min.is_some() || max.is_some()).then_some(currency),
+        account,
         category: text("category_id", base.and_then(|rule| rule.category.clone())),
         display_name: text(
             "display_name",
             base.and_then(|rule| rule.display_name.clone()),
         ),
         action_json,
-    }
+    })
 }
 
 fn judge(ctx: &CommandCtx<'_, '_>, draft: &Draft, moved: bool) -> Result<Option<String>> {
@@ -373,54 +386,24 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some("A rule with that `id` already exists.".to_owned()));
     }
-    judge(ctx, &draft(ctx, None, None), true)
+    judge(ctx, &draft(ctx, None, None)?, true)
 }
 
 #[derive(serde::Deserialize)]
 struct AddRuleInput {
     id: Option<String>,
-    scope: Option<String>,
-    enabled: Option<bool>,
-    #[serde(rename = "match")]
-    kind: String,
-    text: String,
-    min: Option<i64>,
-    max: Option<i64>,
-    account_id: Option<String>,
-    category_id: Option<String>,
-    display_name: Option<String>,
-    action_json: Option<Json>,
     position: Option<f64>,
 }
 
 fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: AddRuleInput = ctx.parse_input()?;
-    let scope = input
-        .scope
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("txn")
-        .to_owned();
-    let enabled = input.enabled.unwrap_or(true);
-    let draft = Draft {
-        scope: scope.clone(),
-        enabled,
-        kind: input.kind.trim().to_owned(),
-        text: input.text.trim().to_owned(),
-        min: input.min,
-        max: input.max,
-        account: input.account_id.map(|s| s.trim().to_owned()),
-        category: input.category_id.map(|s| s.trim().to_owned()),
-        display_name: input.display_name.map(|s| s.trim().to_owned()),
-        action_json: input.action_json,
-    };
+    let draft = draft(ctx, None, None)?;
     let id = input.id.unwrap_or_else(|| ctx.next_id());
     let position: f64 = match input.position {
         Some(position) => position,
         None => ctx.connection().query_row(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM rule WHERE scope = ?1",
-            [&scope],
+            [&draft.scope],
             |row| row.get(0),
         )?,
     };
@@ -443,10 +426,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             position,
             ctx.now_ms,
             crate::id::parse_opt_id_bytes(draft.account.as_deref())?,
-            amount_currency(ctx, &draft, None)?,
+            draft.currency,
         ],
     )?;
-    Ok(json!({ "id": id, "position": position, "scope": scope, "enabled": enabled }))
+    Ok(json!({ "id": id, "position": position, "scope": draft.scope, "enabled": draft.enabled }))
 }
 
 fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -456,20 +439,16 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(expected) = ctx.input.get("expected_current") {
         let expected_mode = expected.get("match_mode").and_then(Json::as_str);
         let expected_text = expected.get("match_text").and_then(Json::as_str);
-        let expected_min = expected.get("min_minor").and_then(|v| {
-            if v.is_null() {
-                Some(None)
-            } else {
-                v.as_i64().map(Some)
-            }
-        });
-        let expected_max = expected.get("max_minor").and_then(|v| {
-            if v.is_null() {
-                Some(None)
-            } else {
-                v.as_i64().map(Some)
-            }
-        });
+        let expected_bound = |key: &str, held: Option<i64>| -> Result<Option<i64>> {
+            let Some(raw) = expected.get(key) else {
+                return Ok(held);
+            };
+            let Some(value) = raw.as_str() else {
+                return Ok(None);
+            };
+            let code = amount_currency(ctx, rule.account.as_deref(), Some(&rule))?;
+            money::parse(value, &code).map(Some)
+        };
         let expected_category = expected.get("category_id").and_then(|value| {
             if value.is_null() {
                 Some(None)
@@ -493,8 +472,8 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             && expected
                 .get("enabled")
                 .is_none_or(|v| v.as_bool() == Some(rule.enabled))
-            && expected_min.unwrap_or(rule.min) == rule.min
-            && expected_max.unwrap_or(rule.max) == rule.max
+            && expected_bound("min", rule.min)? == rule.min
+            && expected_bound("max", rule.max)? == rule.max
             && expected
                 .get("account_id")
                 .is_none_or(|v| v.as_str() == rule.account.as_deref())
@@ -516,34 +495,12 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     }
     let moved = ctx.input.get("category_id").is_some();
-    judge(ctx, &draft(ctx, Some(&rule), Some(&held_text)), moved)
+    judge(ctx, &draft(ctx, Some(&rule), Some(&held_text))?, moved)
 }
 
 #[derive(serde::Deserialize)]
 struct EditRuleInput {
     id: String,
-    scope: Option<String>,
-    enabled: Option<bool>,
-    #[serde(
-        rename = "match",
-        default,
-        deserialize_with = "crate::commands::deserialize_patch"
-    )]
-    kind: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    text: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    min: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    max: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    account_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    category_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    display_name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    action_json: Option<Option<Json>>,
     position: Option<f64>,
 }
 
@@ -552,50 +509,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let Some((rule, held_text)) = stored(ctx, &input.id)? else {
         return Ok(json!({ "id": input.id, "changed": false }));
     };
-    let trim_opt = |v: Option<String>| v.map(|s| s.trim().to_owned());
-    let draft = Draft {
-        scope: input
-            .scope
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&rule.scope)
-            .to_owned(),
-        enabled: input.enabled.unwrap_or(rule.enabled),
-        kind: input
-            .kind
-            .as_ref()
-            .map(|v| trim_opt(v.clone()))
-            .unwrap_or_else(|| Some(rule.kind.clone()))
-            .unwrap_or_default(),
-        text: input
-            .text
-            .as_ref()
-            .map(|v| trim_opt(v.clone()))
-            .unwrap_or_else(|| Some(held_text.clone()))
-            .unwrap_or_default(),
-        min: input.min.unwrap_or(rule.min),
-        max: input.max.unwrap_or(rule.max),
-        account: input
-            .account_id
-            .as_ref()
-            .map(|v| trim_opt(v.clone()))
-            .unwrap_or_else(|| rule.account.clone()),
-        category: input
-            .category_id
-            .as_ref()
-            .map(|v| trim_opt(v.clone()))
-            .unwrap_or_else(|| rule.category.clone()),
-        display_name: input
-            .display_name
-            .as_ref()
-            .map(|v| trim_opt(v.clone()))
-            .unwrap_or_else(|| rule.display_name.clone()),
-        action_json: input
-            .action_json
-            .clone()
-            .unwrap_or_else(|| rule.action_json.clone()),
-    };
+    let draft = draft(ctx, Some(&rule), Some(&held_text))?;
     let position = input.position.unwrap_or(rule.position);
     let current_category = draft.category.clone();
     let current_display_name = draft.display_name.clone();
@@ -622,41 +536,47 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             action_text,
             position,
             crate::id::parse_opt_id_bytes(draft.account.as_deref())?,
-            amount_currency(ctx, &draft, Some(&rule))?,
+            draft.currency,
         ],
     )? > 0;
     // A rule is no record, so the history keeps none: the answer names what each field the
     // command stated held before, and the same edit with those values takes it back.
     let replaced = changed.then(|| {
         let mut map = serde_json::Map::new();
-        if input.scope.is_some() {
+        if ctx.input.get("scope").is_some() {
             map.insert("scope".to_owned(), json!(rule.scope));
         }
-        if input.enabled.is_some() {
+        if ctx.input.get("enabled").is_some() {
             map.insert("enabled".to_owned(), json!(rule.enabled));
         }
-        if input.kind.is_some() {
-            map.insert("match".to_owned(), json!(rule.kind));
+        if ctx.input.get("match_mode").is_some() {
+            map.insert("match_mode".to_owned(), json!(rule.kind));
         }
-        if input.text.is_some() {
-            map.insert("text".to_owned(), json!(held_text));
+        if ctx.input.get("match_text").is_some() {
+            map.insert("match_text".to_owned(), json!(held_text));
         }
-        if input.min.is_some() {
-            map.insert("min".to_owned(), json!(rule.min));
+        if ctx.input.get("min").is_some() {
+            map.insert(
+                "min".to_owned(),
+                json!(bound(rule.min, rule.amount_currency.as_deref())),
+            );
         }
-        if input.max.is_some() {
-            map.insert("max".to_owned(), json!(rule.max));
+        if ctx.input.get("max").is_some() {
+            map.insert(
+                "max".to_owned(),
+                json!(bound(rule.max, rule.amount_currency.as_deref())),
+            );
         }
-        if input.account_id.is_some() {
+        if ctx.input.get("account_id").is_some() {
             map.insert("account_id".to_owned(), json!(rule.account));
         }
-        if input.category_id.is_some() {
+        if ctx.input.get("category_id").is_some() {
             map.insert("category_id".to_owned(), json!(rule.category));
         }
-        if input.display_name.is_some() {
+        if ctx.input.get("display_name").is_some() {
             map.insert("display_name".to_owned(), json!(rule.display_name));
         }
-        if input.action_json.is_some() {
+        if ctx.input.get("action_json").is_some() {
             map.insert("action_json".to_owned(), json!(rule.action_json));
         }
         if input.position.is_some() {
@@ -665,20 +585,26 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         let mut expected_current = serde_json::Map::from_iter([
             ("match_mode".to_owned(), json!(draft.kind)),
             ("match_text".to_owned(), json!(draft.text)),
-            ("min_minor".to_owned(), json!(draft.min)),
+            (
+                "min".to_owned(),
+                json!(bound(draft.min, draft.currency.as_deref())),
+            ),
             ("account_id".to_owned(), json!(draft.account)),
-            ("max_minor".to_owned(), json!(draft.max)),
+            (
+                "max".to_owned(),
+                json!(bound(draft.max, draft.currency.as_deref())),
+            ),
             ("category_id".to_owned(), json!(current_category)),
             ("display_name".to_owned(), json!(current_display_name)),
             ("position".to_owned(), json!(position)),
         ]);
-        if draft.scope != "txn" || input.scope.is_some() {
+        if draft.scope != "txn" || ctx.input.get("scope").is_some() {
             expected_current.insert("scope".to_owned(), json!(draft.scope));
         }
-        if !draft.enabled || input.enabled.is_some() {
+        if !draft.enabled || ctx.input.get("enabled").is_some() {
             expected_current.insert("enabled".to_owned(), json!(draft.enabled));
         }
-        if draft.action_json.is_some() || input.action_json.is_some() {
+        if draft.action_json.is_some() || ctx.input.get("action_json").is_some() {
             expected_current.insert("action_json".to_owned(), json!(draft.action_json));
         }
         map.insert(
@@ -702,10 +628,10 @@ fn delete(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             "id": rule.id,
             "scope": rule.scope,
             "enabled": rule.enabled,
-            "match": rule.kind,
-            "text": rule.text,
-            "min": rule.min,
-            "max": rule.max,
+            "match_mode": rule.kind,
+            "match_text": rule.text,
+            "min": bound(rule.min, rule.amount_currency.as_deref()),
+            "max": bound(rule.max, rule.amount_currency.as_deref()),
             "account_id": rule.account,
             "category_id": rule.category,
             "display_name": rule.display_name,
@@ -1045,12 +971,12 @@ macro_rules! rule_properties {
             $crate::lookups::vocab_json!(rule_scope),
             r#" },
         "enabled": { "type": "boolean" },
-        "match": { "enum": "#,
+        "match_mode": { "enum": "#,
             $crate::lookups::vocab_json!(rule_match_mode),
             r#" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "min": { "type": ["integer", "null"], "minimum": 0 },
-        "max": { "type": ["integer", "null"], "minimum": 0 },
+        "match_text": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "min": { "type": ["string", "null"], "minLength": 1 },
+        "max": { "type": ["string", "null"], "minLength": 1 },
         "account_id": { "type": ["string", "null"], "minLength": 1 },
         "category_id": { "type": ["string", "null"], "minLength": 1 },
         "display_name": { "type": ["string", "null"], "maxLength": 80 },
@@ -1061,7 +987,7 @@ macro_rules! rule_properties {
 }
 
 const ADD_SCHEMA: &str = concat!(
-    r#"{ "type": "object", "required": ["match", "text"],
+    r#"{ "type": "object", "required": ["match_mode", "match_text"],
         "additionalProperties": false,
         "properties": { "id": { "type": "string", "minLength": 1 }, "#,
     rule_properties!(),
@@ -1084,8 +1010,8 @@ const EDIT_SCHEMA: &str = concat!(
     crate::lookups::vocab_json!(rule_match_mode),
     r#" },
             "match_text": { "type": "string", "minLength": 1 },
-            "min_minor": { "type": ["integer", "null"], "minimum": 0 },
-            "max_minor": { "type": ["integer", "null"], "minimum": 0 },
+            "min": { "type": ["string", "null"], "minLength": 1 },
+            "max": { "type": ["string", "null"], "minLength": 1 },
             "account_id": { "type": ["string", "null"] },
             "category_id": { "type": ["string", "null"], "minLength": 1 },
             "display_name": { "type": ["string", "null"] },
@@ -1100,11 +1026,11 @@ const EDIT_SCHEMA: &str = concat!(
 pub fn definitions() -> Vec<CommandDefinition> {
     const ADD: &[CommandCondition] = &[CommandCondition {
         predicate: "rule_is_new_and_sound",
-        check: pre_add,
+        check: |ctx| money::checked(pre_add(ctx)),
     }];
     const EDIT: &[CommandCondition] = &[CommandCondition {
         predicate: "rule_exists_and_is_sound",
-        check: pre_edit,
+        check: |ctx| money::checked(pre_edit(ctx)),
     }];
     const APPLY: &[CommandCondition] = &[CommandCondition {
         predicate: "rule_exists",

@@ -93,6 +93,14 @@ impl Keyring {
         }
     }
 
+    pub(crate) fn fill_watch(
+        &self,
+        keeper: &crate::locker_fill::keeper::Keeper,
+    ) -> Option<crate::locker_fill::keeper::Watch> {
+        let seed = self.locker_seed.as_ref()?.clone();
+        Some(keeper.watch(self.vault_hex(), seed, self.vault.index))
+    }
+
     /// The vault's id: its identity public key.
     #[must_use]
     pub fn vault_id(&self) -> VaultId {
@@ -444,23 +452,21 @@ impl Plane {
     /// which reads as full.
     #[must_use]
     pub fn free_bytes(&self) -> u64 {
-        let dir = self
-            .vault_file
-            .parent()
-            .unwrap_or(Path::new("."))
-            .to_path_buf();
-        // `statvfs` is POSIX, which covers both phones; on any other target the volume is read
-        // as full, which gives staging nothing (C-D23) rather than a budget the target cannot
-        // vouch for.
-        #[cfg(unix)]
-        let free =
-            rustix::fs::statvfs(&dir).map_or(0, |stat| stat.f_bavail.saturating_mul(stat.f_frsize));
-        #[cfg(not(unix))]
-        let free = {
-            let _ = &dir;
-            0_u64
-        };
-        free.min(self.pretend_free.load(std::sync::atomic::Ordering::SeqCst))
+        self.available_bytes(self.vault_file.parent().unwrap_or(Path::new(".")))
+            .unwrap_or(0)
+    }
+
+    #[cfg(unix)]
+    fn available_bytes(&self, dir: &Path) -> Option<u64> {
+        let stat = rustix::fs::statvfs(dir).ok()?;
+        let available = stat.f_bavail.saturating_mul(stat.f_frsize);
+        let cap = self.pretend_free.load(std::sync::atomic::Ordering::SeqCst);
+        (stat.f_frsize != 0).then_some(available.min(cap))
+    }
+
+    #[cfg(not(unix))]
+    fn available_bytes(&self, _dir: &Path) -> Option<u64> {
+        None
     }
 }
 
@@ -643,8 +649,7 @@ pub(crate) fn publish_discovery_slot_for(
     runtime: &tokio::runtime::Handle,
 ) -> bool {
     use centraid_gateway::client::pkarr::{
-        build_discovery_slot_packet, default_pkarr_client, pkarr_client_with_relays,
-        publish_discovery_slot,
+        build_discovery_slot_packet, phone_pkarr_client, publish_discovery_slot,
     };
     use centraid_gateway::client::{Client, Destination};
     use centraid_gateway::rules::discovery::{DISCOVERY_VERSION, DiscoverySlot};
@@ -671,8 +676,8 @@ pub(crate) fn publish_discovery_slot_for(
         },
     };
     let k_backup = *keyring.backup.k_backup();
-    let relays = plane.pkarr_relays().map(ToOwned::to_owned);
-    let packet = if matches!(relays.as_deref(), Some([])) {
+    let relays = plane.pkarr_relays();
+    let packet = if matches!(relays, Some([])) {
         match build_discovery_slot_packet(&k_backup, &slot) {
             Ok(packet) => Some(packet),
             Err(error) => {
@@ -681,42 +686,28 @@ pub(crate) fn publish_discovery_slot_for(
             }
         }
     } else {
-        let pkarr = match relays.as_deref() {
-            Some(list) => {
-                let refs: Vec<&str> = list.iter().map(String::as_str).collect();
-                pkarr_client_with_relays(&refs)
+        let outcome = runtime.block_on(async {
+            tokio::time::timeout(DISCOVERY_PUBLISH_TIMEOUT, async {
+                let pkarr = phone_pkarr_client(relays).await?;
+                let packet = publish_discovery_slot(&k_backup, &slot, &pkarr).await?;
+                let visible = centraid_gateway::client::pkarr::resolve_discovery_slot(
+                    &k_backup, slot_num, &pkarr,
+                )
+                .await?;
+                Ok::<_, centraid_gateway::client::pkarr::PkarrError>(
+                    visible.filter(|read| read == &slot).map(|_| packet),
+                )
+            })
+            .await
+        });
+        match outcome {
+            Ok(Ok(packet)) => packet,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, slot = slot_num, "Pkarr CD2 slot publish failed");
+                None
             }
-            None => default_pkarr_client(),
-        };
-        match pkarr {
-            Ok(pkarr) => {
-                let outcome = runtime.block_on(async {
-                    tokio::time::timeout(DISCOVERY_PUBLISH_TIMEOUT, async {
-                        let packet = publish_discovery_slot(&k_backup, &slot, &pkarr).await?;
-                        let visible = centraid_gateway::client::pkarr::resolve_discovery_slot(
-                            &k_backup, slot_num, &pkarr,
-                        )
-                        .await?;
-                        Ok::<_, centraid_gateway::client::pkarr::PkarrError>(
-                            visible.filter(|read| read == &slot).map(|_| packet),
-                        )
-                    })
-                    .await
-                });
-                match outcome {
-                    Ok(Ok(packet)) => packet,
-                    Ok(Err(error)) => {
-                        tracing::debug!(%error, slot = slot_num, "Pkarr CD2 slot publish failed");
-                        None
-                    }
-                    Err(_) => {
-                        tracing::debug!(slot = slot_num, "Pkarr CD2 slot publish timed out");
-                        None
-                    }
-                }
-            }
-            Err(error) => {
-                tracing::debug!(%error, slot = slot_num, "Pkarr client creation failed");
+            Err(_) => {
+                tracing::debug!(slot = slot_num, "Pkarr CD2 slot publish timed out");
                 None
             }
         }
@@ -1681,7 +1672,7 @@ mod first_item_tests {
                 registry,
                 principal,
                 &Command::new(
-                    "note.create",
+                    "note.add",
                     json!({"title": title, "body": "Typed note body"}),
                 ),
             )

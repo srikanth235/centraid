@@ -3,10 +3,10 @@
 //! address, so two of one name can be told apart. Where several can be chosen the rows are ticked and
 //! Done puts them all, with one Undo; a name nobody has can be added there and is saved with them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{cards, entity, people as reads};
+use centraid_domain::apps::{cards, entity, people as reads, photos as photo_reads};
 use centraid_domain::read::Args;
 use centraid_search::{Answer as SearchAnswer, SearchRequest};
 use centraid_vault::model::fold_label;
@@ -18,7 +18,7 @@ use super::frame::room;
 use super::person_links::{Tie, name_words, picker_route};
 use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, RoomScreen};
 use super::selector::{Act, Handler};
-use crate::strings::{Locale, fill, people as words, shared};
+use crate::strings::{Locale, fill, people as words, photos, shared};
 
 const EN: Locale = Locale::En;
 const SEARCH: &str = "picker_query";
@@ -31,6 +31,45 @@ pub enum For {
     Tie(Tie),
     List,
     Merge,
+    Interaction,
+    /// The other person of a relationship: a tap hands them back to the sheet.
+    Relative,
+}
+
+/// A person on only some of the photos starts unchanged. A tap applies to all, the next
+/// clears all, and a third restores the original mix.
+#[derive(Default)]
+struct PhotoLinks {
+    ids: Vec<String>,
+    linked: BTreeMap<String, BTreeSet<String>>,
+    clear: BTreeSet<String>,
+}
+
+impl PhotoLinks {
+    fn mixed(&self, person: &str) -> bool {
+        self.linked
+            .get(person)
+            .is_some_and(|on| on.len() < self.ids.len())
+    }
+
+    fn read(b: &mut Build<'_>, route: &str) -> Result<Self, String> {
+        let mut links = Self {
+            ids: super::photos::edit_targets(b, route)?
+                .into_iter()
+                .map(|photo| photo.id)
+                .collect(),
+            ..Self::default()
+        };
+        for page in links.ids.chunks(photo_reads::TILES_AT_ONCE) {
+            let pairs = b
+                .all(&photo_reads::SELECTION_PEOPLE, &photo_reads::tiles_of(page))
+                .map_err(|error| error.0)?;
+            for (photo, person) in pairs {
+                links.linked.entry(person).or_default().insert(photo);
+            }
+        }
+        Ok(links)
+    }
 }
 
 pub struct PersonPicker {
@@ -40,6 +79,7 @@ pub struct PersonPicker {
     /// Who was chosen when the picker opened, in order.
     held: Option<Vec<String>>,
     picked: BTreeSet<String>,
+    photos: PhotoLinks,
     /// Names typed here that nobody had. They are saved with Done.
     made: Vec<reads::Pick>,
     loaded: usize,
@@ -54,25 +94,53 @@ impl PersonPicker {
             name: String::new(),
             held: None,
             picked: BTreeSet::new(),
+            photos: PhotoLinks::default(),
             made: Vec::new(),
             loaded: reads::PICKS.decl.bound,
         }
     }
 
     fn several(&self) -> bool {
-        !matches!(self.what, For::Merge)
+        matches!(self.what, For::Tie(_) | For::List)
     }
 
     fn title(&self) -> String {
         match self.what {
+            For::Tie(Tie::Depicts) if self.id.contains(',') => photos::edit_people(EN),
             For::Tie(_) => shared::people_add(EN),
             For::List => fill(&words::add_member_title(EN), &[("list", &self.name)]),
             For::Merge => super::naming::merge_pick_title("person", &self.name),
+            For::Interaction => words::catch_up(EN),
+            For::Relative => words::relation_person(EN),
         }
     }
 
     fn open(&mut self, b: &mut Build<'_>) -> Result<(), String> {
         if self.held.is_some() {
+            return Ok(());
+        }
+        if matches!(self.what, For::Interaction) {
+            self.id = b
+                .run(&reads::SELF_ID, &Args::new())
+                .map_err(|refused| refused.0)?
+                .rows
+                .into_iter()
+                .next()
+                .ok_or_else(|| shared::read_failed(EN))?
+                .0;
+            self.held = Some(Vec::new());
+            return Ok(());
+        }
+        if matches!(self.what, For::Tie(Tie::Depicts)) && self.id.contains(',') {
+            self.photos = PhotoLinks::read(b, &self.id)?;
+            self.picked = self
+                .photos
+                .linked
+                .keys()
+                .filter(|id| !self.photos.mixed(id))
+                .cloned()
+                .collect();
+            self.held = Some(self.photos.linked.keys().cloned().collect());
             return Ok(());
         }
         let meta = b
@@ -86,12 +154,11 @@ impl PersonPicker {
             .unwrap_or_default();
         let held: Vec<String> = match &self.what {
             For::Tie(tie) => b
-                .run(
+                .all(
                     &entity::PEOPLE_ON,
                     &Args::new().text("id", &self.id).text("rel", tie.rel()),
                 )
                 .map_err(|refused| refused.0)?
-                .rows
                 .into_iter()
                 .map(|(person, _)| person)
                 .collect(),
@@ -101,7 +168,7 @@ impl PersonPicker {
                 .into_iter()
                 .map(|person| person.id)
                 .collect(),
-            For::Merge => Vec::new(),
+            For::Merge | For::Interaction | For::Relative => Vec::new(),
         };
         self.picked = held.iter().cloned().collect();
         self.held = Some(held);
@@ -117,7 +184,7 @@ impl PersonPicker {
             Some((times, _)) => *times += 1,
             None => found.push((1, id)),
         };
-        if self.several() {
+        if !matches!(self.what, For::Merge) {
             for person in b
                 .run(&reads::LAST_STARRED, &Args::new())
                 .map_err(refused)?
@@ -162,8 +229,10 @@ impl PersonPicker {
     }
 
     fn search(&self, b: &mut Build<'_>, term: &str) -> Result<Vec<(String, String)>, String> {
-        let request = SearchRequest::across(vec!["person".to_owned()], term, MATCHES)
-            .excluding(vec![self.id.clone()]);
+        let mut request = SearchRequest::across(vec!["person".to_owned()], term, MATCHES);
+        if self.photos.ids.is_empty() {
+            request = request.excluding(vec![self.id.clone()]);
+        }
         match b.door.search_page(&request).map_err(|refused| refused.0)? {
             SearchAnswer::Data { page, .. } => Ok(page
                 .rows
@@ -175,10 +244,11 @@ impl PersonPicker {
     }
 
     fn row(&self, b: &mut Build<'_>, person: &reads::Pick) -> wire::RoomBlock {
-        let tap = if self.several() {
-            Handler::Tag(format!("tick:{}", person.id))
-        } else {
-            Handler::Open(format!("person/{}/merge/{}", self.id, person.id))
+        let tap = match self.what {
+            For::Interaction => Handler::Tag(format!("log:{}", person.id)),
+            For::Relative => Handler::Tag(format!("choose:{}", person.id)),
+            For::Merge => Handler::Open(format!("person/{}/merge/{}", self.id, person.id)),
+            For::List | For::Tie(_) => Handler::Tag(format!("tick:{}", person.id)),
         };
         let row = blocks::row(
             &mut b.sel,
@@ -189,7 +259,23 @@ impl PersonPicker {
         .meta(person.reach.as_deref().unwrap_or_default())
         .mark(super::people::avatar(&person.title, &person.id));
         if self.several() {
-            row.picking(self.picked.contains(&person.id)).into_block()
+            let picked = self.picked.contains(&person.id);
+            let row = if !picked && self.photos.mixed(&person.id) {
+                let state = if self.photos.clear.contains(&person.id) {
+                    photos::people_none(EN)
+                } else {
+                    photos::people_some(EN)
+                };
+                row.meta(
+                    &person
+                        .reach
+                        .as_ref()
+                        .map_or_else(|| state.clone(), |reach| format!("{state} · {reach}")),
+                )
+            } else {
+                row
+            };
+            row.picking(picked).into_block()
         } else {
             row.into_block()
         }
@@ -245,7 +331,8 @@ impl PersonPicker {
             out.push(section.into_block());
         }
         if out.is_empty() {
-            let new = self.several().then(|| {
+            let can_add = !matches!(self.what, For::Merge);
+            let new = can_add.then(|| {
                 blocks::action(
                     &mut b.sel,
                     "empty/new",
@@ -254,7 +341,7 @@ impl PersonPicker {
                     Handler::Open(super::people::NEW_PERSON.to_owned()),
                 )
             });
-            let none = if self.several() {
+            let none = if can_add {
                 shared::people_none(EN)
             } else {
                 words::merge_empty_body(EN)
@@ -296,7 +383,7 @@ impl PersonPicker {
                     .into_block(),
             );
         }
-        if self.several() && !exact {
+        if (self.several() || matches!(self.what, For::Relative)) && !exact {
             let new = blocks::row(
                 &mut b.sel,
                 "pick/new",
@@ -315,7 +402,12 @@ impl PersonPicker {
     }
 
     fn changes(&self) -> (Vec<&String>, Vec<&String>) {
-        let held = self.held.iter().flatten().collect::<BTreeSet<_>>();
+        let held = self
+            .held
+            .iter()
+            .flatten()
+            .filter(|id| !self.photos.mixed(id) || self.photos.clear.contains(id.as_str()))
+            .collect::<BTreeSet<_>>();
         (
             self.picked.iter().filter(|id| !held.contains(id)).collect(),
             held.iter()
@@ -328,7 +420,7 @@ impl PersonPicker {
     fn rel(&self) -> &'static str {
         match &self.what {
             For::Tie(tie) => tie.rel(),
-            For::List | For::Merge => "contains",
+            For::List | For::Merge | For::Interaction | For::Relative => "contains",
         }
     }
 
@@ -337,10 +429,10 @@ impl PersonPicker {
         if added.is_empty() && removed.is_empty() {
             return Outcome::pop();
         }
-        let edge = |command: &str, person: &str| {
+        let edge = |command: &str, from: &str, person: &str| {
             Act::new(
                 command,
-                json!({ "from": self.id, "rel": self.rel(), "to": person }),
+                json!({ "from": from, "rel": self.rel(), "to": person }),
             )
         };
         let mut acts: Vec<Act> = self
@@ -354,8 +446,29 @@ impl PersonPicker {
                 )
             })
             .collect();
-        acts.extend(added.iter().map(|person| edge("edge.add", person)));
-        acts.extend(removed.iter().map(|person| edge("edge.remove", person)));
+        if self.photos.ids.is_empty() {
+            acts.extend(
+                added
+                    .iter()
+                    .map(|person| edge("edge.add", &self.id, person)),
+            );
+            acts.extend(
+                removed
+                    .iter()
+                    .map(|person| edge("edge.remove", &self.id, person)),
+            );
+        } else {
+            for person in added.iter().chain(&removed) {
+                let before = self.photos.linked.get(person.as_str());
+                let after = self.picked.contains(person.as_str());
+                let command = if after { "edge.add" } else { "edge.remove" };
+                for photo in &self.photos.ids {
+                    if before.is_some_and(|on| on.contains(photo)) != after {
+                        acts.push(edge(command, photo, person));
+                    }
+                }
+            }
+        }
         let said = match (added.len() as u64, removed.len() as u64) {
             (n, 0) => words::picker_added(EN, n),
             (0, n) => words::picker_removed(EN, n),
@@ -391,6 +504,8 @@ impl RoomScreen for PersonPicker {
             For::Tie(tie) => picker_route(*tie, &self.id),
             For::List => format!("people/list/{}/add", self.id),
             For::Merge => format!("person/{}/merge", self.id),
+            For::Interaction => super::people::LOG_INTERACTION.to_owned(),
+            For::Relative => super::people_relation::pick_route(&self.id),
         }
     }
 
@@ -448,8 +563,18 @@ impl RoomScreen for PersonPicker {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if let Some(id) = tag.strip_prefix("log:") {
+            return Outcome::swap(&format!("person/{id}/touch-kind"));
+        }
+        if let Some(id) = tag.strip_prefix("choose:") {
+            return Outcome::answer(id);
+        }
         if let Some(id) = tag.strip_prefix("tick:") {
-            if !self.picked.remove(id) {
+            if self.picked.remove(id) {
+                if self.photos.mixed(id) {
+                    self.photos.clear.insert(id.to_owned());
+                }
+            } else if !self.photos.clear.remove(id) {
                 self.picked.insert(id.to_owned());
             }
             return Outcome::default();
@@ -457,6 +582,12 @@ impl RoomScreen for PersonPicker {
         match tag {
             "new" => {
                 let title = e.ui.fields.value(SEARCH).unwrap_or("").trim().to_owned();
+                if matches!(self.what, For::Relative) {
+                    return Outcome::answer(&format!(
+                        "{}{title}",
+                        super::people_relation::NEW_NAME
+                    ));
+                }
                 if !title.is_empty() {
                     let id = super::mint_uuid_v7(e.door.now_ms());
                     self.picked.insert(id.clone());

@@ -583,10 +583,12 @@ pub(super) fn facts(b: &mut Build<'_>, state: &Value, currency: &str) -> Vec<(St
         for minutes in
             rows_of(state, "reminder").filter_map(|lead| lead.get("offset_min")?.as_i64())
         {
-            out.push((
-                shared::history_alert(EN),
-                reminders::alert_label(minutes, day_only, b.door.hour_cycle()),
-            ));
+            let said = if state.get("event").is_some() {
+                super::alert_sheet::event_lead(b.door, minutes, day_only)
+            } else {
+                super::notify_words::task_lead(minutes, day_only, b.door.hour_cycle())
+            };
+            out.push((shared::history_alert(EN), said));
         }
         for (column, label) in [
             ("url", shared::history_link(EN)),

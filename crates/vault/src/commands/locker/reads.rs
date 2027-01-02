@@ -7,458 +7,99 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::Result;
 
+use super::addresses::{self, Address};
 use super::schema::{expiry_display, is_month_key, is_sealed_kind};
 
-/// The statement behind [`items_for_identifier`]: the url index, `locker_item_field_by_url`.
-/// `{marks}` is a list of `?`, one per candidate spelling.
-#[must_use]
-pub fn items_for_urls_sql(candidates: usize) -> String {
-    let marks = vec!["?"; candidates.max(1)].join(", ");
-    format!(
-        "SELECT f.item_id, f.value_text, f.match_mode
-           FROM locker_item_field f JOIN entity e ON e.id = f.item_id
-          WHERE f.kind = 'url'
-            AND (f.match_mode IS NULL OR f.match_mode IN ('domain', 'host', 'exact'))
-            AND f.value_text COLLATE NOCASE IN ({marks})
-            AND e.deleted_at IS NULL"
-    )
-}
-
-/// The statement behind pattern-matched URLs (`starts_with`, `regex`), served by the partial
-/// index `locker_item_field_by_url_pattern`.
-pub const ITEMS_FOR_URL_PATTERNS_SQL: &str = "SELECT f.item_id, f.value_text, f.match_mode
+/// Every address a live item keeps, by `locker_item_field_urls`: a saved address is compared by
+/// rule, so no list of spellings can find it.
+pub const ADDRESSES_SQL: &str = "SELECT f.item_id, f.value_text, f.match_mode
        FROM locker_item_field f JOIN entity e ON e.id = f.item_id
-      WHERE f.kind = 'url'
-        AND f.match_mode IN ('starts_with', 'regex')
-        AND e.deleted_at IS NULL";
+      WHERE f.kind = 'url' AND e.deleted_at IS NULL";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ParsedUri {
-    AndroidApp {
-        pkg: String,
-    },
-    Web {
-        scheme: Option<String>,
-        host: String,
-        port: Option<u16>,
-        norm_port: Option<u16>,
-        rest: String,
-    },
-}
-
-fn parse_uri(raw: &str) -> Option<ParsedUri> {
-    let s = raw.trim();
-    if s.is_empty() {
-        return None;
-    }
-    if s.len() >= 13 && s[..13].eq_ignore_ascii_case("androidapp://") {
-        let pkg = s[13..]
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        if pkg.is_empty() {
-            return None;
-        }
-        return Some(ParsedUri::AndroidApp { pkg });
-    }
-    let (scheme, after_scheme) = match s.split_once("://") {
-        Some((sch, rest)) if !sch.is_empty() && !sch.contains(['/', '?', '#', ':']) => {
-            (Some(sch.to_ascii_lowercase()), rest)
-        }
-        Some(_) => return None,
-        None => (None, s),
-    };
-    let (authority_raw, rest) = match after_scheme.find(['/', '?', '#']) {
-        Some(idx) => (&after_scheme[..idx], &after_scheme[idx..]),
-        None => (after_scheme, ""),
-    };
-    let authority = authority_raw
-        .rsplit_once('@')
-        .map_or(authority_raw, |(_, host)| host);
-    if authority.is_empty() {
-        return None;
-    }
-    let (host, port) = if authority.starts_with('[') {
-        let end = authority.find(']')?;
-        let host = authority[..=end].to_ascii_lowercase();
-        let tail = &authority[end + 1..];
-        let port = if let Some(p) = tail.strip_prefix(':') {
-            if p.is_empty() {
-                None
-            } else {
-                Some(p.parse::<u16>().ok()?)
-            }
-        } else if tail.is_empty() {
-            None
-        } else {
-            return None;
-        };
-        (host, port)
-    } else if let Some((h, p)) = authority.split_once(':') {
-        let host = h.trim_end_matches('.').to_ascii_lowercase();
-        let port = if p.is_empty() {
-            None
-        } else {
-            Some(p.parse::<u16>().ok()?)
-        };
-        (host, port)
-    } else {
-        (authority.trim_end_matches('.').to_ascii_lowercase(), None)
-    };
-    if host.is_empty() {
-        return None;
-    }
-    let norm_port = match (scheme.as_deref(), port) {
-        (Some("http"), Some(80)) | (Some("https"), Some(443)) => None,
-        (_, explicit) => explicit,
-    };
-    Some(ParsedUri::Web {
-        scheme,
-        host,
-        port,
-        norm_port,
-        rest: rest.to_owned(),
-    })
-}
-
-fn android_package(uri: &ParsedUri) -> Option<&str> {
-    match uri {
-        ParsedUri::AndroidApp { pkg } => Some(pkg.as_str()),
-        ParsedUri::Web {
-            scheme: None,
-            host,
-            port: None,
-            rest,
-            ..
-        } if rest.is_empty() => Some(host.as_str()),
-        ParsedUri::Web { .. } => None,
-    }
-}
-
-fn is_two_label_public_suffix(two: &str) -> bool {
-    matches!(
-        two,
-        "co.uk"
-            | "org.uk"
-            | "ac.uk"
-            | "gov.uk"
-            | "me.uk"
-            | "net.uk"
-            | "com.au"
-            | "net.au"
-            | "org.au"
-            | "edu.au"
-            | "gov.au"
-            | "co.jp"
-            | "ne.jp"
-            | "or.jp"
-            | "ac.jp"
-            | "go.jp"
-            | "co.nz"
-            | "org.nz"
-            | "govt.nz"
-            | "com.br"
-            | "org.br"
-            | "net.br"
-            | "co.in"
-            | "org.in"
-            | "net.in"
-            | "gov.in"
-            | "co.za"
-            | "org.za"
-            | "co.kr"
-            | "or.kr"
-            | "com.cn"
-            | "org.cn"
-            | "net.cn"
-            | "com.tw"
-            | "org.tw"
-            | "com.hk"
-            | "org.hk"
-            | "com.sg"
-            | "org.sg"
-            | "com.mx"
-            | "org.mx"
-            | "com.tr"
-            | "org.tr"
-    )
-}
-
-fn is_ip_host(host: &str) -> bool {
-    host.starts_with('[') || host.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-}
-
-fn base_domain(host: &str) -> &str {
-    if is_ip_host(host) {
-        return host;
-    }
-    let mut dots = host.rmatch_indices('.').map(|(idx, _)| idx);
-    let Some(_) = dots.next() else {
-        return host;
-    };
-    let Some(second_last) = dots.next() else {
-        return host;
-    };
-    let two = &host[second_last + 1..];
-    if is_two_label_public_suffix(two) {
-        match dots.next() {
-            Some(third_last) => &host[third_last + 1..],
-            None => host,
-        }
-    } else {
-        two
-    }
-}
-
-fn push_web_variants(found: &mut Vec<String>, authority: &str) {
-    for scheme in ["", "https://", "http://"] {
-        for slash in ["", "/"] {
-            found.push(format!("{scheme}{authority}{slash}"));
-        }
-    }
-}
-
-/// The spellings a stored address may have for a site or an app identifier: exact form,
-/// normalized `androidapp://` / bare package cross-match, host variants, and parent domain
-/// suffixes for `locker_item_field_by_url` lookup.
-#[must_use]
-pub fn url_candidates(identifier: &str) -> Vec<String> {
-    let asked = identifier.trim();
-    if asked.is_empty() {
-        return Vec::new();
-    }
-    let mut found = vec![asked.to_owned()];
-    match parse_uri(asked) {
-        Some(ParsedUri::AndroidApp { pkg }) => {
-            found.push(format!("androidapp://{pkg}"));
-            found.push(format!("androidapp://{pkg}/"));
-            found.push(pkg);
-        }
-        Some(ParsedUri::Web {
-            scheme,
-            host,
-            port,
-            rest,
-            ..
-        }) => {
-            let trimmed = asked.trim_end_matches('/');
-            if !trimmed.is_empty() {
-                found.push(trimmed.to_owned());
-                found.push(format!("{trimmed}/"));
-            }
-            if let Some(port) = port {
-                push_web_variants(&mut found, &format!("{host}:{port}"));
-            }
-            push_web_variants(&mut found, &host);
-            if scheme.is_none() && port.is_none() && rest.is_empty() {
-                found.push(format!("androidapp://{host}"));
-                found.push(format!("androidapp://{host}/"));
-            }
-            if !is_ip_host(&host) {
-                let min_len = base_domain(&host).len();
-                for (dot, _) in host.match_indices('.') {
-                    let suffix = &host[dot + 1..];
-                    if suffix.len() < min_len {
-                        break;
-                    }
-                    push_web_variants(&mut found, suffix);
-                }
-            }
-        }
-        None => {
-            let bare = asked
-                .split_once("://")
-                .map_or(asked, |(_, rest)| rest)
-                .trim_end_matches('/');
-            if !bare.is_empty() {
-                push_web_variants(&mut found, bare);
-            }
-        }
-    }
-    found.retain(|candidate| !candidate.is_empty());
-    found.sort();
-    found.dedup();
-    found
-}
-
-fn compile_url_regex(pattern: &str) -> Option<jsonschema::Validator> {
-    if pattern.is_empty() {
-        return None;
-    }
-    let schema = serde_json::json!({ "type": "string", "pattern": pattern });
-    jsonschema::validator_for(&schema).ok()
-}
-
-pub(super) fn is_valid_url_regex(pattern: &str) -> bool {
-    compile_url_regex(pattern).is_some()
-}
-
-fn regex_matches(pattern: &str, text: &str) -> bool {
-    compile_url_regex(pattern)
-        .is_some_and(|validator| validator.is_valid(&serde_json::Value::String(text.to_owned())))
-}
-
-fn normalize_scheme_host(raw: &str) -> String {
-    match parse_uri(raw) {
-        Some(ParsedUri::AndroidApp { pkg }) => format!("androidapp://{pkg}"),
-        Some(ParsedUri::Web {
-            scheme,
-            host,
-            port,
-            rest,
-            ..
-        }) => {
-            let mut out = String::new();
-            if let Some(s) = scheme {
-                out.push_str(&s);
-                out.push_str("://");
-            }
-            out.push_str(&host);
-            if let Some(p) = port {
-                out.push(':');
-                out.push_str(&p.to_string());
-            }
-            out.push_str(&rest);
-            out
-        }
-        None => raw.trim().to_owned(),
-    }
-}
-
-fn exact_matches(stored: &str, ident: &str) -> bool {
-    match (parse_uri(stored), parse_uri(ident)) {
-        (Some(ParsedUri::AndroidApp { pkg: a }), Some(ParsedUri::AndroidApp { pkg: b })) => a == b,
-        (
-            Some(ParsedUri::Web {
-                scheme: sa,
-                host: ha,
-                port: pa,
-                rest: ra,
-                ..
-            }),
-            Some(ParsedUri::Web {
-                scheme: sb,
-                host: hb,
-                port: pb,
-                rest: rb,
-                ..
-            }),
-        ) => sa == sb && ha == hb && pa == pb && ra == rb,
-        _ => stored.trim() == ident.trim(),
-    }
-}
-
-fn host_matches(stored: &str, ident: &str) -> bool {
-    match (parse_uri(stored), parse_uri(ident)) {
-        (Some(ParsedUri::AndroidApp { pkg }), Some(other))
-        | (Some(other), Some(ParsedUri::AndroidApp { pkg })) => {
-            android_package(&other) == Some(pkg.as_str())
-        }
-        (
-            Some(ParsedUri::Web {
-                host: ha,
-                norm_port: pa,
-                ..
-            }),
-            Some(ParsedUri::Web {
-                host: hb,
-                norm_port: pb,
-                ..
-            }),
-        ) => ha == hb && pa == pb,
-        _ => false,
-    }
-}
-
-fn domain_matches(stored: &str, ident: &str) -> bool {
-    match (parse_uri(stored), parse_uri(ident)) {
-        (Some(ParsedUri::AndroidApp { pkg }), Some(other))
-        | (Some(other), Some(ParsedUri::AndroidApp { pkg })) => {
-            android_package(&other) == Some(pkg.as_str())
-        }
-        (Some(ParsedUri::Web { host: ha, .. }), Some(ParsedUri::Web { host: hb, .. })) => {
-            base_domain(&ha) == base_domain(&hb)
-        }
-        _ => false,
-    }
-}
-
-fn candidate_matches(stored: &str, match_mode: Option<&str>, ident: &str) -> bool {
-    match match_mode {
-        None | Some("domain") => domain_matches(stored, ident),
-        Some("host") => host_matches(stored, ident),
-        Some("exact") => exact_matches(stored, ident),
-        _ => false,
-    }
-}
-
-/// The live items that hold an address for this site or app identifier, by id. Never a trashed
-/// item; an archived one is still found.
+/// The live items that hold an address for this site or app, by id. Never a trashed item; an
+/// archived one is still found.
 ///
 /// # Errors
 /// SQLite's refusal.
 pub fn items_for_identifier(connection: &Connection, identifier: &str) -> Result<Vec<String>> {
-    let asked = identifier.trim();
-    if asked.is_empty() {
-        return Ok(Vec::new());
-    }
-    let candidates = url_candidates(asked);
+    Address::parse(identifier).map_or_else(|| Ok(Vec::new()), |asked| items_at(connection, &asked))
+}
+
+/// [`items_for_identifier`] for an address already read.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn items_at(connection: &Connection, asked: &Address) -> Result<Vec<String>> {
+    let mut statement = connection.prepare_cached(ADDRESSES_SQL)?;
+    let mut rows = statement.query([])?;
     let mut found = Vec::new();
-    if !candidates.is_empty() {
-        let mut statement = connection.prepare_cached(&items_for_urls_sql(candidates.len()))?;
-        let rows = statement.query_map(rusqlite::params_from_iter(candidates.iter()), |row| {
-            Ok((
-                crate::id::get_id(row, 0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (item_id, value_text, match_mode) = row?;
-            if let Some(stored) = value_text
-                && candidate_matches(&stored, match_mode.as_deref(), asked)
-            {
-                found.push(item_id);
-            }
+    while let Some(row) = rows.next()? {
+        let saved: Option<String> = row.get(1)?;
+        let mode: Option<String> = row.get(2)?;
+        if saved.is_some_and(|saved| addresses::matches(&saved, mode.as_deref(), asked)) {
+            found.push(crate::id::get_id(row, 0)?);
         }
     }
-
-    let mut pattern_stmt = connection.prepare_cached(ITEMS_FOR_URL_PATTERNS_SQL)?;
-    let pattern_rows = pattern_stmt.query_map([], |row| {
-        Ok((
-            crate::id::get_id(row, 0)?,
-            row.get::<_, Option<String>>(1)?,
-            row.get::<_, Option<String>>(2)?,
-        ))
-    })?;
-    let norm_asked = normalize_scheme_host(asked);
-    for row in pattern_rows {
-        let (item_id, value_text, match_mode) = row?;
-        let Some(pattern) = value_text else {
-            continue;
-        };
-        let matched = match match_mode.as_deref() {
-            Some("starts_with") => {
-                let norm_pattern = normalize_scheme_host(&pattern);
-                norm_asked.starts_with(&norm_pattern)
-            }
-            Some("regex") => regex_matches(&pattern, asked),
-            _ => false,
-        };
-        if matched {
-            found.push(item_id);
-        }
-    }
-
     found.sort();
     found.dedup();
     Ok(found)
 }
 
-/// One passkey as sign-in finds it: which one, on which item. Never its key.
+/// One item that can fill a sign-in, by name. Never a secret: whether it holds one is a bit.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginRef {
+    pub item_id: String,
+    pub title: String,
+    pub username: Option<String>,
+    /// The first address it is kept for.
+    pub address: Option<String>,
+    pub has_password: bool,
+    pub has_code: bool,
+}
+
+/// Every live item with a name, a password or a one-time code to fill, one indexed walk of its own
+/// fields to an item.
+pub const LOGINS_SQL: &str = "SELECT i.id, e.title,
+            (SELECT f.value_text FROM locker_item_field f
+              WHERE f.item_id = i.id AND f.field_key = 'username' AND f.single = 1),
+            (SELECT f.value_text FROM locker_item_field f
+              WHERE f.item_id = i.id AND f.kind = 'url' ORDER BY f.position, f.id LIMIT 1),
+            EXISTS (SELECT 1 FROM locker_item_field f
+              WHERE f.item_id = i.id AND f.field_key = 'password' AND f.single = 1
+                AND f.value_sealed IS NOT NULL),
+            EXISTS (SELECT 1 FROM locker_item_field f
+              WHERE f.item_id = i.id AND f.kind = 'otp' AND f.value_sealed IS NOT NULL)
+       FROM locker_item i JOIN entity e ON e.id = i.id
+      WHERE e.deleted_at IS NULL";
+
+/// # Errors
+/// SQLite's refusal.
+pub fn logins(connection: &Connection) -> Result<Vec<LoginRef>> {
+    let mut statement = connection.prepare_cached(LOGINS_SQL)?;
+    let rows = statement.query_map([], |row| {
+        Ok(LoginRef {
+            item_id: crate::id::get_id(row, 0)?,
+            title: row.get(1)?,
+            username: row.get(2)?,
+            address: row.get(3)?,
+            has_password: row.get(4)?,
+            has_code: row.get(5)?,
+        })
+    })?;
+    let mut found = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    found.retain(|login| {
+        login.has_password
+            || login.has_code
+            || login
+                .username
+                .as_deref()
+                .is_some_and(|name| !name.is_empty())
+    });
+    Ok(found)
+}
+
+/// One passkey as sign-in finds it: which one, on which item. Never its key.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PasskeyRef {
     pub passkey_id: String,
     pub item_id: String,
@@ -467,7 +108,9 @@ pub struct PasskeyRef {
     pub user_handle: Option<String>,
     pub user_name: Option<String>,
     pub display_name: Option<String>,
-    pub sign_count: i64,
+    pub last_used_at: Option<String>,
+    /// When it was made or its key replaced, in milliseconds.
+    pub changed_ms: i64,
 }
 
 /// The passkeys held for a site (`rp_id`), across every live item, by `locker_item_passkey_by_rp`.
@@ -475,28 +118,183 @@ pub struct PasskeyRef {
 /// # Errors
 /// SQLite's refusal.
 pub fn passkeys_for_rp(connection: &Connection, rp_id: &str) -> Result<Vec<PasskeyRef>> {
+    let Some(site) = addresses::passkey_site(rp_id) else {
+        return Ok(Vec::new());
+    };
     let mut statement = connection.prepare_cached(
         "SELECT p.id, p.item_id, p.rp_name, p.credential_id, p.user_handle, p.user_name,
-                p.display_name, p.sign_count
+                p.display_name, p.last_used_at, p.updated_at
            FROM locker_item_passkey p JOIN entity e ON e.id = p.item_id
           WHERE p.rp_id = ?1 AND e.deleted_at IS NULL",
     )?;
     let mut found: Vec<PasskeyRef> = statement
-        .query_map([rp_id.trim()], |row| {
-            Ok(PasskeyRef {
-                passkey_id: crate::id::get_id(row, 0)?,
-                item_id: crate::id::get_id(row, 1)?,
-                rp_name: row.get(2)?,
-                credential_id: row.get(3)?,
-                user_handle: row.get(4)?,
-                user_name: row.get(5)?,
-                display_name: row.get(6)?,
-                sign_count: row.get(7)?,
-            })
-        })?
+        .query_map([site], passkey_ref)?
         .collect::<rusqlite::Result<_>>()?;
     found.sort_by(|a, b| a.passkey_id.cmp(&b.passkey_id));
     Ok(found)
+}
+
+/// A sealed value of an item: the row its ciphertext is bound to, and the key generation it names.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SealedValue {
+    pub row_id: String,
+    pub value: String,
+    pub key_id: String,
+}
+
+/// A login with everything filling needs of it, its secrets still sealed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FillableLogin {
+    pub item_id: String,
+    pub title: String,
+    pub version: i64,
+    pub username: Option<String>,
+    /// Each address and how it is matched, in order.
+    pub addresses: Vec<(String, Option<String>)>,
+    pub password: Option<SealedValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FillablePasskey {
+    pub site: String,
+    pub passkey: PasskeyRef,
+    pub key: SealedValue,
+}
+
+/// All that filling through the copy needs of Locker, and nothing else it holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Fillable {
+    pub logins: Vec<FillableLogin>,
+    pub passkeys: Vec<FillablePasskey>,
+}
+
+/// The fields filling reads, one walk of `locker_item_field` for all items.
+pub const FILLABLE_FIELDS_SQL: &str = "SELECT f.item_id, f.id, f.kind, f.field_key, f.value_text,
+            f.match_mode, f.value_sealed, f.key_id
+       FROM locker_item_field f JOIN entity e ON e.id = f.item_id
+      WHERE e.deleted_at IS NULL
+        AND (f.kind = 'url' OR (f.single = 1 AND f.field_key IN ('username', 'password')))
+      ORDER BY f.item_id, f.position, f.id";
+
+/// Every live login and passkey that can be offered, in the order of their ids, in three statements
+/// however many there are.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn fillable(connection: &Connection) -> Result<Fillable> {
+    let mut items = connection.prepare_cached(
+        "SELECT i.id, e.title, e.edit_version FROM locker_item i JOIN entity e ON e.id = i.id
+          WHERE e.deleted_at IS NULL ORDER BY i.id",
+    )?;
+    let mut logins = items
+        .query_map([], |row| {
+            Ok(FillableLogin {
+                item_id: crate::id::get_id(row, 0)?,
+                title: row.get(1)?,
+                version: row.get(2)?,
+                ..Default::default()
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut fields = connection.prepare_cached(FILLABLE_FIELDS_SQL)?;
+    let mut rows = fields.query([])?;
+    while let Some(row) = rows.next()? {
+        let item_id = crate::id::get_id(row, 0)?;
+        let Ok(at) = logins.binary_search_by(|login| login.item_id.cmp(&item_id)) else {
+            continue;
+        };
+        let login = &mut logins[at];
+        let kind: String = row.get(2)?;
+        let key: Option<String> = row.get(3)?;
+        match (kind.as_str(), key.as_deref()) {
+            ("url", _) => {
+                if let Some(address) = row.get::<_, Option<String>>(4)? {
+                    login.addresses.push((address, row.get(5)?));
+                }
+            }
+            (_, Some("username")) => login.username = row.get(4)?,
+            (_, Some("password")) => login.password = sealed_value(row, 1, 6, 7)?,
+            _ => {}
+        }
+    }
+    logins.retain(|login| {
+        login.password.is_some()
+            || login
+                .username
+                .as_deref()
+                .is_some_and(|name| !name.is_empty())
+    });
+    let mut held = connection.prepare_cached(
+        "SELECT p.id, p.item_id, p.rp_name, p.credential_id, p.user_handle, p.user_name,
+                p.display_name, p.last_used_at, p.updated_at, p.rp_id, p.private_key, p.key_id
+           FROM locker_item_passkey p JOIN entity e ON e.id = p.item_id
+          WHERE e.deleted_at IS NULL ORDER BY p.id",
+    )?;
+    let mut rows = held.query([])?;
+    let mut passkeys = Vec::new();
+    while let Some(row) = rows.next()? {
+        let site: Option<String> = row.get(9)?;
+        if let (Some(site), Some(key)) = (site, sealed_value(row, 0, 10, 11)?) {
+            passkeys.push(FillablePasskey {
+                site,
+                passkey: passkey_ref(row)?,
+                key,
+            });
+        }
+    }
+    Ok(Fillable { logins, passkeys })
+}
+
+fn sealed_value(
+    row: &rusqlite::Row<'_>,
+    id: usize,
+    value: usize,
+    key: usize,
+) -> rusqlite::Result<Option<SealedValue>> {
+    let value = row
+        .get::<_, Option<String>>(value)?
+        .filter(|value| !value.is_empty());
+    let key_id: Option<String> = row.get(key)?;
+    Ok(match (value, key_id) {
+        (Some(value), Some(key_id)) => Some(SealedValue {
+            row_id: crate::id::get_id(row, id)?,
+            value,
+            key_id,
+        }),
+        _ => None,
+    })
+}
+
+fn passkey_ref(row: &rusqlite::Row<'_>) -> rusqlite::Result<PasskeyRef> {
+    Ok(PasskeyRef {
+        passkey_id: crate::id::get_id(row, 0)?,
+        item_id: crate::id::get_id(row, 1)?,
+        rp_name: row.get(2)?,
+        credential_id: row.get(3)?,
+        user_handle: row.get(4)?,
+        user_name: row.get(5)?,
+        display_name: row.get(6)?,
+        last_used_at: row
+            .get::<_, Option<i64>>(7)?
+            .map(crate::clock::format_iso_ms),
+        changed_ms: row.get(8)?,
+    })
+}
+
+/// How many files an item holds.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn files_held(connection: &Connection, item_id: &str) -> Result<usize> {
+    let Some(item) = crate::id::try_parse_id_bytes(item_id) else {
+        return Ok(0);
+    };
+    let held: i64 = connection
+        .prepare_cached(
+            "SELECT count(*) FROM locker_item_field WHERE item_id = ?1 AND kind = 'file'",
+        )?
+        .query_row([item], |row| row.get(0))?;
+    Ok(usize::try_from(held).unwrap_or(usize::MAX))
 }
 
 /// One field of an item, as a screen draws it.

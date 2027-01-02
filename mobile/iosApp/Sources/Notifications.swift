@@ -40,6 +40,7 @@ enum NotificationStartupTrace {
 }
 
 #if os(iOS)
+import CoreLocation
 import Foundation
 import UserNotifications
 
@@ -117,12 +118,14 @@ struct NotificationOSRecord: Equatable {
     let id: String
     let ownerVaultID: String
     let sourceFingerprint: String
+    var words: [String] = []
 }
 
 @MainActor
 protocol NotificationScheduleBackend {
     func permissionState() async -> NotificationPermissionState
     func requestPermission() async -> Bool
+    func locationAccess() async -> Centraid_Core_V1_LocationAccess
     func setCategories(_ categories: [Centraid_Core_V1_NotificationCategory])
     func pending() async -> [NotificationOSRecord]
     func delivered() async -> [NotificationOSRecord]
@@ -137,20 +140,22 @@ enum Notifications {
     private static let idKey = "notification_id"
     private static let fingerprintKey = "notification_source_fingerprint"
     private static let entityIDKey = "notification_entity_id"
-    private static let dateIDKey = "notification_date_id"
-    private static let fieldIDKey = "notification_field_id"
+    private static let reminderIDKey = "notification_reminder_id"
     private static let channelIDKey = "notification_channel_id"
     private static let openURLKey = "notification_open_url"
     private static let ownerVaultIDKey = "owner_vault_id"
     private static let immediatesKey = "centraid.notification.immediates"
     private static let activeOwnerKey = "centraid.notification.active-vault"
+    @MainActor static var widgetOwner: String? { ownerGate.activeOwner }
     @MainActor private static let ownerGate = NotificationOwnerGate(
         activeOwner: UserDefaults.standard.string(forKey: activeOwnerKey)
     )
     static let pendingCap: UInt32 = 64
+    static let buttonCap: UInt32 = 4
+    /// Core Location watches no more than this for one app.
+    static let placeCap: UInt32 = 20
     static let doneActionID = "done"
-    static let snoozeActionID = "snooze"
-    static let taskCategoryID = "alert.task"
+    private static let snoozeActionPrefix = "snooze:"
     static let eventCategoryID = "alert.event"
     static let personCategoryID = "alert.person"
     static let lockerItemCategoryID = "alert.locker_item"
@@ -171,6 +176,10 @@ enum Notifications {
             (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         }
 
+        func locationAccess() async -> Centraid_Core_V1_LocationAccess {
+            await CurrentLocationRequest.placeAccess()
+        }
+
         func setCategories(_ categories: [Centraid_Core_V1_NotificationCategory]) {
             center.setNotificationCategories(Set(Notifications.notificationCategories(from: categories)))
         }
@@ -180,7 +189,8 @@ enum Notifications {
                 NotificationOSRecord(
                     id: request.identifier,
                     ownerVaultID: request.content.userInfo[Notifications.ownerVaultIDKey] as? String ?? "",
-                    sourceFingerprint: request.content.userInfo[Notifications.fingerprintKey] as? String ?? ""
+                    sourceFingerprint: request.content.userInfo[Notifications.fingerprintKey] as? String ?? "",
+                    words: [request.content.title, request.content.body]
                 )
             }
         }
@@ -238,6 +248,9 @@ enum Notifications {
 
         var answer = Centraid_Core_V1_NotificationsScheduled()
         guard let ticket = gate.ticket(for: schedule.ownerVaultID) else { return answer }
+
+        answer.location = await backend.locationAccess()
+        guard gate.isCurrent(ticket) else { return answer }
 
         // PERMISSION IS ASKED ONLY WHEN IT IS FIRST NEEDED (`askPermission`), never otherwise.
         var status = await backend.permissionState()
@@ -315,8 +328,11 @@ enum Notifications {
         var heldImmediates = NotificationPlan.rememberedImmediates(
             current: currentImmediates, previous: previousImmediates, delivered: ownedDeliveredIDs
         )
+        // A place set again while the member is arriving loses that arrival, so one that stands is left.
+        let standing = Dictionary(pendingRequests.map { ($0.id, $0.words) }, uniquingKeysWith: { $1 })
         for item in plan.schedule + plan.post {
             if item.immediate, heldImmediates.contains(item.notificationID) { continue }
+            if item.hasPlace, standing[item.notificationID] == [item.title, item.body] { continue }
             var posted = false
             do {
                 try await backend.add(item, now: now)
@@ -381,11 +397,11 @@ enum Notifications {
         }
     }
 
-    static func actionIdentifier(for verb: Centraid_Core_V1_NotificationVerb) -> String {
-        switch verb {
+    static func actionIdentifier(for action: Centraid_Core_V1_NotificationAction) -> String {
+        switch action.verb {
         case .done: return doneActionID
-        case .snoozeHour: return snoozeActionID
-        default: return String(verb.rawValue)
+        case .snooze: return snoozeActionPrefix + action.snooze
+        default: return String(action.verb.rawValue)
         }
     }
 
@@ -396,56 +412,31 @@ enum Notifications {
         if identifier == doneActionID {
             return .done
         }
-        if identifier == snoozeActionID {
-            return .snoozeHour
+        if identifier.hasPrefix(snoozeActionPrefix) {
+            return .snooze
         }
         return Int(identifier).flatMap { Centraid_Core_V1_NotificationVerb(rawValue: $0) }
+    }
+
+    static func snooze(forActionIdentifier identifier: String) -> String {
+        identifier.hasPrefix(snoozeActionPrefix) ? String(identifier.dropFirst(snoozeActionPrefix.count)) : ""
     }
 
     static func notificationCategories(
         from categories: [Centraid_Core_V1_NotificationCategory]
     ) -> [UNNotificationCategory] {
-        var byID: [String: UNNotificationCategory] = [:]
-        var doneTitle = KitWords.DONE
-        var snoozeTitle = KitWords.SNOOZE
-
-        for item in categories {
-            for action in item.actions {
-                if action.verb == .done, !action.label.isEmpty { doneTitle = action.label }
-                if action.verb == .snoozeHour, !action.label.isEmpty { snoozeTitle = action.label }
-            }
-            byID[item.categoryID] = category(item)
-        }
-
-        let defaultSpecs: [(String, [UNNotificationAction])] = [
-            (
-                taskCategoryID,
-                [
-                    UNNotificationAction(identifier: doneActionID, title: doneTitle, options: []),
-                    UNNotificationAction(identifier: snoozeActionID, title: snoozeTitle, options: []),
-                ]
-            ),
-            (eventCategoryID, [UNNotificationAction(identifier: snoozeActionID, title: snoozeTitle, options: [])]),
-            (personCategoryID, [UNNotificationAction(identifier: snoozeActionID, title: snoozeTitle, options: [])]),
-            (lockerItemCategoryID, [UNNotificationAction(identifier: snoozeActionID, title: snoozeTitle, options: [])]),
-        ]
-
-        for (id, actions) in defaultSpecs where byID[id] == nil {
-            byID[id] = UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])
-        }
-        return byID.values.sorted { $0.identifier < $1.identifier }
+        categories.map(category).sorted { $0.identifier < $1.identifier }
     }
 
     private static func category(_ category: Centraid_Core_V1_NotificationCategory) -> UNNotificationCategory {
         // No `.foreground` and no `.authenticationRequired`: actions run in the background from the
         // lock screen without unlocking (#1188, NA4), and every write is reversible via Undo.
-        // Only task alerts allow Done (app-plane.md §9).
         let canDone = allowsDone(forCategoryID: category.categoryID)
         let actions = category.actions
             .filter { canDone || $0.verb != .done }
             .map { action in
                 UNNotificationAction(
-                    identifier: actionIdentifier(for: action.verb),
+                    identifier: actionIdentifier(for: action),
                     title: action.label,
                     options: []
                 )
@@ -454,7 +445,7 @@ enum Notifications {
     }
 
     /// One notification as a request, or nil when it is already past (and not a receipt).
-    private static func request(_ item: Centraid_Core_V1_PendingNotification, now: Date) -> UNNotificationRequest? {
+    static func request(_ item: Centraid_Core_V1_PendingNotification, now: Date) -> UNNotificationRequest? {
         let content = UNMutableNotificationContent()
         content.title = item.title
         content.body = item.body
@@ -465,23 +456,30 @@ enum Notifications {
             idKey: item.notificationID,
             fingerprintKey: item.sourceFingerprint,
             entityIDKey: item.entityID,
-            dateIDKey: item.dateID,
-            fieldIDKey: item.fieldID,
+            reminderIDKey: item.reminderID,
             channelIDKey: item.channelID,
             openURLKey: item.openURL,
             ownerVaultIDKey: item.ownerVaultID,
         ]
 
         var trigger: UNNotificationTrigger?
-        if !item.immediate {
-            // `fireAtMs` IS THE TEST FOR "ALREADY PAST"; the calendar trigger is built from the
-            // wall clock and the zone Rust named, so a zone change cannot move it.
+        if item.hasPlace {
+            trigger = placeTrigger(item)
+        } else if !item.immediate {
             let fires = Date(timeIntervalSince1970: Double(item.fireAtMs) / 1000)
             guard fires > now, var parts = components(item.fireLocal) else { return nil }
-            parts.timeZone = TimeZone(identifier: item.zone)
+            if !item.followsDeviceZone { parts.timeZone = TimeZone(identifier: item.zone) }
             trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
         }
         return UNNotificationRequest(identifier: item.notificationID, content: content, trigger: trigger)
+    }
+
+    private static func placeTrigger(_ item: Centraid_Core_V1_PendingNotification) -> UNNotificationTrigger {
+        let center = CLLocationCoordinate2D(latitude: item.place.lat, longitude: item.place.lon)
+        let region = CLCircularRegion(center: center, radius: item.place.radiusM, identifier: item.notificationID)
+        region.notifyOnEntry = !item.place.leave
+        region.notifyOnExit = item.place.leave
+        return UNLocationNotificationTrigger(region: region, repeats: true)
     }
 
     /// `yyyy-MM-dd'T'HH:mm` as calendar components, or nil when it is not that.
@@ -508,8 +506,7 @@ enum Notifications {
         id: String,
         action: String,
         entityID: String = "",
-        dateID: String = "",
-        fieldID: String = "",
+        reminderID: String = "",
         openURL: String = "",
         ownerVaultID: String = ""
     ) async {
@@ -522,8 +519,8 @@ enum Notifications {
             notificationID: id,
             verb: verb.rawValue,
             entityID: entityID,
-            dateID: dateID,
-            fieldID: fieldID,
+            reminderID: reminderID,
+            snooze: snooze(forActionIdentifier: action),
             ownerVaultId: pressOwner
         ) else {
             NotificationStartupTrace.mark(.answerReturned, succeeded: false)
@@ -565,6 +562,8 @@ enum Notifications {
     @MainActor static func launch(core: any ScreenCore) async {
         var launched = Centraid_Core_V1_NotifyLaunched()
         launched.pendingCap = ChatDeviceFacts.debugOverride.pendingCap ?? pendingCap
+        launched.buttonCap = buttonCap
+        launched.placeCap = placeCap
         launched.zone = TimeZone.current.identifier
         launched.locale = Locale.current.identifier
         var notifyReq = Centraid_Core_V1_NotifyRequest()
@@ -617,7 +616,10 @@ enum Notifications {
         _ notifyReq: Centraid_Core_V1_NotifyRequest,
         core: any ScreenCore
     ) async -> [Centraid_Core_V1_NotifyPressResult] {
-        await applyNotify(notifyReq, core: core, gate: ownerGate, backend: UserNotificationBackend())
+        await applyNotify(
+            notifyReq, core: core, gate: ownerGate, backend: UserNotificationBackend(),
+            cards: { WidgetSession.front($0) }
+        )
     }
 
     @MainActor @discardableResult
@@ -625,8 +627,19 @@ enum Notifications {
         _ notifyReq: Centraid_Core_V1_NotifyRequest,
         core: any ScreenCore,
         gate: NotificationOwnerGate,
-        backend: any NotificationScheduleBackend
+        backend: any NotificationScheduleBackend,
+        defaults: UserDefaults = .standard,
+        cards: (String?) -> Void = { _ in }
     ) async -> [Centraid_Core_V1_NotifyPressResult] {
+        func persistOwner(_ owner: String?) {
+            cards(owner)
+            if let owner {
+                defaults.set(owner, forKey: activeOwnerKey)
+            } else {
+                defaults.removeObject(forKey: activeOwnerKey)
+            }
+        }
+
         var request = Centraid_Core_V1_Request()
         request.kind = .notify(notifyReq)
         let response: Centraid_Core_V1_Response
@@ -635,18 +648,12 @@ enum Notifications {
         } catch let failure as Core.Failure {
             if case .launched? = notifyReq.kind,
                case .refused(let error) = failure,
-               error.code == .rebootstrapRequired {
+               [.rebootstrapRequired, .noVault].contains(error.code) {
                 await transitionActiveOwner(
                     to: nil,
                     gate: gate,
                     backend: backend,
-                    persist: { owner in
-                        if let owner {
-                            UserDefaults.standard.set(owner, forKey: activeOwnerKey)
-                        } else {
-                            UserDefaults.standard.removeObject(forKey: activeOwnerKey)
-                        }
-                    }
+                    persist: persistOwner
                 )
             }
             return []
@@ -667,14 +674,9 @@ enum Notifications {
                 await transitionActiveOwner(
                     to: answer.schedule.ownerVaultID,
                     gate: gate,
-                    backend: backend
-                ) { owner in
-                    if let owner {
-                        UserDefaults.standard.set(owner, forKey: activeOwnerKey)
-                    } else {
-                        UserDefaults.standard.removeObject(forKey: activeOwnerKey)
-                    }
-                }
+                    backend: backend,
+                    persist: persistOwner
+                )
             }
             await applyScheduleAndReport(answer.schedule, core: core, gate: gate, backend: backend)
         }
@@ -762,8 +764,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Se
         let action = response.actionIdentifier
         let userInfo = response.notification.request.content.userInfo
         let entityID = userInfo["notification_entity_id"] as? String ?? ""
-        let dateID = userInfo["notification_date_id"] as? String ?? ""
-        let fieldID = userInfo["notification_field_id"] as? String ?? ""
+        let reminderID = userInfo["notification_reminder_id"] as? String ?? ""
         let openURL = userInfo["notification_open_url"] as? String ?? ""
         let ownerVaultID = userInfo["owner_vault_id"] as? String ?? ""
         NotificationHandoff.perform(answer: {
@@ -771,8 +772,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Se
                 id: id,
                 action: action,
                 entityID: entityID,
-                dateID: dateID,
-                fieldID: fieldID,
+                reminderID: reminderID,
                 openURL: openURL,
                 ownerVaultID: ownerVaultID
             )

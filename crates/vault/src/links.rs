@@ -321,7 +321,9 @@ pub fn repoint(connection: &Connection, from: &str, into: &str) -> Result<Repoin
           WHERE from_id = ?1 AND rel <> 'linked' AND to_id <> ?2",
         "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_key, position, anchor, created_at, from_filing, from_text)
          SELECT from_id, rel, ?2, label_key, position, anchor, created_at, from_filing, from_text FROM edge
-          WHERE to_id = ?1 AND rel <> 'linked' AND from_id <> ?2",
+          WHERE to_id = ?1 AND rel <> 'linked' AND from_id <> ?2
+         ON CONFLICT(from_id, rel, to_id, label_key) DO UPDATE SET from_text = 0
+           WHERE edge.rel = 'tagged' AND edge.from_text = 1 AND excluded.from_text = 0",
         "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_key, position, anchor, created_at, from_filing, from_text)
          SELECT from_id, rel, to_id, ?2, position, anchor, created_at, from_filing, from_text FROM edge
           WHERE label_id = ?1",

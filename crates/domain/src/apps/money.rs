@@ -1,3 +1,8 @@
+pub mod coming_up;
+pub mod repeats;
+
+pub use coming_up::coming_up;
+
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
@@ -7,6 +12,13 @@ use crate::read::{
 };
 
 use super::{Held, Titled, Trashed, id, instant, opt_id, opt_instant, trash};
+
+pub mod goals;
+pub use centraid_vault::commands::loan::{
+    Instalment, Loan, Payoff, Projection as LoanProjection, Terms as LoanTerms,
+};
+
+pub mod report;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountSummary {
@@ -127,6 +139,7 @@ impl MatchCandidate {
 /// A derived recurring-payment candidate. It is never persisted as a fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecurringCandidate {
+    pub source_id: String,
     pub normalized_payee: String,
     pub display_payee: String,
     pub currency: String,
@@ -146,21 +159,11 @@ pub enum RecurringCadence {
 /// One statement line used as input to the derived recurrence detector.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecurringObservation {
+    pub id: String,
     pub payee: String,
     pub currency: String,
     pub amount_minor: i64,
     pub day: String,
-}
-
-impl RecurringObservation {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            payee: row.get("payee")?,
-            currency: row.get("currency")?,
-            amount_minor: row.get("amount_minor")?,
-            day: row.get("day")?,
-        })
-    }
 }
 
 /// Incremental state for deriving candidates while consuming every page of the bounded 90-day
@@ -172,6 +175,7 @@ pub struct RecurringAccumulator {
 
 #[derive(Debug, Default)]
 struct RecurringGroup {
+    source_id: String,
     display_payee: Option<String>,
     occurrences: usize,
     first_day: Option<String>,
@@ -179,6 +183,14 @@ struct RecurringGroup {
     previous_day: Option<String>,
     cadence: Option<RecurringCadence>,
     regular: bool,
+}
+
+fn payee_key(payee: &str) -> String {
+    payee
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 impl RecurringAccumulator {
@@ -189,12 +201,7 @@ impl RecurringAccumulator {
             if row.amount_minor >= 0 {
                 continue;
             }
-            let normalized_payee = row
-                .payee
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase();
+            let normalized_payee = payee_key(&row.payee);
             if normalized_payee.is_empty() {
                 continue;
             }
@@ -204,6 +211,7 @@ impl RecurringAccumulator {
                 .or_default();
             if group.display_payee.is_none() {
                 group.display_payee = Some(row.payee.trim().to_owned());
+                group.source_id.clone_from(&row.id);
             }
             if group.previous_day.as_deref() == Some(&row.day) {
                 continue;
@@ -261,6 +269,7 @@ impl RecurringAccumulator {
                     && group.regular
                     && day_distance(last_day, first_day).is_some_and(|span| span <= 90))
                 .then(|| RecurringCandidate {
+                    source_id: group.source_id.clone(),
                     normalized_payee: normalized_payee.clone(),
                     display_payee: display_payee.clone(),
                     currency: currency.clone(),
@@ -284,6 +293,11 @@ fn day_distance(first: &str, last: &str) -> Option<i64> {
 }
 
 impl AccountSummary {
+    #[must_use]
+    pub fn opening_balance(&self) -> Option<i64> {
+        self.opening_on.as_ref().map(|_| self.opening_minor)
+    }
+
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
@@ -340,6 +354,7 @@ pub struct TxnSummary {
     pub amount_minor: i64,
     pub status: String,
     pub entered: String,
+    pub expected: bool,
     pub memo: Option<String>,
     pub starred_at: Option<String>,
     /// The first split's category, or none when the row is uncategorised.
@@ -361,6 +376,7 @@ impl TxnSummary {
             amount_minor: row.get("amount_minor")?,
             status: row.get("status")?,
             entered: row.get("entered")?,
+            expected: row.get("expected")?,
             memo: row.get("memo")?,
             starred_at: opt_instant(row, "starred_at")?,
             category_id: opt_id(row, "category_id")?,
@@ -381,6 +397,7 @@ pub struct TxnDetail {
     pub amount_minor: i64,
     pub status: String,
     pub entered: String,
+    pub expected: bool,
     pub memo: Option<String>,
     pub check_number: Option<String>,
     pub value_date: Option<String>,
@@ -404,6 +421,7 @@ impl TxnDetail {
             amount_minor: row.get("amount_minor")?,
             status: row.get("status")?,
             entered: row.get("entered")?,
+            expected: row.get("expected")?,
             memo: row.get("memo")?,
             check_number: row.get("check_number")?,
             value_date: row.get("value_date")?,
@@ -731,12 +749,14 @@ impl ReviewLine {
 pub struct PayeeLine {
     pub id: String,
     pub at: i64,
+    pub revision: i64,
 }
 
 impl PayeeLine {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
+            revision: row.get("edit_version")?,
             at: row.get("at")?,
         })
     }
@@ -744,7 +764,7 @@ impl PayeeLine {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CategoryUse {
-    pub transactions: i64,
+    pub txns: i64,
     pub split: i64,
     pub budgets: i64,
     pub rules: i64,
@@ -753,7 +773,7 @@ pub struct CategoryUse {
 impl CategoryUse {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            transactions: row.get("transactions")?,
+            txns: row.get("txns")?,
             split: row.get("split")?,
             budgets: row.get("budgets")?,
             rules: row.get("rules")?,
@@ -798,6 +818,7 @@ const FILTERED_ACTIVITY_PARAMS: &[Param] = &[
     param("pending_only", ParamTy::Int),
     param("uncategorized_only", ParamTy::Int),
     param("transfers_only", ParamTy::Int),
+    param("title", ParamTy::Text),
 ];
 const BUDGET_CONFLICT_PARAMS: &[Param] = &[
     param("source", ParamTy::Id),
@@ -826,39 +847,6 @@ const WINDOW_PARAMS: &[Param] = &[
 const MATCH_PROPOSAL_PARAMS: &[Param] =
     &[param("account", ParamTy::Id), param("days", ParamTy::Int)];
 const MATCH_CANDIDATE_PARAMS: &[Param] = &[param("hand", ParamTy::Id), param("days", ParamTy::Int)];
-const RECURRING_PARAMS: &[Param] = &[
-    param("account", ParamTy::Id),
-    param("from_day", ParamTy::Day),
-    param("to_day", ParamTy::Day),
-];
-
-/// Statement rows from the caller's 90-day window; candidates are derived by
-/// [`RecurringAccumulator`] and are not stored as member-confirmed facts.
-pub const RECURRING_OBSERVATIONS: Read<RecurringObservation> = read(
-    ReadDecl {
-        name: "money.recurring_observations",
-        shape: Shape::PagedList,
-        sql: "SELECT t.id AS id, e.title AS payee, a.currency AS currency, \
-                     t.amount_minor AS amount_minor, t.posted_on AS day \
-              FROM txn t INDEXED BY txn_by_account_day \
-              JOIN entity e ON e.id = t.id \
-              JOIN account a ON a.id = t.account_id \
-              WHERE t.account_id = :account AND t.entered = 'statement' \
-                AND t.status = 'posted' AND e.deleted_at IS NULL \
-                AND t.amount_minor < 0 \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
-                AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND (:after_day IS NULL OR (t.posted_on, t.id) < (:after_day, :after_id)) \
-              ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
-        params: RECURRING_PARAMS,
-        reads: &["txn", "transfer"],
-        across: &["entity", "account"],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc("day", "after_day"), desc_id("id", "after_id")],
-    },
-    RecurringObservation::of,
-);
-
 /// Hand-entered and statement rows the vault's matcher considers possible pairs.
 pub const MATCH_PROPOSALS: Read<MatchProposalRow> = read(
     ReadDecl {
@@ -911,7 +899,7 @@ pub const PAYEE_UNFILED: Read<PayeeLine> = read(
     ReadDecl {
         name: "money.payee_unfiled",
         shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.created_at AS at \
+        sql: "SELECT e.id AS id, e.created_at AS at, e.edit_version \
               FROM entity e INDEXED BY entity_by_title_nocase \
               CROSS JOIN txn t ON t.id = e.id \
               WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL \
@@ -935,7 +923,7 @@ pub const CATEGORY_USE: Read<CategoryUse> = read(
     ReadDecl {
         name: "money.category_use",
         shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS transactions, \
+        sql: "SELECT count(*) AS txns, \
                      coalesce(sum(EXISTS (SELECT 1 FROM txn_split o \
                        WHERE o.txn_id = s.txn_id AND o.category_id <> :category)), 0) AS split, \
                      (SELECT count(*) FROM budget b WHERE b.category_id = :category) AS budgets, \
@@ -1219,6 +1207,35 @@ pub const ACCOUNT_BY_ID: Read<AccountSummary> = read(
     AccountSummary::of,
 );
 
+pub const LOAN: Read<Loan> = read(
+    ReadDecl {
+        name: "money.loan",
+        shape: Shape::Aggregate,
+        sql: centraid_vault::commands::loan::STATUS,
+        params: &[param("id", ParamTy::Id), param("day", ParamTy::Day)],
+        reads: &["account", "txn", "loan_payment"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Loan::of,
+);
+
+/// Every loan as it stands on a day, with its terms.
+pub const LOANS: Read<Loan> = read(
+    ReadDecl {
+        name: "money.loans",
+        shape: Shape::PagedList,
+        sql: centraid_vault::commands::loan::LIST,
+        params: &[param("day", ParamTy::Day)],
+        reads: &["account", "txn", "loan_payment"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
+    },
+    Loan::of,
+);
+
 pub const ACCOUNT_BALANCE: Read<AccountBalance> = read(
     ReadDecl {
         name: "money.account_balance",
@@ -1261,6 +1278,7 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, t.amount_minor AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
+                     (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, \
                      e.starred_at AS starred_at, \
                      (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
                       ORDER BY s.position LIMIT 1) AS category_id, \
@@ -1275,7 +1293,13 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
               WHERE e.deleted_at IS NULL AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: &[],
-        reads: &["txn", "account", "txn_split", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn",
+            "account",
+            "txn_split",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1296,6 +1320,7 @@ macro_rules! activity_filter {
                          WHERE s.txn_id = t.id AND s.category_id = :category_id \
                      ), 0) ELSE t.amount_minor END AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
+                     (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, \
                      e.starred_at AS starred_at, \
                      (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
                       ORDER BY s.position LIMIT 1) AS category_id, \
@@ -1321,6 +1346,7 @@ macro_rules! activity_filter {
                 AND (:uncategorized_only = 0 OR NOT EXISTS ( \
                     SELECT 1 FROM txn_split s WHERE s.txn_id = t.id \
                 )) \
+                AND (:title = '' OR instr(lower(e.title), :title) > 0) \
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n")
     };
@@ -1335,7 +1361,13 @@ pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
             "(:account_id = x'' OR t.account_id = :account_id)"
         ),
         params: FILTERED_ACTIVITY_PARAMS,
-        reads: &["txn", "txn_split", "account", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn",
+            "txn_split",
+            "account",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1349,7 +1381,13 @@ pub const ACCOUNT_ACTIVITY_FILTERED: Read<TxnSummary> = read(
         shape: Shape::PagedList,
         sql: activity_filter!("txn_by_account_day", "t.account_id = :account_id"),
         params: FILTERED_ACTIVITY_PARAMS,
-        reads: &["txn", "txn_split", "account", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn",
+            "txn_split",
+            "account",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1365,6 +1403,7 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, t.amount_minor AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
+                     (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, \
                      e.starred_at AS starred_at, \
                      (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
                       ORDER BY s.position LIMIT 1) AS category_id, \
@@ -1380,7 +1419,13 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: ACCOUNT_PARAM,
-        reads: &["txn", "account", "txn_split", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn",
+            "account",
+            "txn_split",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1396,6 +1441,7 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, SUM(s.amount_minor) AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
+                     (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, \
                      e.starred_at AS starred_at, \
                      (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
                       ORDER BY s.position LIMIT 1) AS category_id, \
@@ -1413,7 +1459,13 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
               GROUP BY s.txn_id \
               ORDER BY s.txn_id DESC LIMIT :n",
         params: CATEGORY_PARAM,
-        reads: &["txn_split", "txn", "account", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn_split",
+            "txn",
+            "account",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_id("id", "after_id")],
@@ -1429,6 +1481,7 @@ pub const TXN_BY_ID: Read<TxnDetail> = read(
                      (SELECT title FROM entity WHERE id = account.id) AS account_title, account.currency AS currency, \
                      txn.posted_on AS posted_on, txn.amount_minor AS amount_minor, \
                      txn.status AS status, txn.entered AS entered, txn.memo AS memo, \
+                     (txn.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day WHERE money_repeat_day.txn_id=txn.id AND money_repeat_day.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day WHERE money_repeat_day.other_id=txn.id AND money_repeat_day.decision='auto'))) AS expected, \
                      txn.check_number AS check_number, txn.value_date AS value_date, \
                      txn.original_amount_minor AS original_amount_minor, \
                      txn.original_currency AS original_currency, \
@@ -1439,7 +1492,7 @@ pub const TXN_BY_ID: Read<TxnDetail> = read(
               JOIN account ON account.id = txn.account_id \
               WHERE txn.id = :id AND entity.deleted_at IS NULL",
         params: BY_ID_PARAM,
-        reads: &["txn", "account"],
+        reads: &["money_repeat_day", "txn", "account"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -1819,18 +1872,22 @@ pub const CURRENCIES: Read<CurrencyCode> = read(
 pub const BUDGETS_FOR_MONTH: Read<BudgetRow> = read(
     ReadDecl {
         name: "money.budgets_for_month",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT b.category_id AS category_id, ce.title AS category_title, \
                      b.month AS month, b.currency AS currency, b.amount_minor AS amount_minor, b.carry AS carry \
               FROM budget b INDEXED BY budget_by_month \
               JOIN entity ce ON ce.id = b.category_id \
               WHERE b.month = :month AND ce.deleted_at IS NULL \
-              ORDER BY b.category_id ASC, b.currency ASC LIMIT 201",
+                AND (b.category_id, b.currency) > (:after_category, :after_currency) \
+              ORDER BY b.category_id ASC, b.currency ASC LIMIT :n",
         params: MONTH_PARAM,
         reads: &["budget"],
         across: &["entity"],
-        bound: 200,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc_id("category_id", "after_category"),
+            asc("currency", "after_currency"),
+        ],
     },
     BudgetRow::of,
 );
@@ -2070,10 +2127,44 @@ pub const ENTITY_REF: Read<EntityRef> = read(
     EntityRef::of,
 );
 
-pub const TRASH: Read<Trashed> = trash!("money.trash", "'account', 'txn'");
+// The action, the deadline and the total on the confirmation must agree.
+macro_rules! protected_account {
+    () => {
+        "CASE WHEN t.kind = 'account' THEN EXISTS (SELECT 1 FROM txn x \
+         JOIN entity e ON e.id = x.id WHERE x.account_id = t.id AND e.deleted_at IS NULL) ELSE 0 END"
+    };
+}
+pub(crate) use protected_account;
+
+pub const TRASH: Read<Trashed> =
+    trash!(@read "money.trash", "'account', 'txn', 'goal'", "t.title", protected_account!(), "txn");
+
+pub const PROTECTED_ACCOUNTS: Read<Count> = read(
+    ReadDecl {
+        name: "money.protected_accounts",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT count(*) AS count FROM entity t INDEXED BY entity_trashed \
+             WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL AND t.kind = 'account' AND ",
+            protected_account!()
+        ),
+        params: &[],
+        reads: &["txn"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
+);
 
 pub const READS: &[ReadDecl] = &[
+    repeats::REPEATS.decl,
+    repeats::REPEAT_DUE.decl,
+    repeats::REPEAT_BY_ID.decl,
+    repeats::REPEAT_OF_TXN.decl,
+    coming_up::COMING_UP.decl,
     ACCOUNT_LINES.decl,
+    PROTECTED_ACCOUNTS.decl,
     PAYEE_CATEGORY.decl,
     PAYEE_UNFILED.decl,
     CATEGORY_USE.decl,
@@ -2090,6 +2181,8 @@ pub const READS: &[ReadDecl] = &[
     ACCOUNTS_ARCHIVED.decl,
     ACCOUNT_BY_ID.decl,
     ACCOUNT_BALANCE.decl,
+    LOAN.decl,
+    LOANS.decl,
     ACCOUNT_LAYOUT.decl,
     TXN_ACTIVITY.decl,
     TXN_ACTIVITY_FILTERED.decl,
@@ -2103,6 +2196,10 @@ pub const READS: &[ReadDecl] = &[
     TRANSFER_SIDES.decl,
     SPENDING_BY_CATEGORY.decl,
     CATEGORY_AMOUNTS.decl,
+    report::OVERVIEW.decl,
+    report::CATEGORY.decl,
+    report::SPENT.decl,
+    report::LARGEST.decl,
     MONTHLY_CATEGORY.decl,
     SPENDING_UNCATEGORIZED.decl,
     CASHFLOW_WINDOW.decl,
@@ -2117,29 +2214,45 @@ pub const READS: &[ReadDecl] = &[
     CHECKPOINTS.decl,
     MATCH_PROPOSALS.decl,
     MATCH_PROPOSAL_COUNT.decl,
-    RECURRING_OBSERVATIONS.decl,
     MATCH_DISMISSALS.decl,
     LINKED.decl,
     MENTIONED_IN.decl,
     REVISIONS_COUNT.decl,
     ENTITY_REF.decl,
+    goals::GOALS.decl,
+    goals::GOAL_BY_ID.decl,
+    goals::SET_ASIDE.decl,
+    goals::ENTRIES.decl,
+    goals::HELD.decl,
     TRASH.decl,
 ];
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "account",
+        centraid_vault::model::Kind::Goal,
+        "money",
+        "goal",
+        "goals",
+        Trash::Listed("money.trash"),
+    )
+    .exports(Export::Within("txn"))
+    .shares(Share::Never("a savings goal stays on the phone")),
+    KindDecl::new(
+        centraid_vault::model::Kind::Account,
         "money",
         "account",
         "accounts",
         Trash::Listed("money.trash"),
     )
-    .holds(&["txn"], &["money.account_lines"])
+    .holds(
+        &["txn", "goal"],
+        &["money.account_lines", "entity.held_counts"],
+    )
     .footers(&[Footer::Linked, Footer::MentionedIn])
     .exports(Export::Within("txn"))
     .shares(Share::Never("an account's balances stay on the phone")),
     KindDecl::new(
-        "txn",
+        centraid_vault::model::Kind::Txn,
         "money",
         "transaction",
         "transactions",
@@ -2160,13 +2273,12 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "category",
+        centraid_vault::model::Kind::Category,
         "money",
         "category",
         "categories",
         Trash::Purged("a category is purged outright; its lines are filed under its group"),
-    )
-    .sits_in(&["category"]),
+    ),
 ];
 
 #[cfg(test)]
@@ -2180,6 +2292,7 @@ mod recurrence_tests {
         day: &str,
     ) -> RecurringObservation {
         RecurringObservation {
+            id: day.to_owned(),
             payee: payee.to_owned(),
             currency: currency.to_owned(),
             amount_minor,

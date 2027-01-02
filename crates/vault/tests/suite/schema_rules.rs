@@ -1719,8 +1719,8 @@ fn an_alert_row_is_a_key_in_a_timing_it_says() {
     w.refuses(&row("floating", "2026-03-01T09:00:00.000Z"));
     w.refuses(&row("local", "2026-03-01T09:00"));
     w.takes(&row("fixed", "2026-03-01T09:00:00.000Z"));
-    w.refuses(&row("floating", "2026-03-01T09:00"));
-    w.takes(&format!("DELETE FROM alert WHERE reminder_id = {rid}"));
+    w.refuses(&row("fixed", "2026-03-01T09:00:00.000Z"));
+    w.takes(&row("fixed", "2026-03-02T09:00:00.000Z"));
     w.takes(&row("floating", "2026-03-01T09:00"));
 }
 
@@ -2362,7 +2362,7 @@ fn a_day_has_one_total_of_a_daily_metric_and_never_a_negative_one() {
     w.takes(&format!("INSERT INTO person (id) VALUES ({person})"));
     let total = |day: &str, metric: &str, value: &str| {
         format!(
-            "INSERT INTO measurement (person_id, day, metric, manual_value) VALUES ({person}, '{day}', '{metric}', {value})"
+            "INSERT INTO measurement (person_id, day, metric, value) VALUES ({person}, '{day}', '{metric}', {value})"
         )
     };
     w.takes(&total("2026-03-01", "steps", "8000"));
@@ -2378,14 +2378,14 @@ fn a_day_has_one_total_of_a_daily_metric_and_never_a_negative_one() {
     // the store it came from is an origin
     let nobody = id(1360);
     w.refuses(&format!(
-        "INSERT INTO measurement (person_id, day, metric, stated_value, origin_id) VALUES ({person}, '2026-03-04', 'steps', 1, {nobody})"
+        "INSERT INTO measurement (person_id, day, metric, value, stated_value, origin_id) VALUES ({person}, '2026-03-04', 'steps', 1, 1, {nobody})"
     ));
     // what the store stated comes with the store, and is not negative
     w.refuses(&format!(
-        "INSERT INTO measurement (person_id, day, metric, stated_value) VALUES ({person}, '2026-03-04', 'steps', 1)"
+        "INSERT INTO measurement (person_id, day, metric, value, stated_value) VALUES ({person}, '2026-03-04', 'steps', 1, 1)"
     ));
     w.refuses(&format!(
-        "INSERT INTO measurement (person_id, day, metric, manual_value, origin_id) VALUES ({person}, '2026-03-04', 'steps', 1, {nobody})"
+        "INSERT INTO measurement (person_id, day, metric, value, origin_id) VALUES ({person}, '2026-03-04', 'steps', 1, {nobody})"
     ));
 }
 
@@ -3385,7 +3385,7 @@ fn transfer_enforces_distinct_accounts_signs_uniqueness_and_immutability_of_link
 }
 
 #[test]
-fn measurement_enforces_manual_and_stated_pairing_and_virtual_value_coalesce() {
+fn measurement_requires_a_value_and_pairs_the_source_with_its_report() {
     let w = World::new("rules_phase3_measurement");
     let person = w.entity(550, "person", "Ada");
     w.takes(&format!("INSERT INTO person (id) VALUES ({person})"));
@@ -3394,30 +3394,42 @@ fn measurement_enforces_manual_and_stated_pairing_and_virtual_value_coalesce() {
         "INSERT INTO origin (id, system, ref, label, device_id, created_at)
          VALUES ({orig}, 'health', 'Health', 'Health', 'phone-1', {AT})"
     ));
-    // Both manual_value and stated_value NULL is refused.
     w.refuses(&format!(
         "INSERT INTO measurement (person_id, day, metric) VALUES ({person}, '2026-03-01', 'steps')"
     ));
     // stated_value without origin_id, or origin_id without stated_value, is refused.
     w.refuses(&format!(
-        "INSERT INTO measurement (person_id, day, metric, stated_value) VALUES ({person}, '2026-03-01', 'steps', 5000)"
+        "INSERT INTO measurement (person_id, day, metric, value, stated_value) VALUES ({person}, '2026-03-01', 'steps', 5000, 5000)"
     ));
     w.refuses(&format!(
-        "INSERT INTO measurement (person_id, day, metric, manual_value, origin_id) VALUES ({person}, '2026-03-01', 'steps', 5000, {orig})"
+        "INSERT INTO measurement (person_id, day, metric, value, origin_id) VALUES ({person}, '2026-03-01', 'steps', 5000, {orig})"
     ));
     // Negative values are refused.
     w.refuses(&format!(
-        "INSERT INTO measurement (person_id, day, metric, manual_value) VALUES ({person}, '2026-03-01', 'steps', -1)"
+        "INSERT INTO measurement (person_id, day, metric, value) VALUES ({person}, '2026-03-01', 'steps', -1)"
     ));
     w.refuses(&format!(
-        "INSERT INTO measurement (person_id, day, metric, stated_value, origin_id) VALUES ({person}, '2026-03-01', 'steps', -1, {orig})"
+        "INSERT INTO measurement (person_id, day, metric, value, stated_value, origin_id) VALUES ({person}, '2026-03-01', 'steps', 1234, -1, {orig})"
     ));
-    // Virtual `value = COALESCE(manual_value, stated_value)` across stated-only, override, and equal override.
+    w.refuses(&format!(
+        "INSERT INTO measurement (person_id, day, metric, stated_value, origin_id) VALUES ({person}, '2026-03-01', 'steps', 4000, {orig})"
+    ));
     w.takes(&format!(
-        "INSERT INTO measurement (person_id, day, metric, stated_value, origin_id) VALUES ({person}, '2026-03-01', 'steps', 4000, {orig});
-         INSERT INTO measurement (person_id, day, metric, manual_value, stated_value, origin_id) VALUES ({person}, '2026-03-02', 'steps', 7500, 4000, {orig});
-         INSERT INTO measurement (person_id, day, metric, manual_value, stated_value, origin_id) VALUES ({person}, '2026-03-03', 'steps', 4000, 4000, {orig});"
+        "INSERT INTO measurement (person_id, day, metric, value, stated_value, origin_id) VALUES ({person}, '2026-03-01', 'steps', 4000, 4000, {orig});
+         INSERT INTO measurement (person_id, day, metric, value, stated_value, origin_id) VALUES ({person}, '2026-03-02', 'steps', 7500, 4000, {orig});
+         INSERT INTO measurement (person_id, day, metric, value, stated_value, origin_id) VALUES ({person}, '2026-03-03', 'steps', 4000, 4000, {orig});"
     ));
+    for invalid in [
+        "value = NULL",
+        "value = -1",
+        "stated_value = -1",
+        "stated_value = NULL",
+        "origin_id = NULL",
+    ] {
+        w.refuses(&format!(
+            "UPDATE measurement SET {invalid} WHERE person_id = {person}"
+        ));
+    }
     let person_bytes = id_bytes(550);
     let values: Vec<(String, f64)> = w
         .scratch

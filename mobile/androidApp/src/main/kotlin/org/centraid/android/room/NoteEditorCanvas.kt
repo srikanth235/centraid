@@ -1,14 +1,22 @@
 package org.centraid.android.room
 
-import org.centraid.android.kit.KitMenu
-import org.centraid.android.kit.KitMenuCheck
-import org.centraid.android.kit.KitMenuItem
-import org.centraid.android.kit.IconKey
+import androidx.compose.foundation.ScrollState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextStyle
+import centraid.core.v1.RoomNoteFormat
+import centraid.core.v1.RoomNotePartKind
 import org.centraid.android.kit.bandGround
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,14 +25,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
@@ -52,7 +58,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
@@ -64,11 +69,11 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.Dp
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,11 +104,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -114,13 +117,10 @@ import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChip
-import centraid.core.v1.RoomNoteEdited
-import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomNoteEditor
 import centraid.core.v1.RoomTags
-import centraid.core.v1.RoomNoteMentionCandidate
 import centraid.core.v1.RoomNoteMentionSuggest
-import centraid.core.v1.RoomNoteTriggered
+import kotlinx.coroutines.delay
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitLink
@@ -136,45 +136,8 @@ import org.centraid.android.kit.kitTextStyle
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.platform.LocalView
 
-internal class NoteEditorState(editor: RoomNoteEditor) {
-    private var lastSentSeq = editor.accepted_seq
-    private var rev = editor.rev
-    private var title = editor.title
-    private var body = editor.body
-
-    fun onEdit(nextTitle: String, nextBody: TextFieldValue): RoomNoteEdited? {
-        if (nextTitle == title && nextBody.text == body) return null
-        title = nextTitle
-        body = nextBody.text
-        lastSentSeq += 1L
-        return RoomNoteEdited(
-            title = title,
-            body = body,
-            seq = lastSentSeq,
-            rev = rev,
-            caret = nextBody.selection.min,
-        )
-    }
-
-    /**
-     * Whether the page now shows the core's words: never an answer to an earlier edit, and never a change
-     * from outside while the member is writing.
-     */
-    fun takes(editor: RoomNoteEditor, writing: Boolean): Boolean {
-        if (editor.accepted_seq < lastSentSeq || (writing && editor.rev != rev)) return false
-        if (editor.rev == rev && editor.title == title && editor.body == body) return false
-        lastSentSeq = editor.accepted_seq
-        rev = editor.rev
-        title = editor.title
-        body = editor.body
-        return true
-    }
-}
-
-internal data class DetectedNoteTrigger(
-    val trigger: String,
-    val query: String,
-)
+/** A sheet or a picker the page asked for is over it, and may still change its words. */
+internal val LocalPageCovered = compositionLocalOf { false }
 
 internal fun detectNoteTrigger(body: String, cursor: Int): DetectedNoteTrigger? {
     val pos = cursor.coerceIn(0, body.length)
@@ -225,6 +188,7 @@ internal fun caretAfterRemoteBody(oldBody: String, newBody: String): Int {
     return newBody.length - suffix
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun NoteEditorCanvas(
     editor: RoomNoteEditor,
@@ -235,133 +199,58 @@ internal fun NoteEditorCanvas(
 ) {
     val selectorId = editor.selector_id.ifEmpty { "note_editor" }
     val bodyOnly = editor.body_only
-    val controller = remember(selectorId) { NoteEditorState(editor) }
-    var titleValue by remember(selectorId) {
-        mutableStateOf(TextFieldValue(text = editor.title, selection = TextRange(editor.title.length)))
+    val writer = remember(selectorId) { NoteWriter(editor, selectorId) }
+    val keyboard = remember(selectorId) { NoteKeyboard() }
+    SideEffect {
+        writer.send = onCanvas
+        writer.give = keyboard::put
     }
-    var bodyValue by remember(selectorId) {
-        mutableStateOf(TextFieldValue(text = editor.body, selection = TextRange((editor.caret ?: editor.body.length).coerceIn(0, editor.body.length))))
-    }
-    var bodyEditing by remember(selectorId) { mutableStateOf(editor.focused || bodyOnly || editor.body.isEmpty()) }
-    var bodyHadFocus by remember(selectorId) { mutableStateOf(false) }
-    var titleFocused by remember(selectorId) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    var lastTrigger by remember(selectorId) { mutableStateOf<DetectedNoteTrigger?>(null) }
-
-
-    val bodyFocus = remember(selectorId) { FocusRequester() }
-    var bodyAsked by remember(selectorId) { mutableStateOf(0) }
     val places = remember(selectorId) { ProsePlaces() }
     val scroll = rememberScrollState()
-    val caretReveal = remember(selectorId) { BringIntoViewRequester() }
-    var bodyLayout by remember(selectorId) { mutableStateOf<TextLayoutResult?>(null) }
-    val mentionListOpen = !editor.read_only && (editor.suggest?.let { it.candidates.isNotEmpty() || it.unavailable.isNotEmpty() } == true)
-    val caretRange = bodyValue.selection.min..bodyValue.selection.max
-    val bodyMarkup = remember(bodyValue.text, caretRange) { NoteMarkup(bodyValue.text, caretRange) }
-    val shownCaret = bodyMarkup.originalToTransformed(bodyValue.selection.min)
-    LaunchedEffect(selectorId, bodyLayout, shownCaret, mentionListOpen) {
-        val layout = bodyLayout ?: return@LaunchedEffect
-        val caret = layout.getCursorRect(shownCaret.coerceIn(0, layout.layoutInput.text.length))
-        caretReveal.bringIntoView(caret.inflate(24f))
+    val focus = remember(selectorId) { FocusRequester() }
+    val titleFocus = remember(selectorId) { FocusRequester() }
+    // A reply can still describe the old caret when the member resumes writing elsewhere.
+    val activeSuggestions = editor.suggest?.takeIf {
+        writer.focused && !editor.read_only && it.trigger == writer.trigger?.trigger &&
+            it.query == writer.trigger?.query && suggestionListOpen(it)
     }
     LaunchedEffect(selectorId, editor.focused) {
-        if (editor.focused && !editor.read_only) {
-            bodyEditing = true
+        if (editor.focused && !editor.read_only) writer.begin()
+    }
+    LaunchedEffect(selectorId, writer.editing, writer.titled, writer.asked, writer.spot, writer.page.kind(writer.spot), writer.flowing) {
+        if ((writer.editing || writer.titled) && !editor.read_only) {
+            if (writer.flowing > 0) delay(NOTE_LULL_MS) else withFrameNanos { }
+            runCatching { (if (writer.titled) titleFocus else focus).requestFocus() }
+            writer.sought()
         }
     }
-    LaunchedEffect(selectorId, bodyEditing, bodyAsked) {
-        if (bodyEditing && !editor.read_only) {
-            androidx.compose.runtime.withFrameNanos { }
-            runCatching { bodyFocus.requestFocus() }
+    val covered = LocalPageCovered.current
+    LaunchedEffect(editor, writer.writing, covered) { writer.answer(editor, covered) }
+    LaunchedEffect(selectorId, writer.awaited) {
+        if (writer.awaited != 0L) {
+            // In steps, so that a page held up itself still reads an answer that came meanwhile.
+            repeat(NOTE_PATIENCE_STEPS) { delay(NOTE_PATIENCE_MS / NOTE_PATIENCE_STEPS) }
+            writer.goOn()
         }
-    }
-
-    fun write(at: Int) {
-        bodyValue = bodyValue.copy(selection = TextRange(at))
-        bodyEditing = true
-        bodyAsked++
     }
 
     fun writeAt(point: Offset?) {
-        val tap = point?.let { places.hit(it, editor.rich, bodyValue.text) }
+        val tap = point?.let { places.hit(it, editor.rich, writer.page) }
         places.tap = tap
-        write(tap?.offset ?: bodyValue.text.length)
-    }
-
-    fun emitEdit() {
-        val edit = controller.onEdit(titleValue.text, bodyValue) ?: return
-        onCanvas(RoomCanvasEvent(selector_id = selectorId, note_edit = edit))
-    }
-
-    fun checkTrigger(value: TextFieldValue, afterEdit: Boolean) {
-        val detected = detectNoteTrigger(value.text, value.selection.min)
-        // An edit closes the core's sheet, so an open trigger is sent again after every edit.
-        if (detected != lastTrigger || (afterEdit && detected != null)) {
-            lastTrigger = detected
-            onCanvas(
-                RoomCanvasEvent(
-                    selector_id = selectorId,
-                    note_trigger = RoomNoteTriggered(
-                        trigger = detected?.trigger.orEmpty(),
-                        query = detected?.query.orEmpty(),
-                    ),
-                ),
-            )
-        }
-    }
-
-    val writing = titleFocused || bodyHadFocus
-    LaunchedEffect(editor, writing) {
-        if (controller.takes(editor, writing)) {
-            if (titleValue.text != editor.title) {
-                titleValue = TextFieldValue(
-                    text = editor.title,
-                    selection = TextRange(titleValue.selection.start.coerceAtMost(editor.title.length)),
-                )
-            }
-            if (bodyValue.text != editor.body) {
-                val adopted = TextFieldValue(
-                    text = editor.body,
-                    selection = TextRange(caretAfterRemoteBody(bodyValue.text, editor.body)),
-                )
-                bodyValue = adopted
-                if (!editor.read_only) checkTrigger(adopted, afterEdit = false)
-            }
-        }
+        if (tap == null) writer.writeBelow() else writer.write(tap.offset, tap.at.row, tap.at.column)
     }
 
     val accent = appAccent()
-    val inkColor = Surface.ink
-    val metaColor = Surface.meta
-    val mention = appAccent("people")
-    val accentText = mention.text
-    val accentTint = mention.tint ?: mention.wash(centraidDark())
-    val surfaceFill = Surface.fill
+    val shownHistory = LocalNoteHistory.current
+    val history = editor.undo?.let { undo -> editor.redo?.let { redo -> NoteHistory(undo, redo, writer::format) } }?.takeIf { writer.writing && !editor.read_only }
+    SideEffect { shownHistory.value = history }
+    DisposableEffect(shownHistory) { onDispose { shownHistory.value = null } }
 
-    val defaultChip = remember(accentText, accentTint) { NoteChipPaint(accentText, accentTint) }
-    val chipPaints = noteChipPaints(editor.rich, defaultChip)
-    val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
-    val rowStyle = kitTextStyle(KitType.Row)
-    val markdownTransformation = remember(inkColor, metaColor, chipPaints, surfaceFill, caretRange, density, rowStyle, measurer) {
-        MarkdownHighlightTransformation(
-            density = density,
-            rowFontSize = rowStyle.fontSize,
-            widthOf = { measurer.measure(it, rowStyle).size.width },
-            ink = inkColor,
-            meta = metaColor,
-            chips = chipPaints,
-            codeBg = surfaceFill,
-            caret = caretRange,
-        )
-    }
-    val checkRing = Surface.stroke
-    val checkFill = accent.fill
-    val checkTick = centraidColor("onAccent")
-
-    Column(
+    InterceptPlatformTextInput(keyboard) { Column(
         modifier
             .fillMaxWidth()
+            .onPreviewKeyEvent { !editor.read_only && historyKey(it, writer::typed) }
             .testTag(selectorId),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -372,7 +261,7 @@ internal fun NoteEditorCanvas(
                 .pointerInput(selectorId, editor.read_only) {
                     if (editor.read_only) return@pointerInput
                     detectTapGestures { point ->
-                        if (places.point(places.page, point)?.let(places::isBelow) == true) write(bodyValue.text.length)
+                        if (places.point(places.page, point)?.let(places::isBelow) == true) writer.writeBelow()
                     }
                 },
         ) {
@@ -404,20 +293,26 @@ internal fun NoteEditorCanvas(
                     NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
                     NoteEditorDetails(editor.details, onTap, onChange)
-                    if (editor.rich.isNotEmpty()) RoomRichText(editor.rich, onTap)
-                    else KitText(editor.body, KitType.Row, Surface.ink)
+                    if (editor.rich.isNotEmpty()) {
+                        CompositionLocalProvider(LocalTableBleed provides KitGeometry.GUTTER) { RoomRichText(editor.rich, onTap) }
+                    } else {
+                        KitText(editor.body, KitType.Row, Surface.ink)
+                    }
                 } else {
                     if (!bodyOnly) {
                         Box(Modifier.fillMaxWidth()) {
-                            if (titleValue.text.isEmpty()) {
+                            val still = writer.flowing == 0
+                            SideEffect { if (still) writer.drewTitle() }
+                            if (writer.title.text.isEmpty()) {
                                 KitText(KitWords.NOTE_EDITOR_TITLE, KitType.Hero, Surface.meta)
                             }
                             BasicTextField(
-                                value = titleValue,
-                                onValueChange = { incoming ->
-                                    titleValue = noteTitle(incoming)
-                                    emitEdit()
+                                value = writer.titleBuffer,
+                                visualTransformation = writer.titleBuffer.let {
+                                    if (it.text == writer.title.text) VisualTransformation.None
+                                    else NoteBuffered(writer.title, it.selection.min, VisualTransformation.None)
                                 },
+                                onValueChange = writer::retitle,
                                 singleLine = true,
                                 textStyle = kitTextStyle(KitType.Hero).copy(color = Surface.ink),
                                 cursorBrush = SolidColor(accent.fill),
@@ -425,10 +320,11 @@ internal fun NoteEditorCanvas(
                                     capitalization = KeyboardCapitalization.Sentences,
                                     imeAction = ImeAction.Next,
                                 ),
-                                keyboardActions = KeyboardActions(onNext = { write(0) }),
+                                keyboardActions = KeyboardActions(onNext = { writer.leaveTitle() }),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .onFocusChanged { titleFocused = it.isFocused }
+                                    .focusRequester(titleFocus)
+                                    .onFocusChanged { writer.titleFocused(it.isFocused) }
                                     .testTag("$selectorId-title")
                                     .semantics { contentDescription = KitWords.NOTE_EDITOR_TITLE },
                             )
@@ -438,7 +334,7 @@ internal fun NoteEditorCanvas(
                     NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
                     NoteEditorDetails(editor.details, onTap, onChange)
-                    if (!bodyEditing && bodyValue.text.isNotEmpty() && editor.rich.isNotEmpty() && bodyValue.text == editor.body) {
+                    if (!writer.editing && editor.body.isNotEmpty() && editor.rich.isNotEmpty() && writer.page.body == editor.body) {
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -454,7 +350,7 @@ internal fun NoteEditorCanvas(
                                 }
                                 .testTag("$selectorId-rendered"),
                         ) {
-                            RoomRichText(editor.rich, onTap, places = places)
+                            CompositionLocalProvider(LocalTableBleed provides KitGeometry.GUTTER) { RoomRichText(editor.rich, onTap, places = places) }
                         }
                     } else {
                         val paper = if (bodyOnly) {
@@ -462,76 +358,12 @@ internal fun NoteEditorCanvas(
                         } else {
                             Modifier
                         }
-                        Box(Modifier.fillMaxWidth().then(paper).heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
-                            if (bodyValue.text.isEmpty()) {
-                                KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
-                            }
-                            val openSuggest = editor.suggest
-                            if (!editor.read_only && openSuggest != null && suggestionListOpen(openSuggest)) {
-                                val cursor = bodyLayout?.let { layout ->
-                                    layout.getCursorRect(shownCaret.coerceIn(0, layout.layoutInput.text.length))
+                        Box(Modifier.fillMaxWidth().then(paper).heightIn(min = 140.dp)) {
+                            Column(Modifier.fillMaxWidth().onGloballyPositioned { places.prose = it }) {
+                                CompositionLocalProvider(LocalTableBleed provides if (bodyOnly) KitGeometry.CARD_INSET else KitGeometry.GUTTER) {
+                                    NoteParts(writer, editor, NoteDesk(selectorId, places, scroll, focus, activeSuggestions), onTap)
                                 }
-                                NoteSuggestionAtCaret(openSuggest, cursor, onTap)
                             }
-                            BasicTextField(
-                                value = bodyValue,
-                                onValueChange = { incoming ->
-                                    val edited = incoming.text != bodyValue.text
-                                    bodyValue = incoming
-                                    emitEdit()
-                                    if (incoming.composition == null) {
-                                        checkTrigger(incoming, afterEdit = edited)
-                                    }
-                                },
-                                textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
-                                onTextLayout = { bodyLayout = it },
-                                cursorBrush = SolidColor(accent.fill),
-                                visualTransformation = markdownTransformation,
-                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onGloballyPositioned { field ->
-                                        places.prose = field
-                                        val tap = places.tap
-                                        val layout = bodyLayout
-                                        if (tap != null && layout != null && layout.layoutInput.text.length == bodyMarkup.shown.length) {
-                                            places.tap = null
-                                            val lead = bodyMarkup.originalToTransformed(tap.lead.coerceAtMost(bodyValue.text.length))
-                                            val top = field.localToRoot(Offset(0f, layout.getLineTop(layout.getLineForOffset(lead)))).y
-                                            scroll.dispatchRawDelta(top - tap.top)
-                                        }
-                                    }
-                                    .notePills(
-                                        markup = bodyMarkup,
-                                        layout = { bodyLayout },
-                                        paints = chipPaints,
-                                    )
-                                    .noteCheckBoxes(
-                                        markup = bodyMarkup,
-                                        layout = { bodyLayout },
-                                        ring = checkRing,
-                                        fill = checkFill,
-                                        tick = checkTick,
-                                        onToggle = { check ->
-                                            val flipped = StringBuilder(bodyValue.text)
-                                            flipped.setCharAt(check.from + 3, if (check.checked) ' ' else 'x')
-                                            bodyValue = bodyValue.copy(text = flipped.toString())
-                                            emitEdit()
-                                        },
-                                    )
-                                    .focusRequester(bodyFocus)
-                                    .onFocusChanged {
-                                        if (it.isFocused) bodyHadFocus = true
-                                        else if (bodyHadFocus) {
-                                            bodyHadFocus = false
-                                            bodyEditing = false
-                                        }
-                                    }
-                                    .testTag("$selectorId-body")
-                                    .semantics {
-                                        contentDescription = if (editor.body_only) KitWords.DOC_EDITOR_BODY else KitWords.NOTE_EDITOR_BODY
-                                    },
-                            )
                         }
                     }
                 }
@@ -551,8 +383,7 @@ internal fun NoteEditorCanvas(
             }
         }
 
-        val mentionOpen = !editor.read_only && suggestionListOpen(editor.suggest)
-        if (noteMissingShown(editor, bodyValue.selection.min, mentionOpen)) {
+        if (noteMissingShown(editor, writer.selection.min, activeSuggestions != null)) {
             Row(
                 Modifier.fillMaxWidth().background(Surface.card).padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp).testTag("$selectorId-missing"),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -567,21 +398,186 @@ internal fun NoteEditorCanvas(
         if (!editor.read_only) {
             val toolbarHeight = LocalPageToolbarHeight.current
             DisposableEffect(toolbarHeight) { onDispose { toolbarHeight.intValue = 0 } }
-            NoteFormattingBar(
-                selectorId = selectorId,
+            val (here, selection) = writer.acting
+            NoteToolbar(
+                keys = editor.keys,
+                standing = remember(writer.page, here, selection) { NoteStanding(writer.page, here, selection) },
+                tag = selectorId,
                 modifier = Modifier.onSizeChanged { toolbarHeight.intValue = it.height },
-                actions = editor.toolbar,
-                current = bodyValue,
-                onAction = { action ->
-                    val next = applyMarkdownAction(bodyValue, action)
-                    val edited = next.text != bodyValue.text
-                    bodyValue = next
-                    bodyEditing = true
-                    emitEdit()
-                    checkTrigger(next, afterEdit = edited)
-                },
+                onFormat = writer::format,
             )
         }
+    } }
+}
+
+/** What every editor on the page shares. */
+private class NoteDesk(
+    val tag: String,
+    val places: ProsePlaces,
+    val scroll: ScrollState,
+    val focus: FocusRequester,
+    val suggestions: RoomNoteMentionSuggest?,
+)
+
+private fun NotePage.words(part: Int) = words(NoteSpot(part))
+
+private fun NotePage.isText(part: Int) = parts[part].kind == RoomNotePartKind.ROOM_NOTE_PART_KIND_TEXT
+
+/** The room above a part, so that it stands where reading draws it. The empty line a text ends in is [trimmed] unless the caret is on it. */
+private fun NotePage.gapAbove(part: Int, trimmed: Boolean): Dp = when {
+    part == 0 -> 0.dp
+    trimmed -> NOTE_STACK_GAP * 2
+    isText(part) && words(part).let { it.isEmpty() || it[0] == '\n' } -> NOTE_STACK_GAP
+    isText(part - 1) && words(part - 1).let { it.isEmpty() || it.last() == '\n' } -> NOTE_STACK_GAP
+    else -> NOTE_STACK_GAP * 3
+}
+
+@Composable
+private fun NoteParts(writer: NoteWriter, editor: RoomNoteEditor, desk: NoteDesk, onTap: (String) -> Unit) {
+    val page = writer.page
+    val paint = notePaint(editor.rich)
+    val label = if (editor.body_only) KitWords.DOC_EDITOR_BODY else KitWords.NOTE_EDITOR_BODY
+    fun trims(part: Int): Boolean {
+        if (part !in 0 until page.parts.lastIndex || !page.isText(part)) return false
+        val words = page.words(part)
+        return words.endsWith('\n') && !(writer.editing && writer.spot.part == part && writer.entry.selection.max == words.length)
+    }
+    page.parts.forEachIndexed { index, part ->
+        Box(Modifier.fillMaxWidth().padding(top = page.gapAbove(index, trims(index - 1)))) {
+            val table = part.table
+            val code = part.code
+            val picture = part.picture
+            val here = NoteSpot(index)
+            when {
+                table != null -> {
+                    val spot = writer.spot.takeIf { it.part == index && writer.editing }
+                    val words = writer.entry
+                    val written = if (spot == null) "" else NoteMarkup(words.text, words.selection.min..words.selection.max, lines = false).shown
+                    RichTable(
+                        table, onTap, writing = spot, written = written,
+                        onCell = { row, column, within -> writer.write(NoteSpot(index, row, column), within) },
+                    ) { room ->
+                        val cell = spot ?: return@RichTable
+                        NoteWords(
+                            writer, cell, part.kind, desk, paint, cellTextStyle(cell.row == 0, table.aligns.getOrNull(cell.column)),
+                            page.heading(cell).ifEmpty { label }, onTap, room,
+                        )
+                    }
+                }
+                code != null -> RichCode(code, onTap) { room -> NoteWords(writer, here, part.kind, desk, paint, codeTextStyle(), code.label, onTap, room) }
+                picture != null -> RichPicture(picture, onTap)
+                else -> {
+                    if (page.body.isEmpty()) KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
+                    NoteWords(writer, here, part.kind, desk, paint, kitTextStyle(KitType.Row), label, onTap, Modifier.fillMaxWidth(), trims(index))
+                }
+            }
+        }
+    }
+}
+
+/** One of the page's native editors. */
+@Composable
+private fun NoteWords(
+    writer: NoteWriter,
+    here: NoteSpot,
+    kind: RoomNotePartKind,
+    desk: NoteDesk,
+    paint: NotePaint,
+    style: TextStyle,
+    label: String,
+    onTap: (String) -> Unit,
+    modifier: Modifier,
+    trimmed: Boolean = false,
+) {
+    val text = kind == RoomNotePartKind.ROOM_NOTE_PART_KIND_TEXT
+    val code = kind == RoomNotePartKind.ROOM_NOTE_PART_KIND_CODE
+    val active = writer.spot == here
+    val value = if (active) writer.entry else TextFieldValue(writer.page.words(here))
+    val caret = if (active && writer.editing) value.selection.min..value.selection.max else -1..-1
+    val markup = remember(value.text, caret, text) { NoteMarkup(value.text, caret, lines = text, arrows = true) }
+    val shown = if (code) value.text else markup.shown
+    val place = if (code) value.selection.min else markup.originalToTransformed(value.selection.min)
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val reveal = remember { BringIntoViewRequester() }
+    val field = remember { Any() }
+    val typed = writer.buffered(field) ?: value
+    fun cursor() = layout?.let { it.getCursorRect(place.coerceIn(0, it.layoutInput.text.length)) }
+    if (active && writer.editing) {
+        LaunchedEffect(layout, place, desk.suggestions != null) { cursor()?.let { reveal.bringIntoView(it.inflate(24f)) } }
+    }
+
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val transformation = remember(kind, paint, caret, density, style, measurer) {
+        when {
+            code -> VisualTransformation.None
+            text -> MarkdownHighlightTransformation(
+                paint.ink, paint.meta, paint.chips, paint.codeBg, caret, density, style.fontSize, style.lineHeight,
+            ) { measurer.measure(it, style).size.width }
+            else -> NoteCellTransformation(paint, caret)
+        }
+    }
+    val accent = appAccent()
+    val drawn = when {
+        code -> Modifier
+        text -> Modifier
+            .notePills(markup, { layout }, paint.chips)
+            .noteMarks(markup) { layout }
+            .noteListMarks(markup, { layout }, paint.meta, remember(density, style, measurer) { measurer.measure("•", style).size.width })
+            .noteCheckBoxes(markup, { layout }, Surface.stroke, accent.fill, centraidColor("onAccent")) { writer.toggle(here, it) }
+        else -> Modifier.notePills(markup, { layout }, paint.chips).noteMarks(markup) { layout }
+    }
+    Box(
+        modifier
+            .layout { measurable, constraints ->
+                val placed = measurable.measure(constraints)
+                val last = layout?.takeIf { trimmed }?.let { it.getLineBottom(it.lineCount - 1) - it.getLineTop(it.lineCount - 1) } ?: 0f
+                layout(placed.width, (placed.height - last.toInt()).coerceAtLeast(0)) { placed.place(0, 0) }
+            }
+            .bringIntoViewRequester(reveal),
+        propagateMinConstraints = true,
+    ) {
+        val still = active && !writer.titled && writer.flowing == 0
+        SideEffect {
+            // A table is composed while it is measured, too early to take the keyboard.
+            if (still && writer.editing && writer.seeking && kind != RoomNotePartKind.ROOM_NOTE_PART_KIND_TABLE) {
+                runCatching { desk.focus.requestFocus() }
+            }
+            writer.drew(here, field)
+        }
+        if (active && desk.suggestions != null) NoteSuggestionAtCaret(desk.suggestions, cursor(), onTap)
+        BasicTextField(
+            value = typed,
+            onValueChange = { writer.take(here, it, field) },
+            textStyle = style.copy(color = Surface.ink),
+            onTextLayout = { layout = it },
+            cursorBrush = SolidColor(if (active) accent.fill else Color.Transparent),
+            visualTransformation = if (typed.text == value.text) transformation else NoteBuffered(value, typed.selection.min, transformation),
+            keyboardOptions = when {
+                code -> KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
+                text -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                else -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next)
+            },
+            keyboardActions = KeyboardActions(onNext = { writer.typed(RoomNoteFormat.ROOM_NOTE_FORMAT_NEXT_CELL) }),
+            modifier = Modifier
+                .onGloballyPositioned { placed ->
+                    val tap = desk.places.tap
+                    val now = layout
+                    if (active && tap != null && now != null && now.layoutInput.text.length == shown.length) {
+                        desk.places.tap = null
+                        val words = writer.page.words(TextRange(tap.lead.coerceAtMost(writer.page.body.length)), here).start
+                        val lead = if (code) words else markup.originalToTransformed(words)
+                        val top = placed.localToRoot(Offset(0f, now.getLineTop(now.getLineForOffset(lead)))).y
+                        desk.scroll.dispatchRawDelta(top - tap.at.top)
+                    }
+                }
+                .then(drawn)
+                .then(if (active) Modifier.focusRequester(desk.focus) else Modifier)
+                .onFocusChanged { writer.focusChanged(here, kind, field, it.isFocused) }
+                .onPreviewKeyEvent { it.key == Key.Backspace && it.type == KeyEventType.KeyDown && writer.backspaces(here, field) }
+                .testTag(if (here.part == 0 && text) "${desk.tag}-body" else "${desk.tag}-body-${here.part}")
+                .semantics { contentDescription = label },
+        )
     }
 }
 
@@ -669,69 +665,13 @@ private fun NoteSuggestionAtCaret(
     }
 }
 
-/** The formatting keys; one with a [menuIcon] stands in the "Aa" menu, in this order. */
-internal enum class MarkdownFormatAction(val key: String, val label: String, val menuIcon: String = "") {
-    HEADING("heading", KitWords.NOTE_FORMAT_HEADING, "Heading"),
-    BOLD("bold", KitWords.NOTE_FORMAT_BOLD, "Bold"),
-    ITALIC("italic", KitWords.NOTE_FORMAT_ITALIC, "Italic"),
-    BULLET("bullet", KitWords.NOTE_FORMAT_BULLET_LIST, "ListDots"),
-    NUMBER("number", KitWords.NOTE_FORMAT_NUMBER_LIST, "ListNumbers"),
-    WIKI_LINK("wiki", KitWords.NOTE_FORMAT_LINK, "Link"),
-    CHECKLIST("checklist", KitWords.NOTE_FORMAT_CHECKLIST),
-    MENTION("mention", KitWords.NOTE_FORMAT_MENTION),
-    TAG("tag", KitWords.NOTE_ADD_TAG),
-}
-
-@Composable
-private fun NoteFormattingBar(
-    selectorId: String,
-    actions: List<RoomAction>,
-    current: TextFieldValue,
-    modifier: Modifier,
-    onAction: (MarkdownFormatAction) -> Unit,
-) {
-    var styles by remember { mutableStateOf(false) }
-    KeyboardToolbar(actions, "$selectorId-fmt-hide", modifier.testTag("$selectorId-toolbar")) { action ->
-        val kind = action.selector_id.substringAfterLast('/')
-        if (kind == "style") {
-            Box {
-                KeyboardKey(
-                    action.icon,
-                    action.label,
-                    "$selectorId-fmt-style",
-                    glyph = { KitText("Aa", KitType.Key, Surface.ink, maxLines = 1) },
-                ) { styles = true }
-                KitMenu(expanded = styles, onDismissRequest = { styles = false }) {
-                    val on = markdownStyles(current)
-                    MarkdownFormatAction.entries.filter { it.menuIcon.isNotEmpty() }.forEach { item ->
-                        KitMenuItem(
-                            text = { KitText(item.label, KitType.Row, Surface.ink) },
-                            leadingIcon = { CentraidIcon(item.menuIcon, tint = Surface.ink, size = 20.dp) },
-                            trailingIcon = { KitMenuCheck(item in on) },
-                            onClick = {
-                                styles = false
-                                onAction(item)
-                            },
-                            modifier = Modifier.testTag("$selectorId-fmt-${item.key}").semantics { selected = item in on },
-                        )
-                    }
-                }
-            }
-        } else {
-            MarkdownFormatAction.entries.firstOrNull { it.key == kind }?.let { format ->
-                KeyboardKey(action.icon, action.label, "$selectorId-fmt-$kind") { onAction(format) }
-            }
-        }
-    }
-}
-
 /** THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys): one glass capsule of 48 dp icon keys just above the keyboard; the keys scroll sideways and, while the keyboard is up, the key that hides it stays pinned at the end. The screen chooses the actions. */
 @Composable
-internal fun KeyboardToolbar(
-    actions: List<RoomAction>,
+internal fun <T> KeyboardToolbar(
+    actions: List<T>,
     hideTag: String = "keyboard-hide",
     modifier: Modifier = Modifier,
-    key: @Composable (RoomAction) -> Unit,
+    key: @Composable (T) -> Unit,
 ) {
     val focus = LocalFocusManager.current
     val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -756,7 +696,7 @@ internal fun KeyboardToolbar(
     }
 }
 
-/** One key of the keyboard toolbar: an 18 dp glyph in a 48 dp target, in the accent when `selected`. */
+/** One key of the keyboard toolbar: an 18 dp glyph in a 48 dp target, in the accent when `selected` and dimmed when it would do nothing. */
 @Composable
 internal fun KeyboardKey(
     iconKey: String,
@@ -781,117 +721,11 @@ internal fun KeyboardKey(
         contentAlignment = Alignment.Center,
     ) {
         if (glyph != null) glyph()
-        else CentraidIcon(iconKey = iconKey, tint = if (selected) appAccent().fill else Surface.ink, size = 18.dp)
-    }
-}
-
-private val LINE_MARK = Regex("^( *)(#{1,3} |- \\[[ xX]] |[-*] |\\d+\\. )?")
-
-private fun lineMark(text: String, start: Int, end: Int): Pair<MarkdownFormatAction?, IntRange> {
-    val found = LINE_MARK.find(text.substring(start, end))
-    val mark = found?.groupValues?.get(2).orEmpty()
-    val from = start + (found?.groupValues?.get(1)?.length ?: 0)
-    val action = when {
-        mark.isEmpty() -> null
-        mark.startsWith("#") -> MarkdownFormatAction.HEADING
-        "[" in mark -> MarkdownFormatAction.CHECKLIST
-        mark[0].isDigit() -> MarkdownFormatAction.NUMBER
-        else -> MarkdownFormatAction.BULLET
-    }
-    return action to (from until from + mark.length)
-}
-
-private fun selectedMarks(text: String, start: Int, end: Int): List<Pair<MarkdownFormatAction?, IntRange>> = buildList {
-    var line = text.lastIndexOf('\n', start - 1) + 1
-    do {
-        val newline = text.indexOf('\n', line)
-        add(lineMark(text, line, if (newline < 0) text.length else newline))
-        line = newline + 1
-    } while (line in 1 until end)
-}
-
-private fun MarkdownFormatAction.token(): Regex? = when (this) {
-    MarkdownFormatAction.BOLD -> NOTE_BOLD
-    MarkdownFormatAction.ITALIC -> NOTE_ITALIC
-    MarkdownFormatAction.WIKI_LINK -> NOTE_WIKI
-    else -> null
-}
-
-private fun MarkdownFormatAction.tokenAround(text: String, start: Int, end: Int): IntRange? =
-    token()?.findAll(text)?.map { it.range }?.firstOrNull { it.first <= start && end <= it.last + 1 }
-
-/** The styles the caret or the whole selection stands in. */
-internal fun markdownStyles(current: TextFieldValue): Set<MarkdownFormatAction> {
-    val start = current.selection.min
-    val end = current.selection.max
-    val line = selectedMarks(current.text, start, end).map { it.first }.distinct().singleOrNull()
-    return setOfNotNull(line) + MarkdownFormatAction.entries.filter { it.tokenAround(current.text, start, end) != null }
-}
-
-internal fun applyMarkdownAction(current: TextFieldValue, action: MarkdownFormatAction): TextFieldValue {
-    val text = current.text
-    val start = current.selection.min
-    val end = current.selection.max
-
-    fun wrap(open: String, placeholder: String, close: String = open): TextFieldValue {
-        action.tokenAround(text, start, end)?.let { token ->
-            val inner = text.substring(token.first + open.length, token.last + 1 - close.length)
-            fun moved(at: Int) =
-                if (at <= token.first) at else (at - open.length).coerceIn(token.first, token.first + inner.length)
-            return TextFieldValue(text.replaceRange(token, inner), TextRange(moved(start), moved(end)))
-        }
-        val inner = if (start == end) placeholder else text.substring(start, end)
-        val space = if (start == end && text.getOrNull(start)?.isWhitespace() == false) " " else ""
-        val updated = text.replaceRange(start, end, open + inner + close + space)
-        val first = start + open.length
-        return TextFieldValue(updated, TextRange(first, first + inner.length))
-    }
-
-    // One mark on every line of the selection in place of the one each had, or none when every line has it.
-    fun markLines(mark: (Int) -> String): TextFieldValue {
-        val marks = selectedMarks(text, start, end)
-        val off = action != MarkdownFormatAction.CHECKLIST && marks.all { it.first == action }
-        val firstLine = text.lastIndexOf('\n', start - 1) + 1
-        var number = 0
-        if (action == MarkdownFormatAction.NUMBER && firstLine > 0) {
-            val (kind, range) = lineMark(text, text.lastIndexOf('\n', firstLine - 2) + 1, firstLine - 1)
-            if (kind == action) number = text.substring(range).dropLast(2).toIntOrNull() ?: 0
-        }
-        var updated = text
-        var from = start
-        var until = end
-        var grown = 0
-        marks.forEach { (kind, range) ->
-            number += 1
-            if (!off && kind == action && action != MarkdownFormatAction.NUMBER) return@forEach
-            val next = if (off) "" else mark(number)
-            val width = range.last + 1 - range.first
-            updated = updated.replaceRange(range.first + grown, range.first + grown + width, next)
-            fun moved(at: Int, original: Int) = when {
-                original > range.last -> at + next.length - width
-                original > range.first -> range.first + grown + next.length
-                else -> at
-            }
-            from = moved(from, start)
-            until = moved(until, end)
-            grown += next.length - width
-        }
-        return TextFieldValue(updated, TextRange(from, until))
-    }
-
-    return when (action) {
-        MarkdownFormatAction.HEADING -> markLines { "# " }
-        MarkdownFormatAction.CHECKLIST -> markLines { "- [ ] " }
-        MarkdownFormatAction.BULLET -> markLines { "- " }
-        MarkdownFormatAction.NUMBER -> markLines { "$it. " }
-        MarkdownFormatAction.BOLD -> wrap("**", "text")
-        MarkdownFormatAction.ITALIC -> wrap("*", "text")
-        MarkdownFormatAction.WIKI_LINK -> wrap("[[", "link", "]]")
-        MarkdownFormatAction.MENTION, MarkdownFormatAction.TAG -> {
-            val mark = if (action == MarkdownFormatAction.TAG) "#" else "@"
-            val inserted = if (text.getOrNull(start - 1)?.isWhitespace() == false) " $mark" else mark
-            TextFieldValue(text.replaceRange(start, start, inserted), TextRange(start + inserted.length))
-        }
+        else CentraidIcon(
+            iconKey = iconKey,
+            tint = if (!enabled) centraidColor("textDisabled") else if (selected) appAccent().fill else Surface.ink,
+            size = 18.dp,
+        )
     }
 }
 
@@ -942,67 +776,62 @@ internal class MarkdownHighlightTransformation(
     private val caret: IntRange,
     private val density: Density,
     private val rowFontSize: TextUnit,
+    private val rowLineHeight: TextUnit,
     private val widthOf: (String) -> Int,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        val markup = NoteMarkup(text.text, caret)
+        val markup = NoteMarkup(text.text, caret, arrows = true)
         val raw = text.text
-        fun AnnotatedString.Builder.span(style: SpanStyle, from: Int, until: Int) =
-            addStyle(style, markup.originalToTransformed(from), markup.originalToTransformed(until))
+        fun lineEnd(from: Int) = raw.indexOf('\n', from).let { if (it < 0) raw.length else it }
         val styled = buildAnnotatedString {
             append(markup.shown)
-            var lineStart = 0
-            raw.split("\n").forEach { line ->
-                val lineEnd = lineStart + line.length
-                if (NOTE_HEADING.matchesAt(line, 0)) {
-                    span(SpanStyle(fontWeight = FontWeight.Bold, color = ink), lineStart, lineEnd)
-                } else if (line.startsWith("- [x] ") || line.startsWith("- [X] ")) {
-                    span(SpanStyle(color = meta, textDecoration = TextDecoration.LineThrough), lineStart + 6, lineEnd)
-                }
-                lineStart = lineEnd + 1
+            fun span(style: SpanStyle, from: Int, until: Int) =
+                addStyle(style, markup.originalToTransformed(from), markup.originalToTransformed(until))
+            NOTE_HEADING.findAll(raw).forEach { span(SpanStyle(fontWeight = FontWeight.Bold, color = ink), it.range.first, it.range.last + 1) }
+            markup.checks.filter { it.checked }.forEach {
+                span(SpanStyle(color = meta, textDecoration = TextDecoration.LineThrough), minOf(it.from + 6, lineEnd(it.from)), lineEnd(it.from))
             }
-            applyMarkdownSpans(raw, chips, codeBg) { style, from, until -> span(style, from, until) }
+            markSpans(markup, meta, chips, codeBg)
             with(density) {
                 val gap = NOTE_CHIP_PAD.toSp()
-                noteMentionSpans(raw).forEach { range ->
+                markup.chips.forEach { range ->
                     val from = markup.originalToTransformed(range.first)
                     val until = markup.originalToTransformed(range.last + 1)
                     if (from > 0 && markup.shown[from - 1] == ' ') addStyle(SpanStyle(letterSpacing = gap), from - 1, from)
                     if (until < markup.shown.length && markup.shown[until] == ' ') addStyle(SpanStyle(letterSpacing = gap), until, until + 1)
                 }
-                NOTE_LIST_MARK.findAll(raw).forEach { item ->
-                    val (indent, mark) = item.destructured
-                    val from = item.range.first
-                    val newline = raw.indexOf('\n', from)
-                    val drawn = widthOf(if (mark == "-" || mark == "*") "•" else mark)
+                markup.items.forEach { item ->
+                    val drawn = widthOf(if (item.drawn) "•" else item.mark)
                     val space = widthOf(" ")
-                    val lead = NOTE_LIST_STEP.toPx() * (indent.length / 2)
+                    val lead = NOTE_LIST_STEP.toPx() * item.depth
                     addStyle(
                         ParagraphStyle(
                             textIndent = TextIndent(
-                                firstLine = (lead - indent.length * space).coerceAtLeast(0f).toSp(),
+                                firstLine = (lead - item.indent * space).coerceAtLeast(0f).toSp(),
                                 restLine = (lead + drawn + NOTE_LIST_GAP.toPx()).toSp(),
                             ),
                         ),
-                        markup.originalToTransformed(from), markup.originalToTransformed(if (newline < 0) raw.length else newline),
+                        markup.originalToTransformed(item.from), markup.originalToTransformed(lineEnd(item.from)),
                     )
-                    val after = from + indent.length + mark.length
-                    span(SpanStyle(color = meta), from, after)
-                    span(SpanStyle(letterSpacing = (drawn + NOTE_LIST_GAP.toPx() - widthOf(mark) - space).toSp()), after, after + 1)
+                    val after = item.from + item.indent + item.mark.length
+                    span(SpanStyle(color = if (item.drawn) Color.Transparent else meta), item.from, after)
+                    span(SpanStyle(letterSpacing = (drawn + NOTE_LIST_GAP.toPx() - widthOf(item.mark) - space).toSp()), after, after + 1)
                 }
-                val start = NOTE_CHECK_TEXT_START.toSp()
-                val paragraph = noteCheckParagraphStyle(start, (start.value - rowFontSize.value * NOTE_CHECK_SLOT.length).sp, (NOTE_CHECK_PITCH.toSp().value - 2f * NOTE_CHECK_SEAM_HEIGHT.value).sp)
+                val slot = rowFontSize.toPx() * NOTE_CHECK_SLOT.length
+                val pitch = maxOf(NOTE_CHECK_PITCH.toPx(), rowLineHeight.toPx() + NOTE_STACK_GAP.toPx())
                 markup.checks.forEach { check ->
-                    val newline = raw.indexOf('\n', check.from)
-                    val lineEnd = if (newline < 0) raw.length else newline
-                    addStyle(paragraph, markup.originalToTransformed(check.from), markup.originalToTransformed(lineEnd))
+                    val start = (NOTE_CHECK_TEXT_START + NOTE_LIST_STEP * check.depth).toPx()
+                    addStyle(
+                        noteCheckParagraphStyle(start.toSp(), (start - slot).toSp(), (pitch - 2f * NOTE_CHECK_SEAM_HEIGHT.toPx()).toSp()),
+                        markup.originalToTransformed(check.from - check.indent), markup.originalToTransformed(lineEnd(check.from)),
+                    )
                 }
-                val checkStarts = markup.checks.map { it.from }.toSet()
-                var start0 = 0
+                val checkLines = markup.checks.map { it.from - it.indent }.toSet()
+                var start = 0
                 raw.split("\n").dropLast(1).forEach { line ->
-                    val newline = start0 + line.length
+                    val newline = start + line.length
                     val seam = when {
-                        start0 in checkStarts -> NOTE_CHECK_SEAM_HEIGHT
+                        start in checkLines -> NOTE_CHECK_SEAM_HEIGHT
                         line.isEmpty() -> if (caret.first == newline && caret.last == newline) null else NOTE_BLANK_SEAM.toSp()
                         else -> NOTE_LINE_SEAM.toSp()
                     }
@@ -1011,7 +840,7 @@ internal class MarkdownHighlightTransformation(
                         addStyle(noteSeamStyle(seam), at, at + 1)
                         addStyle(SpanStyle(fontSize = seam), at, at + 1)
                     }
-                    start0 = newline + 1
+                    start = newline + 1
                 }
             }
         }
@@ -1019,23 +848,40 @@ internal class MarkdownHighlightTransformation(
     }
 }
 
-private fun AnnotatedString.Builder.applyMarkdownSpans(
-    raw: String,
-    chips: NoteChipPaints,
-    codeBg: Color,
-    place: (SpanStyle, Int, Int) -> Unit = { style, from, until -> addStyle(style, from, until) },
-) {
-    noteMentionSpans(raw).forEach { range ->
-        place(SpanStyle(color = chips.of(raw, range).text, fontWeight = FontWeight.SemiBold), range.first, range.last + 1)
+/** A cell is one line of words: only the marks inside it are read. */
+private class NoteCellTransformation(private val paint: NotePaint, private val caret: IntRange) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val markup = NoteMarkup(text.text, caret, lines = false, arrows = true)
+        return TransformedText(
+            buildAnnotatedString {
+                append(markup.shown)
+                markSpans(markup, paint.meta, paint.chips, paint.codeBg)
+            },
+            markup,
+        )
     }
-    NOTE_BOLD.findAll(raw).forEach { match ->
-        place(SpanStyle(fontWeight = FontWeight.Bold), match.range.first, match.range.last + 1)
+}
+
+private fun AnnotatedString.Builder.markSpans(markup: NoteMarkup, meta: Color, chips: NoteChipPaints, codeBg: Color) {
+    fun place(style: SpanStyle, from: Int, until: Int) =
+        addStyle(style, markup.originalToTransformed(from), markup.originalToTransformed(until))
+    markup.chips.forEach { range ->
+        place(SpanStyle(color = chips.of(markup.raw, range).text, fontWeight = FontWeight.SemiBold), range.first, range.last + 1)
     }
-    NOTE_ITALIC.findAll(raw).forEach { match ->
-        place(SpanStyle(fontStyle = FontStyle.Italic), match.range.first, match.range.last + 1)
+    markup.tokens.forEach { token ->
+        val style = when (token.mark) {
+            NoteMark.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
+            NoteMark.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
+            NoteMark.STRIKE -> SpanStyle(color = meta, textDecoration = TextDecoration.LineThrough)
+            NoteMark.CODE -> SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)
+            NoteMark.LINK, NoteMark.ADDRESS -> SpanStyle(fontWeight = FontWeight.SemiBold)
+            NoteMark.HIGHLIGHT, NoteMark.WIKI -> return@forEach
+        }
+        place(style, token.from, token.until)
     }
-    NOTE_CODE.findAll(raw).forEach { match ->
-        place(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg), match.range.first, match.range.last + 1)
+    markup.arrows.forEach { token ->
+        val at = markup.originalToTransformed(token.until - token.close)
+        addStyle(SpanStyle(letterSpacing = NOTE_LINK_ROOM, fontWeight = FontWeight.Normal), at, at + 1)
     }
 }
 
@@ -1053,6 +899,18 @@ internal class NoteChipPaints(private val byTitle: Map<String, NoteChipPaint>, p
     override fun hashCode() = System.identityHashCode(byTitle) * 31 + System.identityHashCode(fallback)
 }
 
+/** The inks the words are written in. */
+private data class NotePaint(val ink: Color, val meta: Color, val codeBg: Color, val chips: NoteChipPaints)
+
+@Composable
+private fun notePaint(rich: List<RoomRichLine>): NotePaint {
+    val mention = appAccent("people")
+    val text = mention.text
+    val tint = mention.tint ?: mention.wash(centraidDark())
+    val chip = remember(text, tint) { NoteChipPaint(text, tint) }
+    return NotePaint(Surface.ink, Surface.meta, Surface.fill, noteChipPaints(rich, chip))
+}
+
 @Composable
 private fun noteChipPaints(rich: List<RoomRichLine>, fallback: NoteChipPaint): NoteChipPaints {
     val dark = centraidDark()
@@ -1061,7 +919,7 @@ private fun noteChipPaints(rich: List<RoomRichLine>, fallback: NoteChipPaint): N
     val fill = Surface.fill
     val redText = red.text
     val redTint = red.tint
-    val kinds = rich.flatMap { it.spans }.filter {
+    val kinds = rich.flatMap { line -> line.spans + line.table?.rows.orEmpty().flatMap { row -> row.cells.flatMap { it.spans } } }.filter {
         it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_LINK || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MENTION ||
             it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MISSING || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_TRASHED
     }
@@ -1092,7 +950,7 @@ private fun Modifier.notePills(
     val padX = NOTE_CHIP_PAD.toPx()
     val padY = 1.dp.toPx()
     val radius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx())
-    noteMentionSpans(markup.raw).forEach { range ->
+    markup.chips.forEach { range ->
         val start = markup.originalToTransformed(range.first).coerceIn(0, length)
         val end = markup.originalToTransformed(range.last + 1).coerceIn(0, length)
         if (end <= start) return@forEach
@@ -1121,9 +979,10 @@ internal fun noteChipTail(next: Char?): Dp = if (next != null && next in ".,;:!?
 
 internal val NOTE_LIST_GAP = 10.dp
 internal val NOTE_LIST_STEP = 20.dp
-internal val NOTE_CHECK_SIZE = 22.dp
-internal val NOTE_CHECK_ROW = 48.dp
-internal val NOTE_CHECK_PITCH = NOTE_CHECK_ROW + 6.dp
+internal val NOTE_STACK_GAP = 6.dp
+internal val NOTE_CHECK_SIZE = 18.dp
+internal val NOTE_CHECK_PITCH = 34.dp
+internal val NOTE_CHECK_TARGET = 48.dp
 internal val NOTE_CHECK_TEXT_START = NOTE_CHECK_SIZE + NOTE_LIST_GAP
 
 internal val NOTE_CHECK_SEAM_HEIGHT = 1.sp
@@ -1141,6 +1000,30 @@ internal fun noteCheckParagraphStyle(rest: TextUnit, first: TextUnit, pitch: Tex
     textIndent = TextIndent(firstLine = first, restLine = rest),
 )
 
+/** The grounds, underlines and arrows of the marks in the words. */
+private fun Modifier.noteMarks(markup: NoteMarkup, layout: () -> TextLayoutResult?): Modifier = richMarks(
+    layout,
+    highlights = markup.tokens.filter { it.mark == NoteMark.HIGHLIGHT }.map { markup.originalToTransformed(it.from) until markup.originalToTransformed(it.until) },
+    links = markup.links.map {
+        LinkPlace(markup.originalToTransformed(it.from + it.open), markup.originalToTransformed(it.until - it.close), arrow = it in markup.arrows)
+    },
+)
+
+/** The mark of each bulleted line, drawn over its hyphen where reading draws it. */
+private fun Modifier.noteListMarks(markup: NoteMarkup, layout: () -> TextLayoutResult?, ink: Color, width: Int): Modifier {
+    val items = markup.items.filter { it.drawn }
+    return if (items.isEmpty()) this else drawBehind {
+        val result = layout() ?: return@drawBehind
+        items.forEach { item ->
+            val at = markup.originalToTransformed(item.from + item.indent)
+            if (at < result.layoutInput.text.length) {
+                val box = result.getBoundingBox(at)
+                drawListMark(item.depth, Offset(box.left + width / 2f, box.center.y), ink)
+            }
+        }
+    }
+}
+
 /** The round box of each checklist line, drawn over the slot its mark leaves; a tap on it flips the mark. */
 private fun Modifier.noteCheckBoxes(
     markup: NoteMarkup,
@@ -1150,8 +1033,8 @@ private fun Modifier.noteCheckBoxes(
     tick: Color,
     onToggle: (NoteCheck) -> Unit,
 ): Modifier = composed {
-    val size = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_SIZE.toPx() }
-    val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_ROW.toPx() }
+    val checkDensity = LocalDensity.current
+    val size = with(checkDensity) { NOTE_CHECK_SIZE.toPx() }
     fun boxes(): List<Pair<NoteCheck, androidx.compose.ui.geometry.Rect>> {
         val result = layout() ?: return emptyList()
         return markup.checks.mapNotNull { check ->
@@ -1159,7 +1042,7 @@ private fun Modifier.noteCheckBoxes(
             if (at >= result.layoutInput.text.length) return@mapNotNull null
             val line = result.getBoundingBox(at)
             check to androidx.compose.ui.geometry.Rect(
-                androidx.compose.ui.geometry.Offset(0f, line.center.y - size / 2f),
+                androidx.compose.ui.geometry.Offset(with(checkDensity) { (NOTE_LIST_STEP * check.depth).toPx() }, line.center.y - size / 2f),
                 androidx.compose.ui.geometry.Size(size, size),
             )
         }
@@ -1182,10 +1065,15 @@ private fun Modifier.noteCheckBoxes(
                 }
             }
         }
-        .pointerInput(markup) {
+        .pointerInput(markup, checkDensity) {
             awaitEachGesture {
                 val down = awaitFirstDown(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                val hit = boxes().firstOrNull { (_, box) -> box.inflate((rowPx - size) / 2f).contains(down.position) }?.first
+                val hit = boxes().minByOrNull { (_, box) -> kotlin.math.abs(box.center.y - down.position.y) }
+                    ?.takeIf { (_, box) ->
+                        down.position.x < box.left + NOTE_CHECK_TEXT_START.toPx() &&
+                            kotlin.math.abs(box.center.y - down.position.y) <= NOTE_CHECK_TARGET.toPx() / 2f
+                    }
+                    ?.first
                 if (hit != null) {
                     down.consume()
                     val up = waitForUpOrCancellation(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)

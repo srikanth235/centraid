@@ -34,6 +34,9 @@ fn warning(title: String, sentence: String, action: Act) -> wire::BackupCard {
 pub fn action_label(locale: Locale, reading: &Reading, action: Act) -> String {
     match action {
         Act::Pair if reading.record_damaged => backup_home::card_record_damaged_action(locale),
+        Act::BackUpNow if reading.restoring.as_ref().is_some_and(|r| r.needs_space) => {
+            crate::strings::shared::kit_retry(locale)
+        }
         Act::BackUpNow => words::backup_now(locale),
         Act::Pair => backup_home::unpaired_action(locale),
         Act::PairAgain => words::backup_card_pair_again(locale),
@@ -91,11 +94,12 @@ pub fn status(
             Act::Pair,
         );
     }
-    if let Some(sentence) = reading
-        .restoring
-        .as_ref()
-        .and_then(|r| line::restore_sentence(locale, r))
+    if let Some(progress) = &reading.restoring
+        && let Some(sentence) = line::restore_sentence(locale, progress)
     {
+        if progress.needs_space {
+            return warning(words::restore_paused(locale), sentence, Act::BackUpNow);
+        }
         return card(
             backup_home::card_restoring(locale),
             sentence,

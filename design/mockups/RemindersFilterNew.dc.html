@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New filter</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--chip-stone); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div style="position: absolute; left: 0; right: 0; top: 40px; bottom: 0; background: var(--surface-page); border-radius: 28px 28px 0 0; padding: 16px 16px 0; box-sizing: border-box; overflow: hidden;">
+<!-- part:Header variant="sheet" t0="New filter" t1="Save" -->
+<div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; line-height: 1.2;"><div style="font-size: 17px; font-weight: 600;" data-slot="t0">New filter</div></div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button style="height: 44px; padding: 0 18px; border-radius: 22px; border: none; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; flex-shrink: 0; white-space: nowrap;" data-slot="t1">Save</button></div></div>
+<!-- /part -->
+<div style="margin: 12px 0px 0; background: var(--surface-card); border-radius: 16px; overflow: hidden;"><div style="display: flex; align-items: center; gap: 8px; min-height: 52px; box-sizing: border-box; padding: 8px 14px;"><div style="flex: 1; min-width: 0;"><div style="font-size: 12px; color: var(--text-meta);">Name</div><div style="font-size: 16px; overflow-wrap: anywhere;">This week at home<span style="display: inline-block; width: 2px; height: 19px; background: var(--accent); vertical-align: -4px; margin-left: 1px;"></span></div></div></div></div>
+<div style="display: flex; align-items: baseline; justify-content: space-between; margin: 20px 4px 6px;"><h2 style="margin: 0; font-size: 16px; font-weight: 600;">Show reminders</h2></div>
+<div style="margin: 12px 0px 0; background: var(--surface-card); border-radius: 16px; overflow: hidden;"><div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">In</span></span><span style="font-size: 16px; text-align: end; color: var(--text-meta);">Home, Errands</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div></div>
+<div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">Due</span></span><span style="font-size: 16px; text-align: end; color: var(--text-meta);">In the next 7 days</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"></path></svg></div></div>
+<div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">Tags</span></span><span style="font-size: 16px; text-align: end; color: var(--text-meta);">Any</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div></div>
+<div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">Starred only</span></span><span role="switch" aria-checked="false" aria-label="Starred only" style="width: 50px; height: 30px; border-radius: 15px; background: var(--switch-off); position: relative; flex-shrink: 0;"><span style="position: absolute; left: 2px; top: 2px; width: 26px; height: 26px; border-radius: 13px; background: var(--paper);"></span></span></div></div>
+<div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">With a place</span></span><span role="switch" aria-checked="false" aria-label="With a place" style="width: 50px; height: 30px; border-radius: 15px; background: var(--switch-off); position: relative; flex-shrink: 0;"><span style="position: absolute; left: 2px; top: 2px; width: 26px; height: 26px; border-radius: 13px; background: var(--paper);"></span></span></div></div>
+<div style="display: flex; align-items: baseline; justify-content: space-between; margin: 20px 4px 6px;"><h2 style="margin: 0; font-size: 16px; font-weight: 600;">Sort</h2></div>
+<div style="margin: 12px 0px 0; background: var(--surface-card); border-radius: 16px; overflow: hidden;"><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 14px; text-decoration: none; color: inherit;"><span style="flex: 1; min-width: 0;"><span style="display: block; font-size: 16px; ">By</span></span><span style="font-size: 16px; text-align: end; color: var(--text-meta);">Date</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"></path></svg></div></div>
+<div style="display: flex; align-items: baseline; justify-content: space-between; margin: 20px 4px 6px;"><h2 style="margin: 0; font-size: 16px; font-weight: 600;">6 match now</h2></div>
+<div style="margin: 12px 0px 0; background: var(--surface-card); border-radius: 16px; overflow: hidden;"><div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px;"><span aria-hidden="true" style="flex: none; width: 20px; height: 20px; box-sizing: border-box; border-radius: 10px; border: 1.6px solid var(--app-reminders);"></span><span style="flex: 1; font-size: 16px;">Water the plants</span><span style="font-size: 13px; color: var(--text-meta);">Today</span></div></div>
+<div style="border-bottom: 1px solid var(--surface-line);"><div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px;"><span aria-hidden="true" style="flex: none; width: 20px; height: 20px; box-sizing: border-box; border-radius: 10px; border: 1.6px solid var(--app-reminders);"></span><span style="flex: 1; font-size: 16px;">Change the water filter</span><span style="font-size: 13px; color: var(--text-meta);">Fri</span></div></div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px;"><span aria-hidden="true" style="flex: none; width: 20px; height: 20px; box-sizing: border-box; border-radius: 10px; border: 1.6px solid var(--app-reminders);"></span><span style="flex: 1; font-size: 16px;">Pick up dry cleaning</span><span style="font-size: 13px; color: var(--text-meta);">Sat</span></div></div>
+
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -6,6 +6,7 @@ use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
+use crate::commands::money;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
 
@@ -19,7 +20,13 @@ struct Input {
     #[serde(default)]
     layout: Option<super::SavedProfile>,
     #[serde(default)]
-    checkpoint: Option<super::Checkpoint>,
+    checkpoint: Option<CheckpointInput>,
+}
+
+#[derive(Deserialize)]
+struct CheckpointInput {
+    as_of: String,
+    balance: String,
 }
 
 #[derive(Deserialize)]
@@ -27,7 +34,8 @@ struct InputRow {
     external_id: String,
     posted_on: String,
     value_date: Option<String>,
-    amount_minor: i64,
+    amount: String,
+    flow: money::Flow,
     description: String,
     display_name: Option<String>,
     memo: Option<String>,
@@ -35,8 +43,18 @@ struct InputRow {
     bank_type: Option<String>,
     source: String,
     status: Option<String>,
-    original_amount_minor: Option<i64>,
+    original_amount: Option<String>,
     original_currency: Option<String>,
+}
+
+impl InputRow {
+    fn original(&self) -> Result<Option<i64>> {
+        self.original_amount
+            .as_deref()
+            .zip(self.original_currency.as_deref())
+            .map(|(raw, code)| self.flow.amount(raw, code))
+            .transpose()
+    }
 }
 
 fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -76,8 +94,9 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "A closing balance belongs to an OFX statement.".to_owned(),
         ));
     }
+    let currency = money::account_currency(connection, &input.account_id)?;
     if let Some(checkpoint) = &input.checkpoint
-        && (checkpoint.balance_minor.unsigned_abs() > MAX_AMOUNT as u64
+        && (money::signed(&checkpoint.balance, &currency)?.unsigned_abs() > MAX_AMOUNT as u64
             || !crate::commands::money::is_day(connection, &checkpoint.as_of)?)
     {
         return Ok(Some(
@@ -117,7 +136,8 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 "Couldn’t read the value date in row {number}."
             )));
         }
-        if row.amount_minor == 0 || row.amount_minor.unsigned_abs() > MAX_AMOUNT as u64 {
+        let amount = row.flow.amount(&row.amount, &currency)?;
+        if amount == 0 || amount.unsigned_abs() > MAX_AMOUNT as u64 {
             return Ok(Some(format!("Couldn’t read the amount in row {number}.")));
         }
         let title = row.display_name.as_deref().unwrap_or(&row.description);
@@ -153,13 +173,13 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 "Couldn’t read row {number} of this statement."
             )));
         }
-        if row.original_amount_minor.is_some() != row.original_currency.is_some() {
+        if row.original_amount.is_some() != row.original_currency.is_some() {
             return Ok(Some(format!(
                 "Row {number} is missing part of its original amount."
             )));
         }
         if row
-            .original_amount_minor
+            .original()?
             .is_some_and(|amount| amount.unsigned_abs() > MAX_AMOUNT as u64)
             || row.original_currency.as_deref().is_some_and(|currency| {
                 currency.len() != 3 || !currency.bytes().all(|byte| byte.is_ascii_uppercase())
@@ -176,6 +196,7 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: Input = ctx.parse_input()?;
     let connection = ctx.connection();
+    let currency = money::account_currency(connection, &input.account_id)?;
     let records: Vec<Json> = input
         .rows
         .iter()
@@ -186,15 +207,15 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            json!({
+            Ok(json!({
                 "external_id": row.external_id,
                 "fields": {
                     "title": title,
                     "posted_on": row.posted_on,
                     "value_date": row.value_date,
-                    "amount_minor": row.amount_minor,
+                    "amount_minor": row.flow.amount(&row.amount, &currency)?,
                     "status": row.status.as_deref().unwrap_or("posted"),
-                    "original_amount_minor": row.original_amount_minor,
+                    "original_amount_minor": row.original()?,
                     "original_currency": row.original_currency,
                     "check_number": check_number,
                     "line": {
@@ -205,9 +226,9 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                         "bank_type": row.bank_type
                     }
                 }
-            })
+            }))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let tallies = crate::commands::follow::import_statement(ctx, &input.account_id, &records)?;
     let origin_id = tallies
         .get("origin")
@@ -257,6 +278,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     }
     let mut checkpoints = Vec::new();
     if let Some(checkpoint) = input.checkpoint {
+        let balance = money::signed(&checkpoint.balance, &currency)?;
         let previous: Option<i64> = connection
             .query_row(
                 "SELECT balance_minor FROM checkpoint WHERE account_id = ?1 AND day = ?2",
@@ -264,17 +286,17 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 |row| row.get(0),
             )
             .optional()?;
-        if previous != Some(checkpoint.balance_minor) {
+        if previous != Some(balance) {
             connection.execute(
                 "INSERT INTO checkpoint(account_id, day, balance_minor) VALUES (?1, ?2, ?3)
                  ON CONFLICT(account_id, day) DO UPDATE SET balance_minor = excluded.balance_minor",
-                rusqlite::params![account_bytes, checkpoint.as_of, checkpoint.balance_minor],
+                rusqlite::params![account_bytes, checkpoint.as_of, balance],
             )?;
             checkpoints.push(json!({
                 "account_id": input.account_id,
                 "day": checkpoint.as_of,
-                "expected_balance_minor": checkpoint.balance_minor,
-                "restore_balance_minor": previous
+                "expected_balance": money::decimal(balance, &currency),
+                "restore_balance": previous.map(|v| money::decimal(v, &currency))
             }));
         }
     }
@@ -350,13 +372,14 @@ pub fn definitions() -> Vec<CommandDefinition> {
             "account_id": {"type":"string", "minLength":1},
             "rows": {"type":"array", "minItems":1, "maxItems":20000,
               "items": {
-                "type":"object", "required":["external_id","posted_on","amount_minor","description","source"],
+                "type":"object", "required":["external_id","posted_on","amount","flow","description","source"],
                 "additionalProperties":false,
                 "properties": {
                   "external_id":{"type":"string", "minLength":1, "maxLength":200},
                   "posted_on":{"type":"string", "minLength":1, "maxLength":10},
                   "value_date":{"type":["string","null"], "pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
-                  "amount_minor":{"type":"integer"},
+                  "amount":{"type":"string","minLength":1},
+                  "flow":{"type":"string","enum":["in","out"]},
                   "description":{"type":"string", "maxLength":8000},
                   "display_name":{"type":["string","null"], "maxLength":1000},
                   "memo":{"type":["string","null"], "maxLength":8000},
@@ -371,7 +394,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 .collect::<Vec<_>>(),
             concat!(
                 r#"},
-                  "original_amount_minor":{"type":["integer","null"]},
+                  "original_amount":{"type":["string","null"],"minLength":1},
                   "original_currency":{"type":["string","null"], "maxLength":3}
                 }
               }
@@ -381,11 +404,11 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 r#",
             "checkpoint": {
               "type": ["object", "null"],
-              "required": ["as_of", "balance_minor"],
+              "required": ["as_of", "balance"],
               "additionalProperties": false,
               "properties": {
                 "as_of": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-                "balance_minor": { "type": "integer" }
+                "balance": { "type": "string", "minLength": 1 }
               }
             }
           }
@@ -395,7 +418,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         Idempotency::Idempotent,
         &[CommandCondition {
             predicate: "the statement and every row are valid before mutation",
-            check: pre_import,
+            check: |ctx| money::checked(pre_import(ctx)),
         }],
         import,
     )]
@@ -419,7 +442,7 @@ mod tests {
                 (
                     "txn.import",
                     json!({"account_id":"a", "layout":layout, "rows":[{
-                        "external_id":"x", "posted_on":"2026-01-01", "amount_minor":100,
+                        "external_id":"x", "posted_on":"2026-01-01", "amount":"1.00", "flow":"in",
                         "description":"test", "source":"csv"
                     }]}),
                 ),

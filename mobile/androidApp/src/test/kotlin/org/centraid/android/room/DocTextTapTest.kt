@@ -45,7 +45,7 @@ class DocTextTapTest {
 
     @Test
     fun aTapOnFormattedWordsSendsItsLineAndPlace() {
-        val lines = listOf("Rake the bed", "Plant six melons").map { RoomRichLine(spans = listOf(RoomRichSpan(text = it))) }
+        val lines = listOf("Rake the bed", "Plant six melons").mapIndexed { line, text -> RoomRichLine(source_line = line, spans = listOf(RoomRichSpan(text = text))) }
         show(RoomProse(text = "Rake the bed\nPlant six melons", rich = lines, edit_selector_id = "body/open"))
         touch(17f, 20f)
         touch(300f, 50f)

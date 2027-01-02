@@ -51,6 +51,19 @@ impl Args {
         self.text(name, value)
     }
 
+    /// Several rows' ids.
+    #[must_use]
+    pub fn ids(mut self, name: &'static str, ids: &[String]) -> Self {
+        let blob = ids
+            .iter()
+            .map(|id| centraid_vault::id::parse_id_bytes(id))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            // One byte is no list of ids, so the read refuses it.
+            .map_or_else(|_| vec![0], |ids| ids.concat());
+        self.values.push((name, Bound::Blob(blob)));
+        self
+    }
+
     /// A whole number.
     #[must_use]
     pub fn int(mut self, name: &'static str, value: i64) -> Self {
@@ -629,6 +642,7 @@ fn fits(ty: ParamTy, value: &Bound) -> bool {
             text.is_empty() || !text.contains(char::is_whitespace)
         }
         (ParamTy::OptId, Bound::Blob(bytes)) => bytes.is_empty() || bytes.len() == 16,
+        (ParamTy::Ids, Bound::Blob(bytes)) => bytes.len().is_multiple_of(16),
         (ParamTy::Text, Bound::Text(_)) | (ParamTy::Int, Bound::Int(_)) => true,
         (ParamTy::Real, Bound::RealBits(bits)) => f64::from_bits(*bits).is_finite(),
         (ParamTy::Day, Bound::Text(text)) => is_day(text),
@@ -679,7 +693,7 @@ fn placeholder(read: &ReadDecl, name: &str) -> Bound {
         Some(ParamTy::Real) => Bound::RealBits(1_f64.to_bits()),
         Some(ParamTy::Day) => Bound::Text("2026-01-01".to_owned()),
         Some(ParamTy::Id) => Bound::Blob(vec![0u8; 16]),
-        Some(ParamTy::OptId) => Bound::Blob(Vec::new()),
+        Some(ParamTy::OptId | ParamTy::Ids) => Bound::Blob(Vec::new()),
         Some(ParamTy::Hash) => Bound::Blob(vec![0u8; 32]),
         _ => Bound::Text("x".to_owned()),
     }

@@ -1,12 +1,12 @@
 room app_place key="money"
   header title="Money"
-    key menu sym="MoreHoriz" "More" #key/menu
-      menu #menu
-        section
-          item "Select" #menu/select
     key add sym="Plus" "New transaction" #key/add
     filter clear=#filter/clear show="Show 5"
       menu #money/filter
+        section
+          item "Select" #filter/select
+        section
+          item "Filter" chevron opens_filters #filter/open
       menu title="Filter" sheet #filter/sheet
         section "Show"
           item "No category" #filter/uncategorized
@@ -43,6 +43,7 @@ room app_place key="money"
         section "No group"
           item "Fees and taxes" #filter/category/category:fees
           item "Groceries" #filter/category/01900000-0000-7000-8000-000000000201
+          item "Interest" #filter/category/category:fees.interest
   band home=#band/home search=#band/search more=#band/more
     tab "Activity" sym="ListDots" selected #tab/activity
     tab "Spending" sym="Pie" #tab/spending
@@ -51,8 +52,9 @@ room app_place key="money"
       section
         item "Accounts" secondary="Balances and statement checks" sym="Card" chevron #more/accounts
         item "Categories and rules" secondary="How payments are filed" sym="Tag" chevron #more/categories-rules
-        item "Budgets and recurring" secondary="Monthly plans and repeats" sym="BarChart2" chevron #more/plans
-        item "Import and export" secondary="Statements in, spreadsheet out" sym="Download" chevron #more/import-export
+        item "Budgets and plans" secondary="Budgets, repeats, goals and loans" sym="BarChart2" chevron #more/plans
+        item "Import statement" secondary="CSV, OFX or QFX" sym="Download" chevron #more/import
+        item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     choice link "Month" #month

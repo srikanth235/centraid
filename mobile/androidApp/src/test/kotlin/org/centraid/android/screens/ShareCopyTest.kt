@@ -10,6 +10,7 @@ import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -98,23 +99,104 @@ class ShareCopyTest {
         assertFalse(photoHasLocation(sent))
     }
 
-    private fun withPacketPlace(source: File): File {
-        val packet = "http://ns.adobe.com/xap/1.0/\u0000<x:xmpmeta><exif:GPSLatitude>12,30.0N</exif:GPSLatitude></x:xmpmeta>".toByteArray()
+    private fun withPacket(source: File, xml: String) =
+        withSegment(source, 0xe1, "http://ns.adobe.com/xap/1.0/\u0000$xml".toByteArray())
+
+    private fun withSegment(source: File, marker: Int, packet: ByteArray): File {
         val size = packet.size + 2
         val picture = source.readBytes()
-        val head = byteArrayOf(-1, 0xE1.toByte(), (size shr 8).toByte(), size.toByte())
+        val head = byteArrayOf(-1, marker.toByte(), (size shr 8).toByte(), size.toByte())
         source.writeBytes(picture.copyOfRange(0, 2) + head + packet + picture.copyOfRange(2, picture.size))
         return source
     }
 
     @Test
+    @Config(sdk = [28, 29, 34])
+    fun namedPlacesAndNestedCoordinatesAreRemovedTogether() {
+        val coordinates = """exif:GPSDestLatitude="12,30.0N" exif:GPSDestLongitude="77,15.0E""""
+        val city = """photoshop:City="CanaryHill""""
+        val place = """iptc:Location="CanyonXX""""
+        val nested = """<ext:LocationCreated><rdf:Bag><rdf:li rdf:parseType="Resource">
+            <ext:City>CanaryHill</ext:City>
+            <ext:GPSLatitude>12,30.0N</ext:GPSLatitude><ext:GPSLongitude>77,15.0E</ext:GPSLongitude>
+            </rdf:li></rdf:Bag></ext:LocationCreated>"""
+        for (fields in listOf(coordinates, city, place, "$coordinates $city $place", "")) {
+            val source = picture(located = false)
+            val plain = source.readBytes()
+            val child = if (fields.isEmpty()) nested else ""
+            val packet = """<x:xmpmeta xmlns:x="adobe:ns:meta/">
+                <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+                    xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+                    xmlns:iptc="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+                    xmlns:ext="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+                    $fields>$child</rdf:Description>
+                </rdf:RDF></x:xmpmeta>"""
+            val original = withPacket(source, packet).readBytes()
+            assertTrue(photoHasLocation(source))
+            assertArrayEquals(plain, shareCopy(context, item(source, strip = true), folder).readBytes())
+            assertArrayEquals(original, source.readBytes())
+            assertArrayEquals(original, shareCopy(context, item(source, strip = false), folder).readBytes())
+        }
+    }
+
+    @Test
+    @Config(sdk = [28, 34])
+    fun photoshopCityIsRemovedEvenWhenTheFirstPacketIsUnrelated() {
+        val source = picture(located = false)
+        val plain = source.readBytes()
+        val title = "<x:xmpmeta><dc:title>City trip</dc:title><app:Statement>Title</app:Statement></x:xmpmeta>"
+        val expected = withPacket(source, title).readBytes()
+        assertArrayEquals(expected, shareCopy(context, item(source, strip = true), folder).readBytes())
+        source.writeBytes(plain)
+        val city = "Photoshop 3.0\u00008BIM\u0004\u0004\u0000\u0000\u0000\u0000\u0000\u000f\u001c\u0002Z\u0000\nCanaryHill\u0000"
+        withSegment(source, 0xed, city.toByteArray())
+        withPacket(source, title)
+        assertTrue(photoHasLocation(source))
+        assertArrayEquals(expected, shareCopy(context, item(source, strip = true), folder).readBytes())
+    }
+
+    @Test
+    @Config(sdk = [28, 34])
+    fun anIncompleteMetadataPacketStopsSharing() {
+        val source = picture(located = false)
+        val damaged = byteArrayOf(-1, 0xd8.toByte(), -1, 0xe1.toByte(), 0, 72) + "photoshop:City=\"CanaryHill\"".toByteArray()
+        source.writeBytes(damaged)
+        val held = assertThrows(ShareCopyFailed::class.java) { shareCopy(context, item(source, strip = true), folder) }
+        assertEquals(EffectReason.LOCATION, held.reason)
+        assertArrayEquals(damaged, source.readBytes())
+    }
+
+    @Test
+    @Config(sdk = [28, 34])
+    fun aCityPacketAndGpsInTheCameraExifAreBothRemoved() {
+        val source = withPacket(picture(located = true), "<x:xmpmeta><photoshop:City>CanaryHill</photoshop:City></x:xmpmeta>")
+        val sent = shareCopy(context, item(source, strip = true), folder)
+        assertFalse(sent.readBytes().toString(Charsets.ISO_8859_1).contains("CanaryHill"))
+        val about = ExifInterface(sent.absolutePath)
+        assertNull(about.getAttribute(ExifInterface.TAG_GPS_LATITUDE))
+        assertNull(about.getAttribute(ExifInterface.TAG_GPS_LONGITUDE))
+        assertEquals(TAKEN, about.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+    }
+
+    @Test
     @Config(sdk = [28])
     fun aPlaceInThePacketIsNeverSentUnasked() {
-        val source = withPacketPlace(picture(located = false))
+        val source = picture(located = false)
+        val plain = source.readBytes()
+        withPacket(source, "<x:xmpmeta><exif:GPSLatitude>12,30.0N</exif:GPSLatitude></x:xmpmeta>")
         assertTrue(photoHasLocation(source))
-        val kept = assertThrows(ShareCopyFailed::class.java) { shareCopy(context, item(source, strip = true), folder) }
-        assertEquals(EffectReason.LOCATION, kept.reason)
+        assertArrayEquals(plain, shareCopy(context, item(source, strip = true), folder).readBytes())
         assertArrayEquals(source.readBytes(), shareCopy(context, item(source, strip = false), folder).readBytes())
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun aLocationTagSplitAcrossReadsIsStillFoundOnAnOlderPhone() {
+        val packetHeader = "http://ns.adobe.com/xap/1.0/\u0000"
+        val padding = " ".repeat(DEFAULT_BUFFER_SIZE - 6 - packetHeader.length - 4)
+        val source = withPacket(picture(located = false), "${padding}GPSLongitude=77,15.0E")
+        assertTrue(photoHasLocation(source))
     }
 
     @Test

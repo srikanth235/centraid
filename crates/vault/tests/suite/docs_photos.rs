@@ -61,18 +61,63 @@ fn bytes(w: &World, seed: &str) -> String {
     hash
 }
 
+#[test]
+fn document_add_accepts_exactly_one_source_and_keeps_files_out_of_chat() {
+    use centraid_vault::{Command, CommandStatus, Principal};
+    let w = world("document-variants");
+    let hash = bytes(&w, "local");
+    let file = json!({"title":"File","media_type":"text/plain","blob":hash});
+    let new_id = w.vault().ids().next();
+    let source = json!([{"id":new_id,"expected_rev":0}]);
+    let pdf = json!({"title":"Copy","id":new_id,"sources":source});
+    for mixed in [
+        json!({"title":"Text","media_type":"application/pdf"}),
+        json!({"title":"Text","extracted_text":"scan"}),
+        json!({"title":"Text","media_type":"text/plain","body_text":"words","blob":hash}),
+        json!({"title":"Text","media_type":"text/plain","mentions":[],"blob":hash}),
+        json!({"title":"Missing type","blob":hash}),
+        json!({"title":"Missing id","sources":source}),
+        json!({"title":"Copy","id":new_id,"sources":[]}),
+        json!({"title":"Copy","id":new_id,"sources":source,"body_text":"words"}),
+        json!({"title":"Copy","id":new_id,"sources":source,"media_type":"text/plain","blob":hash}),
+    ] {
+        let refusal = w.run("document.add", mixed);
+        assert_eq!(refusal.predicate.as_deref(), Some("schema"));
+        assert!(refusal.tables.is_empty());
+    }
+    let by_chat = |input| {
+        w.vault()
+            .execute(
+                &w.registry,
+                &Principal::owner("phone"),
+                &Command::new("document.add", input).by("assist"),
+            )
+            .unwrap()
+    };
+    for input in [file.clone(), pdf] {
+        let refusal = by_chat(input);
+        assert_eq!(refusal.status, CommandStatus::Failed);
+        assert!(refusal.tables.is_empty());
+    }
+    assert_eq!(
+        by_chat(json!({"title":"Text","body_text":"words"})).status,
+        CommandStatus::Executed
+    );
+    w.ok("document.add", file);
+}
+
 fn document(w: &World, title: &str, seed: &str, folder: Option<&str>) -> String {
     id_of(&w.ok(
         "document.add",
         json!({ "title": title, "blob": bytes(w, seed), "media_type": "application/pdf",
-                 "folder_id": folder }),
+                 "parent_id": folder }),
     ))
 }
 
 fn folder(w: &World, title: &str, parent: Option<&str>) -> String {
     id_of(&w.ok(
-        "container.create",
-        json!({ "kind": "folder", "title": title, "parent": parent }),
+        "container.add",
+        json!({ "kind": "folder", "title": title, "parent_id": parent }),
     ))
 }
 
@@ -161,7 +206,7 @@ fn a_document_is_refused_with_a_sentence_and_an_upload_is_an_arrival() {
     let sentence = w.refused(
         "document.add",
         json!({ "title": "Late", "blob": bytes(&w, "x"), "media_type": "text/plain",
-                 "folder_id": taxes }),
+                 "parent_id": taxes }),
     );
     assert!(
         sentence.contains("Restore “Taxes” from Trash first."),
@@ -179,9 +224,12 @@ fn a_document_is_refused_with_a_sentence_and_an_upload_is_an_arrival() {
     let sentence = w.refused(
         "document.add",
         json!({ "title": "Wrong", "blob": bytes(&w, "x"), "media_type": "text/plain",
-                 "folder_id": list }),
+                 "parent_id": list }),
     );
-    assert!(sentence.contains("does not go inside"), "{sentence}");
+    assert!(
+        sentence.contains("That document can’t go inside"),
+        "{sentence}"
+    );
     // An upload says where it came from, in both columns or neither, and makes no origin.
     let id = id_of(&w.ok(
         "document.add",
@@ -319,12 +367,12 @@ fn the_words_a_phone_read_out_of_a_file_are_what_it_is_found_by() {
     let id = id_of(&w.ok(
         "document.add",
         json!({ "title": "Scan 0041", "blob": bytes(&w, "scanned lease"),
-                 "media_type": "application/pdf", "text": "monthly rent is due on the first" }),
+                 "media_type": "application/pdf", "extracted_text": "monthly rent is due on the first" }),
     ));
     assert_eq!(hits(&w, "rent", &id), 1);
     w.ok(
         "document.replace",
-        json!({ "id": id, "blob": bytes(&w, "rescanned lease"), "text": "deposit refunded" }),
+        json!({ "id": id, "blob": bytes(&w, "rescanned lease"), "extracted_text": "deposit refunded" }),
     );
     assert_eq!(hits(&w, "rent", &id), 0);
     assert_eq!(hits(&w, "deposit", &id), 1);
@@ -339,10 +387,50 @@ fn the_words_a_phone_read_out_of_a_file_are_what_it_is_found_by() {
 }
 
 #[test]
+fn a_new_text_import_is_searchable_through_the_last_word_and_keeps_explicit_extraction() {
+    let w = world("dp_import_search");
+    let store = w.vault().blobs().expect("store");
+    let body = format!("Jasmine {} Nightfall", "a page of notes ".repeat(9_000));
+    let add = |title: &str, bytes: &[u8], kind: &str, text: Option<&str>| {
+        let hash = store.put(bytes).expect("stored");
+        let mut input = json!({"title":title,"blob":hash,"size":bytes.len(),"media_type":kind});
+        if let Some(text) = text {
+            input["extracted_text"] = json!(text);
+        }
+        id_of(&w.ok("document.add", input))
+    };
+    let long = add("Itinerary", body.as_bytes(), "text/plain", None);
+    for word in ["Jasmine", "Nightfall"] {
+        assert_eq!(hits(&w, word, &long), 1);
+    }
+    let md = add(
+        "Packing",
+        "# 帆船\nMarigold".as_bytes(),
+        "text/markdown",
+        None,
+    );
+    assert_eq!(hits(&w, "Marigold", &md), 1);
+    let raw = b"Seawater";
+    let supplied = add("Report", raw, "text/plain", Some("Tidepool"));
+    let duplicate = add("Copy", raw, "text/plain", None);
+    for id in [supplied, duplicate] {
+        assert_eq!(hits(&w, "Tidepool", &id), 1);
+        assert_eq!(hits(&w, "Seawater", &id), 0);
+    }
+    let binary = add("Binary", b"Storm\0warning", "text/plain", None);
+    assert_eq!(hits(&w, "Storm", &binary), 0);
+    let invalid = add("Invalid", b"Harbour\xff", "text/plain", None);
+    assert_eq!(hits(&w, "Harbour", &invalid), 0);
+    let huge = format!("Solstice {}", "x".repeat(1024 * 1024));
+    let large = add("Almanac", huge.as_bytes(), "text/plain", None);
+    assert_eq!(hits(&w, "Solstice", &large), 0);
+}
+
+#[test]
 fn text_is_written_through_the_blob_door_and_found_by_its_words() {
     let w = world("dp_text");
     let id = id_of(&w.ok(
-        "document.create_text",
+        "document.add",
         json!({ "title": "Packing", "body_text": "passport and sunscreen" }),
     ));
     assert_eq!(hits(&w, "sunscreen", &id), 1);
@@ -387,9 +475,9 @@ fn a_document_sits_in_one_folder_and_moves_through_entity_move() {
     let (taxes, trips) = (folder(&w, "Taxes", None), folder(&w, "Trips", None));
     let id = document(&w, "Return", "return", Some(&taxes));
     assert_eq!(home(&w, &id).as_deref(), Some(taxes.as_str()));
-    w.ok("entity.move", json!({ "id": id, "parent": trips }));
+    w.ok("entity.move", json!({ "id": id, "parent_id": trips }));
     assert_eq!(home(&w, &id).as_deref(), Some(trips.as_str()));
-    w.ok("entity.move", json!({ "id": id, "parent": null }));
+    w.ok("entity.move", json!({ "id": id, "parent_id": null }));
     assert_eq!(home(&w, &id), None);
     // The home is one column: there is no second place a document is in.
     assert_eq!(
@@ -404,9 +492,9 @@ fn a_document_sits_in_one_folder_and_moves_through_entity_move() {
     assert_ne!(again, taxes);
     let nested = folder(&w, "2025", Some(&taxes));
     let deeper = folder(&w, "Receipts", Some(&nested));
-    let sentence = w.refused("entity.move", json!({ "id": taxes, "parent": deeper }));
+    let sentence = w.refused("entity.move", json!({ "id": taxes, "parent_id": deeper }));
     assert!(sentence.contains("inside"), "{sentence}");
-    let sentence = w.refused("entity.move", json!({ "id": taxes, "parent": taxes }));
+    let sentence = w.refused("entity.move", json!({ "id": taxes, "parent_id": taxes }));
     assert!(sentence.contains("inside"), "{sentence}");
     // A document belongs in two places by a tag, not by a second home.
     w.ok("tag.add", json!({ "id": id, "label": "tax" }));
@@ -537,6 +625,93 @@ fn the_same_bytes_offered_twice_commit_once_and_a_trashed_photograph_stays_trash
     let fresh = photo(&w, "sunset", json!({}));
     assert_eq!(fresh["deduped"], json!(false));
     assert_ne!(id_of(&fresh), id);
+}
+
+#[test]
+fn creation_location_belongs_only_to_fresh_captures_without_an_existing_place() {
+    use centraid_vault::creation_place::CreationPlace;
+    let w = world("creation-place");
+    let point = Some(CreationPlace {
+        lat_e2: 3800,
+        lon_e2: -900,
+    });
+    for via in ["picker", "share"] {
+        let id = id_of(&photo(
+            &w,
+            via,
+            json!({ "arrived_via":via, "arrived_label":"picked.jpg" }),
+        ));
+        assert!(
+            !w.vault().set_creation_place(&id, point).unwrap().value,
+            "{via}"
+        );
+    }
+    let raw = id_of(&photo(&w, "without-origin", json!({})));
+    assert!(!w.vault().set_creation_place(&raw, point).unwrap().value);
+    let existing = id_of(&photo(
+        &w,
+        "prior-coordinates",
+        json!({"arrived_via":"camera","arrived_label":"shot.jpg","lat":48.8584,"lon":2.2945}),
+    ));
+    assert!(
+        !w.vault()
+            .set_creation_place(&existing, point)
+            .unwrap()
+            .value
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT lat FROM photo WHERE id = ?1", &[&existing]),
+        48.8584
+    );
+
+    let capture = |seed| {
+        id_of(&photo(
+            &w,
+            seed,
+            json!({"arrived_via":"camera","arrived_label":"photo.jpg"}),
+        ))
+    };
+    let shot = capture("fresh");
+    let commit = w.vault().set_creation_place(&shot, point).unwrap();
+    assert!(commit.value);
+    assert!(commit.tables.iter().any(|table| table == "creation_place"));
+    assert!(
+        !w.vault()
+            .set_creation_place(
+                &shot,
+                Some(CreationPlace {
+                    lat_e2: 1000,
+                    lon_e2: 2000
+                })
+            )
+            .unwrap()
+            .value
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT lat_e2 FROM creation_place WHERE entity_id=?1",
+            &[&shot]
+        ),
+        3800
+    );
+    assert!(
+        w.one::<Option<f64>>("SELECT lat FROM photo WHERE id=?1", &[&shot])
+            .is_none()
+    );
+    assert!(w.vault().set_creation_place(&shot, None).unwrap().value);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM creation_place WHERE entity_id=?1",
+            &[&shot]
+        ),
+        0
+    );
+    let trashed = capture("trashed");
+    w.ok("entity.trash", json!({"ids":[trashed]}));
+    assert!(!w.vault().set_creation_place(&trashed, point).unwrap().value);
+    let stale = capture("stale");
+    w.scratch.clock.advance_ms(60_001);
+    assert!(!w.vault().set_creation_place(&stale, point).unwrap().value);
 }
 
 #[test]
@@ -693,6 +868,38 @@ fn an_edit_keeps_the_originals_date_place_coordinates_and_caption() {
 }
 
 #[test]
+fn an_edited_copy_shows_the_people_the_original_shows() {
+    let w = world("dp_photo_edit_people");
+    let (ada, gone, later) = (w.person("Ada"), w.person("Gone"), w.person("Later"));
+    let original = id_of(&photo(&w, "original", json!({ "title": "Lake" })));
+    for who in [&ada, &gone] {
+        w.ok(
+            "edge.add",
+            json!({ "from": original, "rel": "depicts", "to": who }),
+        );
+    }
+    w.ok("entity.trash", json!({ "id": gone }));
+    let edit = id_of(&w.ok(
+        "photo.add",
+        json!({ "blob": bytes(&w, "cropped"), "media_type": "image/jpeg", "edited_from": original }),
+    ));
+    w.ok(
+        "edge.add",
+        json!({ "from": edit, "rel": "depicts", "to": later }),
+    );
+    let shown = |id: &str| {
+        w.one::<String>(
+            "SELECT COALESCE(group_concat(title, ', '), '') FROM (
+               SELECT e.title FROM edge x JOIN entity e ON e.id = x.to_id
+                WHERE x.from_id = ?1 AND x.rel = 'depicts' ORDER BY e.n)",
+            &[id],
+        )
+    };
+    assert_eq!(shown(&edit), "Ada, Later");
+    assert_eq!(shown(&original), "Ada, Gone", "the original is untouched");
+}
+
+#[test]
 fn a_live_photograph_keeps_its_clip_and_a_burst_is_one_index_seek() {
     let w = world("dp_photo_motion");
     let clip = w
@@ -834,7 +1041,7 @@ fn a_named_place_attaches_by_the_members_choice_and_is_found_by_its_name() {
         w.one::<Option<String>>("SELECT place_id FROM photo WHERE id = ?1", &[&id]),
         None
     );
-    w.ok("photo.set_place", json!({ "id": id, "place_id": tower }));
+    w.ok("photo.edit", json!({ "id": id, "place_id": tower }));
     assert_eq!(hits(&w, "eiffel", &id), 1);
     w.ok("place.locate", json!({ "id": tower, "locality": "Paris" }));
     assert_eq!(hits(&w, "paris", &id), 1);
@@ -843,14 +1050,14 @@ fn a_named_place_attaches_by_the_members_choice_and_is_found_by_its_name() {
     // The place is on the map as its own point, and the photograph keeps its own.
     assert!(on_map(&w, &tower) && on_map(&w, &id));
     // Setting the place leaves where it was taken alone; clearing it clears only the name.
-    w.ok("photo.set_place", json!({ "id": id }));
+    w.ok("photo.edit", json!({ "id": id, "place_id": null }));
     assert_eq!(hits(&w, "eiffel", &id), 0);
     assert_eq!(
         w.one::<f64>("SELECT lat FROM photo WHERE id = ?1", &[&id]),
         48.8584
     );
     assert!(
-        w.refused("photo.set_place", json!({ "id": id, "place_id": id }))
+        w.refused("photo.edit", json!({ "id": id, "place_id": id }))
             .contains("not a place")
     );
     // A photograph taken at a place the member names at add time is attached; a trashed one is not.
@@ -862,9 +1069,41 @@ fn a_named_place_attaches_by_the_members_choice_and_is_found_by_its_name() {
     w.ok("entity.trash", json!({ "id": tower }));
     assert!(!on_map(&w, &tower));
     assert!(
-        w.refused("photo.set_place", json!({ "id": id, "place_id": tower }))
+        w.refused("photo.edit", json!({ "id": id, "place_id": tower }))
             .contains("Restore “Tour Eiffel” from Trash first.")
     );
+}
+
+#[test]
+fn a_photo_edit_keeps_an_omitted_place_and_undo_restores_it_with_the_capture() {
+    let w = world("photo_edit_place");
+    let id = id_of(&photo(&w, "At home", json!({})));
+    let home = place(&w, "Home", json!({}));
+    let named = || w.one::<Option<String>>("SELECT place_id FROM photo WHERE id = ?1", &[&id]);
+    let offset = || w.one::<Option<i64>>("SELECT offset_min FROM photo WHERE id = ?1", &[&id]);
+    let mut input = json!({ "id":id, "place_id":id, "offset_min":180, "expected_rev":0 });
+    assert!(
+        w.refused("photo.edit", input.clone())
+            .contains("not a place")
+    );
+    assert_eq!(offset(), None);
+    input["place_id"] = json!(home);
+    assert_eq!(w.ok("photo.edit", input.clone())["rev"], 1);
+    input["expected_rev"] = json!(1);
+    let same = w.ok("photo.edit", input);
+    assert_eq!(same["changed"], false);
+    assert_eq!(same["rev"], 1);
+
+    let seq = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&id]);
+    w.ok(
+        "photo.edit",
+        json!({"id":id, "offset_min":120, "expected_rev":1}),
+    );
+    assert_eq!(offset(), Some(120));
+    assert_eq!(named().as_deref(), Some(home.as_str()));
+    w.ok("history.restore_version", json!({"id":id, "seq":seq}));
+    assert_eq!(offset(), None);
+    assert_eq!(named(), None);
 }
 
 #[test]
@@ -895,13 +1134,13 @@ fn photo_edit_revision_guard_refuses_a_stale_capture_form() {
 
     let destination = place(&w, "Guarded place", json!({}));
     let placed = w.ok(
-        "photo.set_place",
+        "photo.edit",
         json!({ "id": id, "place_id": destination, "expected_rev": 1 }),
     );
     assert!(placed["rev"].as_i64().is_some());
     assert!(
         w.refused(
-            "photo.set_place",
+            "photo.edit",
             json!({ "id": id, "place_id": null, "expected_rev": 1 })
         )
         .contains("changed")
@@ -1270,6 +1509,119 @@ fn flag_commands_update_search_ranking_and_place_trash_retracts_related_facets()
 }
 
 #[test]
+fn document_text_backfills_local_files_preserving_metadata_and_page_positions() {
+    let w = world("document_text_existing");
+    let original = document(&w, "Board papers", "%PDF-same", None);
+    let copy = document(&w, "Second copy", "%PDF-same", None);
+    let hash = w.one::<String>("SELECT blob FROM document WHERE id=?1", &[&original]);
+    let version = || w.one::<i64>("SELECT edit_version FROM entity WHERE id=?1", &[&original]);
+    let before = version();
+    let page = w.vault().documents_without_text(0).unwrap();
+    assert_eq!(page.files.len(), 1);
+    assert!(page.files[0].pdf);
+    assert_eq!(page.files[0].hash, hash);
+    assert_eq!(std::fs::read(&page.files[0].path).unwrap(), b"%PDF-same");
+    w.vault()
+        .accept_document_text(&hash, "harbour\u{c}\u{c}seabird")
+        .unwrap();
+    w.vault().accept_document_text(&hash, "conflict").unwrap();
+    assert_eq!(version(), before);
+    assert!(
+        w.vault()
+            .documents_without_text(0)
+            .unwrap()
+            .files
+            .is_empty()
+    );
+    for id in [original, copy] {
+        assert_eq!(hits(&w, "harbour", &id), 1);
+        assert_eq!(hits(&w, "seabird", &id), 1);
+        assert_eq!(hits(&w, "conflict", &id), 0);
+        assert_eq!(
+            w.one::<i64>("SELECT MAX(p.page) FROM search_part p JOIN search_entry e ON e.rowid=p.entity_n WHERE e.id=?1",&[&id]),
+            3
+        );
+    }
+    common::index::assert_equals_a_rebuild(w.scratch.dir(), "indexed document text");
+}
+
+#[test]
+fn document_text_skips_unrelated_and_stale_files_and_never_overwrites_supplied_words() {
+    let w = world("document_text_guard");
+    photo(&w, "not a document", json!({}));
+    let clip = bytes(&w, "movie");
+    w.ok(
+        "document.add",
+        json!({"title":"Clip","blob":clip,"media_type":"video/mp4"}),
+    );
+    let scan = bytes(&w, "receipt");
+    let id = id_of(&w.ok(
+        "document.add",
+        json!({"title":"Receipt","blob":scan,"media_type":"image/jpeg"}),
+    ));
+    let page = w.vault().documents_without_text(0).unwrap();
+    assert_eq!(page.files.len(), 1);
+    assert!(!page.files[0].pdf);
+    w.ok("entity.trash", json!({"id":id}));
+    w.vault().accept_document_text(&scan, "trashed").unwrap();
+    assert!(
+        w.vault()
+            .documents_without_text(0)
+            .unwrap()
+            .files
+            .is_empty()
+    );
+    w.ok("entity.restore", json!({"id":id}));
+    assert_eq!(w.vault().documents_without_text(0).unwrap().files.len(), 1);
+    let replacement = bytes(&w, "%PDF-new");
+    w.ok(
+        "document.replace",
+        json!({"id":id,"blob":replacement,"media_type":"application/pdf","extracted_text":"corrected"}),
+    );
+    for hash in [&scan, &replacement, &clip] {
+        w.vault().accept_document_text(hash, "stale").unwrap();
+    }
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM derivative WHERE text='stale'", &[]),
+        0
+    );
+    assert_eq!(hits(&w, "corrected", &id), 1);
+    assert!(
+        w.vault()
+            .documents_without_text(0)
+            .unwrap()
+            .files
+            .is_empty()
+    );
+}
+
+#[test]
+fn document_text_pass_ends_even_when_one_file_cannot_be_decoded() {
+    let w = world("document_text_pages");
+    for n in 0..12 {
+        document(&w, "Sheet", &format!("pages-{n}"), None);
+    }
+    let first = w.vault().documents_without_text(0).unwrap();
+    assert!(first.next_before_row > 0);
+    let second = w
+        .vault()
+        .documents_without_text(first.next_before_row)
+        .unwrap();
+    assert_eq!(second.next_before_row, 0);
+    let all: std::collections::HashSet<_> = first
+        .files
+        .into_iter()
+        .chain(second.files)
+        .map(|f| f.hash)
+        .collect();
+    assert_eq!(all.len(), 12);
+    for hash in all.iter().skip(1) {
+        w.vault().accept_document_text(hash, "").unwrap();
+    }
+    assert_eq!(w.vault().documents_without_text(0).unwrap().files.len(), 1);
+}
+
+#[test]
 fn document_changes_preserve_untouched_ocr_parts_and_their_vocabulary() {
     let w = world("search_ocr_parts");
     let id = document(&w, "Travel", "journey", None);
@@ -1285,7 +1637,7 @@ fn document_changes_preserve_untouched_ocr_parts_and_their_vocabulary() {
         w.one::<i64>("SELECT p.rowid FROM search_part p JOIN search_entry e ON e.rowid=p.entity_n WHERE e.id=?1 AND p.ordinal=1",&[&id])
     };
     let second_row = second();
-    w.ok("document.add",json!({"title":"Receipt","blob":bytes(&w,"another scan"),"media_type":"application/pdf","text":"total"}));
+    w.ok("document.add",json!({"title":"Receipt","blob":bytes(&w,"another scan"),"media_type":"application/pdf","extracted_text":"total"}));
     w.ok("flag.set", json!({"id":id,"flag":"starred"}));
     assert_eq!(second(), second_row);
     write("forest shared\u{c}coast shared");
@@ -1364,7 +1716,7 @@ fn captures_use_one_home_and_preserve_provenance_when_filed_or_albumed() {
             "title": "Coffee Invoice",
             "blob": bytes(&w, "invoice-pdf"),
             "media_type": "application/pdf",
-            "home": &txn,
+            "parent_id": &txn,
         }),
     ));
     let captured_photo = id_of(&w.ok(
@@ -1372,7 +1724,7 @@ fn captures_use_one_home_and_preserve_provenance_when_filed_or_albumed() {
         json!({
             "blob": bytes(&w, "receipt-jpg"),
             "media_type": "image/jpeg",
-            "home": &txn,
+            "parent_id": &txn,
         }),
     ));
 
@@ -1401,7 +1753,7 @@ fn captures_use_one_home_and_preserve_provenance_when_filed_or_albumed() {
 
     w.ok(
         "entity.move",
-        json!({ "id": &captured_doc, "parent": &docs_folder }),
+        json!({ "id": &captured_doc, "parent_id": &docs_folder }),
     );
     assert_eq!(
         w.one::<Option<String>>(
@@ -1523,7 +1875,7 @@ fn document_sniffs_media_type_tracks_original_name_and_updates_v2_text() {
             "blob": pdf_blob,
             "media_type": "application/octet-stream",
             "size": pdf_bytes.len(),
-            "text": "First version OCR words"
+            "extracted_text": "First version OCR words"
         }),
     )["id"]
         .as_str()
@@ -1571,7 +1923,7 @@ fn document_sniffs_media_type_tracks_original_name_and_updates_v2_text() {
             "blob": txt_v2_blob,
             "media_type": "text/plain",
             "size": txt_v2_bytes.len(),
-            "text": ""
+            "extracted_text": ""
         }),
     );
     assert_eq!(
@@ -1868,8 +2220,8 @@ fn an_undo_brings_a_holder_and_what_it_held_back_in_any_order() {
     let w = world("dp_undo_any_order");
     let calendar = w.container("calendar", "Family");
     let event = id_of(&w.ok(
-        "event.propose",
-        json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
+        "event.add",
+        json!({ "title": "Birthday", "starts": "2026-03-05", "parent_id": calendar }),
     ));
     trash_then_undo_backwards(&w, &calendar, &[event]);
 
@@ -1880,8 +2232,8 @@ fn an_undo_brings_a_holder_and_what_it_held_back_in_any_order() {
 
     let notebook = w.container("notebook", "Ideas");
     let note = id_of(&w.ok(
-        "note.create",
-        json!({ "title": "One", "body": "text", "notebook_id": notebook }),
+        "note.add",
+        json!({ "title": "One", "body": "text", "parent_id": notebook }),
     ));
     trash_then_undo_backwards(&w, &notebook, &[note]);
 
@@ -1916,8 +2268,8 @@ fn what_is_held_by_a_trashed_holder_is_still_not_restored_without_it() {
     let w = world("dp_undo_child_only");
     let calendar = w.container("calendar", "Family");
     let event = id_of(&w.ok(
-        "event.propose",
-        json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
+        "event.add",
+        json!({ "title": "Birthday", "starts": "2026-03-05", "parent_id": calendar }),
     ));
     w.ok("entity.trash", json!({ "id": calendar }));
     for input in [json!({ "id": event }), json!({ "ids": [event] })] {

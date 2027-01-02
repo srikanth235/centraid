@@ -1,6 +1,7 @@
 package org.centraid.android.session
 
 import centraid.core.v1.ShellClipboardCopy
+import centraid.core.v1.ShellCurrentLocation
 import centraid.core.v1.ShellDone
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellEffectResult
@@ -18,6 +19,7 @@ import centraid.core.v1.ShellPhoneWatch
 import centraid.core.v1.ShellPhotoDelete
 import centraid.core.v1.ShellPickFile
 import centraid.core.v1.ShellPickPhoto
+import centraid.core.v1.ShellPosition
 import centraid.core.v1.ShellPreviewFile
 import centraid.core.v1.ShellReleaseGrant
 import centraid.core.v1.ShellSaveFile
@@ -38,8 +40,10 @@ import org.centraid.core.ShellEffectAnswers
 import org.centraid.core.CoreOutcome
 import org.centraid.android.room.RoomClient
 import org.centraid.android.kit.EffectReason
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,12 +75,13 @@ class RoomShellEffectPerformerTest {
                 effect.pick_file != null || effect.pick_photo != null || effect.scan_document != null ->
                     ShellEffectResult(picked = ShellPicked(items = listOf(ShellPickedItem(path = "/cache/item", name = "item.pdf", size = 4))))
                 effect.photo_delete != null -> ShellEffectResult(done = ShellDone())
+                effect.current_location != null -> ShellEffectResult(position = ShellPosition(latitude = 48.0, longitude = 2.0))
                 effect.permission_status != null -> ShellEffectResult(grant = ShellGrant(grant = FollowGrant.FOLLOW_GRANT_GRANTED))
                 effect.model_download != null -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.FAILED))
                 else -> ShellEffectResult(done = ShellDone())
             }).copy(effect_id = effect.effect_id)
         }
-        client.followReadPerformer = { effect ->
+        client.followReadPerformer = { effect, _ ->
             FollowRequest(
                 verb = FollowVerb.FOLLOW_VERB_PASS,
                 system = effect.store_read!!.system,
@@ -100,10 +105,40 @@ class RoomShellEffectPerformerTest {
         assertEquals(listOf(5L), results.filter { it.owner != null }.map { it.effect_id })
         assertEquals(3, results.count { it.picked?.items?.isNotEmpty() == true })
         assertEquals(7, results.count { it.done != null })
+        assertEquals(listOf(16L), results.filter { it.position != null }.map { it.effect_id })
         assertEquals(1, results.count { it.grant?.grant == FollowGrant.FOLLOW_GRANT_GRANTED })
         assertEquals(listOf(6L, 13L), results.filter { it.failed?.reason == EffectReason.FAILED }.map { it.effect_id }.sorted())
         assertEquals(listOf(1L), follow.map { it.ask_id })
         assertEquals(1, follow.size)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun aPendingLocationDoesNotHoldTheNextRoomAndAnswersTheOriginalSaveOnlyOnce() = runTest {
+        val effect = ShellEffect(effect_id = 901, current_location = ShellCurrentLocation())
+        val request = CompletableDeferred<ShellPosition>()
+        val sent = mutableListOf<centraid.core.v1.RoomSend>()
+        val client = RoomClient({ message ->
+            val send = requireNotNull(message.request?.room?.send)
+            sent += send
+            val effects = if (send.event?.tap?.selector_id == "save") listOf(effect, effect) else emptyList()
+            CoreOutcome.Answered(Envelope(response = Response(room = RoomResponse(effects = effects))))
+        }, this)
+        var reads = 0
+        client.shellEffectPerformer = {
+            reads++
+            ShellEffectResult(effect_id = it.effect_id, position = request.await())
+        }
+        client.tap(41, "save")
+        runCurrent()
+        assertEquals(1, reads)
+        client.tap(42, "next")
+        assertEquals(listOf(41L, 42L), sent.map { it.instance })
+        request.complete(ShellPosition(latitude = 48.0, longitude = 2.0))
+        advanceUntilIdle()
+        assertEquals(1, reads)
+        assertEquals(listOf(41L, 42L, 41L), sent.map { it.instance })
+        assertEquals(901L, sent.last().event?.effect_result?.effect_id)
     }
 
     @Test
@@ -138,6 +173,7 @@ class RoomShellEffectPerformerTest {
             ShellEffect(effect_id = 14, permission_status = ShellPermissionStatus(kind = "photos")),
             ShellEffect(effect_id = 15, open_screen = ShellOpenScreen(route = Route(screen = "words.show", words_show = WordsShowRoute()))),
             ShellEffect(effect_id = 16, preview_file = ShellPreviewFile(path = "/vault/doc", name = "Lease.pdf", media_type = "application/pdf")),
+            ShellEffect(effect_id = 17, current_location = ShellCurrentLocation(ask_permission = true)),
         )
         val fakeCore = FakeRoomCore()
         val performer = RoomShellEffectPerformer { effect ->
@@ -148,7 +184,7 @@ class RoomShellEffectPerformerTest {
                         effect_id = effect.effect_id,
                         picked = ShellPicked(items = listOf(ShellPickedItem(path = "/cache/picked", name = "picked.txt", size = 4))),
                     )
-                effect.permission_status != null -> ShellEffectResult(
+                effect.permission_status != null || effect.current_location?.ask_permission == true -> ShellEffectResult(
                     effect_id = effect.effect_id,
                     grant = ShellGrant(grant = FollowGrant.FOLLOW_GRANT_GRANTED),
                 )
@@ -180,7 +216,9 @@ class RoomShellEffectPerformerTest {
         assertEquals(effects.size, (fakeCore.roomResults.map { it.effect_result!!.effect_id } + fakeCore.followAnswers.map { it.ask_id }).distinct().size)
         assertEquals(1, fakeCore.roomResults.count { it.effect_result?.owner?.passed == true })
         assertEquals(3, fakeCore.roomResults.count { it.effect_result?.picked != null })
-        assertEquals(1, fakeCore.roomResults.count { it.effect_result?.grant?.grant == FollowGrant.FOLLOW_GRANT_GRANTED })
+        val granted = fakeCore.roomResults.mapNotNull { it.effect_result }
+            .filter { it.grant?.grant == FollowGrant.FOLLOW_GRANT_GRANTED }
+        assertEquals(listOf(14L, 17L), granted.map { it.effect_id })
     }
 }
 
@@ -200,6 +238,7 @@ private fun effectFixture() = listOf(
     ShellEffect(effect_id = 13, model_download = ShellModelDownload(name = "model")),
     ShellEffect(effect_id = 14, permission_status = ShellPermissionStatus(kind = "photos")),
     ShellEffect(effect_id = 15, open_screen = ShellOpenScreen(route = Route(screen = "words.show", words_show = WordsShowRoute()))),
+    ShellEffect(effect_id = 16, current_location = ShellCurrentLocation()),
 )
 
 private class FakeRoomCore {

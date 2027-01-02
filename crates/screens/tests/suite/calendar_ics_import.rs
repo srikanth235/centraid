@@ -116,6 +116,7 @@ fn calendar_ics_picker_cancel_invalid_and_valid_file() {
         }),
     );
     let page = rendered(&last(held));
+    assert!(page.contains("No events to import"), "{page}");
     assert!(
         page.contains("already here") && !page.contains("#ics/import"),
         "{page}"
@@ -129,4 +130,89 @@ fn calendar_ics_picker_cancel_invalid_and_valid_file() {
     );
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].title, "Harbour walk");
+}
+
+#[test]
+fn a_repeating_event_without_a_uid_is_skipped_in_preview_and_receipt() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "calendar-ics-partial");
+    let calendar = open(&handle, "calendar");
+    let mixed = concat!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n",
+        "BEGIN:VEVENT\r\nUID:run@sample.invalid\r\nSUMMARY:Weekly Run\r\nDTSTART:20270321T120000Z\r\n",
+        "RRULE:FREQ=WEEKLY;COUNT=3\r\nEND:VEVENT\r\n",
+        "BEGIN:VEVENT\r\nSUMMARY:Missing UID\r\nDTSTART:20270322T120000Z\r\n",
+        "RRULE:FREQ=WEEKLY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    );
+    let preview = || {
+        let page = last(send_all(&handle, calendar.instance, tap("more/import-ics")));
+        let picker = send_all(&handle, page.instance, tap("ics/choose-file"));
+        last(send_all(
+            &handle,
+            page.instance,
+            wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                effect_id: pick_effect(&picker),
+                outcome: Some(picked(&handle, mixed)),
+            }),
+        ))
+    };
+    let first = preview();
+    let page = rendered(&first);
+    for phrase in [
+        "Ready to import",
+        "Import 1 event",
+        "fact \"Repeating\" \"1\"",
+        "fact \"Skipped\" \"1\"",
+    ] {
+        assert!(page.contains(phrase), "{page}");
+    }
+    let imported = last(send_all(&handle, first.instance, tap("ics/import")));
+    let receipt = rendered(&imported);
+    assert!(
+        receipt.contains("Imported 1") && receipt.contains("skipped 1"),
+        "{receipt}"
+    );
+    let again = rendered(&preview());
+    assert!(again.contains("No events to import"), "{again}");
+    assert!(
+        again.contains("fact \"Already here\" \"1\"") && again.contains("fact \"Skipped\" \"1\""),
+        "{again}"
+    );
+    assert!(
+        !again.contains("#ics/import") && !again.contains("Every event"),
+        "{again}"
+    );
+}
+
+#[test]
+fn a_file_with_only_missing_uids_offers_another_file_instead_of_import() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "calendar-ics-unreadable");
+    let calendar = open(&handle, "calendar");
+    let page = last(send_all(&handle, calendar.instance, tap("more/import-ics")));
+    let picker = send_all(&handle, page.instance, tap("ics/choose-file"));
+    let missing = concat!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n",
+        "BEGIN:VEVENT\r\nSUMMARY:Missing UID\r\nDTSTART:20270322T120000Z\r\n",
+        "END:VEVENT\r\nEND:VCALENDAR\r\n",
+    );
+    let result = send_all(
+        &handle,
+        page.instance,
+        wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+            effect_id: pick_effect(&picker),
+            outcome: Some(picked(&handle, missing)),
+        }),
+    );
+    let page = rendered(&last(result));
+    for phrase in [
+        "No events to import",
+        "fact \"Skipped\" \"1\"",
+        "Choose another file",
+    ] {
+        assert!(page.contains(phrase), "{page}");
+    }
+    for phrase in ["Ready to import", "#ics/import", "Every event"] {
+        assert!(!page.contains(phrase), "{page}");
+    }
 }

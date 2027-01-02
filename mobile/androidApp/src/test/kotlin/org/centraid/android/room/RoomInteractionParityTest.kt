@@ -1,11 +1,14 @@
 package org.centraid.android.room
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -40,6 +44,8 @@ import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomLoading
 import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomMedia
+import centraid.core.v1.RoomMediaKind
+import centraid.core.v1.RoomThumb
 import centraid.core.v1.RoomMenu
 import centraid.core.v1.RoomMenuItem
 import centraid.core.v1.RoomMenuSection
@@ -54,6 +60,8 @@ import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomStatusLine
 import org.centraid.android.R
 import org.centraid.android.kit.KitWords
+import org.centraid.android.kit.LocalContentImageCacheScope
+import org.centraid.android.kit.contentImageCache
 import org.centraid.android.kit.centraidResource
 import org.centraid.android.kit.hueColor
 import org.centraid.android.theme.CentraidTheme
@@ -122,6 +130,70 @@ class RoomInteractionParityTest {
         rule.onNodeWithTag("due-time").performClick()
         rule.onNodeWithText(KitWords.DONE).performClick()
         assertEquals(listOf("2026-12-12T18:00"), changes.map { it.moment })
+    }
+
+    private fun showEnd(moment: RoomMoment, modifier: Modifier = Modifier): List<RoomChange> {
+        val changes = mutableListOf<RoomChange>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomFieldView(RoomField(selector_id = "ends", label = "Ends (UTC)", moment = moment), {}, changes::add, modifier)
+            }
+        }
+        return changes
+    }
+
+    @Test
+    fun narrowEndFieldKeepsItsLabelAboveTheDateTimeAndClearButton() {
+        val end = RoomMoment(
+            kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+            value_ = "2027-04-03T18:40",
+            day_label = "3 Apr 2027",
+            time_label = "6:40 PM",
+            clearable = true,
+        )
+        showEnd(end, Modifier.width(240.dp))
+        rule.onNodeWithContentDescription("Ends (UTC), ${KitWords.REMOVE_DATE}").assertIsDisplayed()
+        val label = rule.onNodeWithText("Ends (UTC)").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        for (key in listOf("day", "time", "clear")) {
+            val bounds = rule.onNodeWithTag("ends-$key").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(label.bottom <= bounds.top)
+        }
+    }
+
+    @Test
+    fun suggestedEndStaysBlankUntilBothPickersAreConfirmed() {
+        val end = RoomMoment(
+            kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+            display = "Set end",
+            suggested_value = "2027-04-02T00:35",
+        )
+        val changes = showEnd(end)
+        rule.onNodeWithText("Set end").performClick()
+        rule.onNodeWithText(KitWords.CANCEL).performClick()
+        rule.onNodeWithText("Set end").performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        rule.onNodeWithText(KitWords.CANCEL).performClick()
+        rule.onNodeWithText("Set end").performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        assertTrue(changes.isEmpty())
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        assertEquals(listOf(RoomChange(selector_id = "ends", seq = 1, moment = end.suggested_value)), changes)
+    }
+
+    @Test
+    fun existingEndTakesPrecedenceOverTheSuggestedDayAndClock() {
+        val end = RoomMoment(
+            kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+            value_ = "2027-04-03T18:40",
+            day_label = "3 Apr 2027",
+            time_label = "6:40 PM",
+            suggested_value = "2027-04-02T00:35",
+        )
+        val changes = showEnd(end)
+        rule.onNodeWithTag("ends-day").performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        assertEquals(listOf(end.value_), changes.map { it.moment })
     }
 
     @Test
@@ -262,6 +334,66 @@ class RoomInteractionParityTest {
         val amount = rule.onNodeWithText("23.50", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue(meta.right <= chip.left && chip.right < amount.left)
         assertEquals(meta.center.y, chip.center.y, 2f)
+    }
+
+    @Test
+    fun aTrashedVideoUsesTheCachedPosterWithoutRequestingPlayback() {
+        val scope = "trash-video"
+        val uri = "file:///clips/trash.mp4"
+        val poster = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val resolver = RoomPhotoContentResolver(
+            scopeKey = scope,
+            resolveVideo = { error("a read-only poster never asks for playback") },
+            resolve = { refs -> refs.associateWith { uri } },
+        )
+        val media = RoomMedia(
+            selector_id = "trash/photo",
+            kind = RoomMediaKind.ROOM_MEDIA_KIND_VIDEO,
+            thumb = RoomThumb(ref = "clip", alt = "Video"),
+        )
+        contentImageCache.put("$scope\u0000poster\u0000$uri", poster, "0:03")
+        try {
+            rule.setContent {
+                CentraidTheme(dark = false) {
+                    CompositionLocalProvider(
+                        LocalRoomPhotoContentResolver provides resolver,
+                        LocalContentImageCacheScope provides scope,
+                    ) {
+                        RoomMediaBlock(media, {})
+                    }
+                }
+            }
+            val bounds = rule.onNodeWithTag("media-video-poster", useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals(16f / 9f, bounds.width / bounds.height, 0.01f)
+        } finally {
+            contentImageCache.clearScope(scope)
+        }
+    }
+
+    @Test
+    fun aFileWithoutAPreviewKeepsItsTapTargetInsteadOfDecodingTheOriginalAsAPhoto() {
+        var tapped = ""
+        var photoRequest = false
+        val resolver = RoomPhotoContentResolver("files") {
+            photoRequest = true
+            it.associateWith { "/non-image.pdf" }
+        }
+        val file = RoomMedia(
+            selector_id = "doc/preview",
+            kind = RoomMediaKind.ROOM_MEDIA_KIND_FILE,
+            thumb = RoomThumb(ref = "document", content_hash = "file", media_type = "application/pdf", alt = "Statement"),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalRoomPhotoContentResolver provides resolver) {
+                    RoomMediaBlock(file, { tapped = it })
+                }
+            }
+        }
+        rule.onNodeWithContentDescription("Statement").assertIsDisplayed().performClick()
+        assertEquals("doc/preview", tapped)
+        assertTrue(!photoRequest)
     }
 
     @Test

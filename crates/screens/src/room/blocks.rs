@@ -149,6 +149,20 @@ pub fn initials_mark(text: &str, hue_key: &str, round: bool) -> wire::RoomMark {
             text: text.to_owned(),
             hue_key: hue_key.to_owned(),
             round,
+            photo: String::new(),
+        })),
+    }
+}
+
+/// A person's round mark: their letters, and their picture over them once the room is built.
+#[must_use]
+pub fn person_mark(letters: &str, hue_key: &str, person: &str) -> wire::RoomMark {
+    wire::RoomMark {
+        kind: Some(wire::room_mark::Kind::Initials(wire::RoomInitials {
+            text: letters.to_owned(),
+            hue_key: hue_key.to_owned(),
+            round: true,
+            photo: person.to_owned(),
         })),
     }
 }
@@ -209,10 +223,10 @@ pub fn chip(label: &str, tone: wire::RoomTone) -> wire::RoomChip {
         remove_selector_id: String::new(),
         icon: String::new(),
         selector_id: String::new(),
+        remove_label: String::new(),
     }
 }
 
-/// A chip the member can remove: a typed date that became a chip.
 pub fn removable_chip(sel: &mut Sel, id: &str, label: &str, handler: Handler) -> wire::RoomChip {
     wire::RoomChip {
         label: label.to_owned(),
@@ -220,6 +234,7 @@ pub fn removable_chip(sel: &mut Sel, id: &str, label: &str, handler: Handler) ->
         remove_selector_id: sel.on(id, handler),
         icon: String::new(),
         selector_id: String::new(),
+        remove_label: String::new(),
     }
 }
 
@@ -240,6 +255,7 @@ pub fn action(
         quiet: false,
         link: false,
         tonal: false,
+        value: String::new(),
     }
 }
 
@@ -316,6 +332,18 @@ pub fn hero(title: &str) -> Hero {
 
 impl Hero {
     #[must_use]
+    pub(super) fn title_edit(mut self, edit: wire::RoomInlineText) -> Self {
+        self.0.title_edit = Some(Box::new(edit));
+        self
+    }
+
+    #[must_use]
+    pub(super) fn body_edit(mut self, edit: wire::RoomInlineText) -> Self {
+        self.0.body_edit = Some(Box::new(edit));
+        self
+    }
+
+    #[must_use]
     pub fn noun(mut self, noun: &str) -> Self {
         self.0.noun = noun.to_owned();
         self
@@ -324,6 +352,22 @@ impl Hero {
     #[must_use]
     pub fn mark(mut self, mark: wire::RoomMark) -> Self {
         self.0.mark = Some(mark);
+        self
+    }
+
+    /// What a tap on the mark offers.
+    #[must_use]
+    pub fn mark_menu(mut self, label: &str, menu: wire::RoomMenu) -> Self {
+        self.0.mark_menu = Some(Box::new(menu));
+        self.0.mark_menu_label = label.to_owned();
+        self
+    }
+
+    /// The other of two people, and the word between them.
+    #[must_use]
+    pub fn joined(mut self, label: &str, mark: wire::RoomMark) -> Self {
+        self.0.joined_label = label.to_owned();
+        self.0.joined_mark = Some(mark);
         self
     }
 
@@ -647,6 +691,14 @@ impl Row {
         self
     }
 
+    /// A grip leads the row and drags it; a drop arrives as `tag`, naming the row it now stands before.
+    #[must_use]
+    pub fn grip(mut self, sel: &mut Sel, id: &str, tag: &str) -> Self {
+        self.0.move_selector_id = sel.on(id, Handler::Tag(tag.to_owned()));
+        self.0.move_grip = true;
+        self
+    }
+
     #[must_use]
     pub fn indent(mut self) -> Self {
         self.0.indent = true;
@@ -852,6 +904,17 @@ pub fn fact_actions(
     fact
 }
 
+#[must_use]
+pub fn fact_keys(
+    mut fact: wire::RoomFact,
+    keys: Vec<wire::RoomAction>,
+    menu: Option<wire::RoomMenu>,
+) -> wire::RoomFact {
+    fact.keys = keys;
+    fact.menu = menu;
+    fact
+}
+
 /// A masked value: `value` stays empty until the member reveals it.
 pub fn sealed_fact(sel: &mut Sel, label: &str, id: &str, reveal: Handler) -> wire::RoomFact {
     wire::RoomFact {
@@ -887,6 +950,7 @@ pub fn option(id: &str, label: &str, selected: bool) -> wire::RoomOption {
         id: id.to_owned(),
         label: label.to_owned(),
         selected,
+        ..Default::default()
     }
 }
 
@@ -960,6 +1024,16 @@ pub fn prose(text: &str) -> wire::RoomBlock {
         spans: Vec::new(),
         rich: Vec::new(),
         ..Default::default()
+    }))
+}
+
+/// What Locker just made, large in a card of its own.
+#[must_use]
+pub fn made(text: &str, large: bool, again: wire::RoomAction) -> wire::RoomBlock {
+    block(B::Made(wire::RoomMade {
+        text: text.to_owned(),
+        large,
+        again: Some(again),
     }))
 }
 
@@ -1203,6 +1277,7 @@ pub fn wall(
         note: note.to_owned(),
         unlock: Some(unlock),
         failure: failure.to_owned(),
+        ask_now: false,
     }))
 }
 
@@ -1265,6 +1340,16 @@ pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
         round: true,
+        ..wire::RoomActions::default()
+    }))
+}
+
+#[must_use]
+pub fn round_picks(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        round: true,
+        picks: true,
         ..wire::RoomActions::default()
     }))
 }
@@ -1499,38 +1584,30 @@ pub fn photo_grid(grid: wire::RoomPhotoGrid) -> wire::RoomBlock {
 
 #[must_use]
 pub fn photo_crop(crop: wire::RoomPhotoCrop) -> wire::RoomBlock {
-    block(B::PhotoCrop(crop))
+    block(B::PhotoCrop(Box::new(crop)))
 }
 
-/// The keys every prose editor shows in the keyboard toolbar; the shell applies each at the caret.
 #[must_use]
-pub fn editor_toolbar(sel: &mut Sel) -> Vec<wire::RoomAction> {
-    use crate::strings::notes as words;
-    [
-        ("checklist", words::format_checklist(EN), "ListChecks"),
-        ("style", words::format_style(EN), "TextStyle"),
-        ("mention", words::format_mention(EN), "AtSign"),
-        ("tag", words::format_add_tag(EN), "Hash"),
-    ]
-    .into_iter()
-    .map(|(key, label, icon)| {
-        action(
-            sel,
-            &format!("editor/fmt/{key}"),
-            &label,
-            icon,
-            Handler::Tag(format!("fmt-{key}")),
-        )
-    })
-    .collect()
+pub fn photo_circle(circle: wire::RoomPhotoCircle) -> wire::RoomBlock {
+    block(B::PhotoCircle(circle))
 }
 
 #[must_use]
 pub fn note_editor(editor: wire::RoomNoteEditor) -> wire::RoomBlock {
-    block(B::NoteEditor(editor))
+    block(B::NoteEditor(Box::new(editor)))
 }
 
 #[must_use]
 pub fn chart(chart: wire::RoomChart) -> wire::RoomBlock {
     block(B::Chart(chart))
+}
+
+#[must_use]
+pub fn month(month: wire::RoomMonth) -> wire::RoomBlock {
+    block(B::Month(month))
+}
+
+#[must_use]
+pub fn sets(sets: wire::RoomSets) -> wire::RoomBlock {
+    block(B::Sets(sets))
 }

@@ -45,6 +45,10 @@ pub fn searched(handle: &Handle, key: &str, term: &str) -> String {
 }
 
 pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> String {
+    rendered(&results_from(handle, root, term))
+}
+
+pub(super) fn results_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> wire::RoomShown {
     let field = |shown: &wire::RoomShown| {
         shown
             .room
@@ -55,11 +59,18 @@ pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> Str
             .clone()
     };
     let opened = last(send(handle, root, tap(&field(root))));
-    let input = field(&opened);
-    let mut shown = last(send(handle, &opened, text_change(&input, 1, term)));
+    let input = opened.room.as_ref().unwrap().search.as_ref().unwrap();
+    let mut shown = last(send(
+        handle,
+        &opened,
+        text_change(&input.selector_id, input.accepted_seq + 1, term),
+    ));
     for _ in 0..200 {
         let text = rendered(&shown);
-        if text.contains("tile kind") || text.contains("row #search/hit") || text.contains("empty")
+        if text.contains("tile kind")
+            || text.contains("row #search/hit")
+            || text.contains("row #search/top/")
+            || text.contains("empty")
         {
             break;
         }
@@ -71,7 +82,7 @@ pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> Str
             Ok(None) | Err(_) => break,
         }
     }
-    rendered(&shown)
+    shown
 }
 
 fn row_of<'a>(text: &'a str, title: &str) -> &'a str {
@@ -91,7 +102,7 @@ fn a_photo_found_by_its_album_tag_or_note_is_a_tile_and_an_earlier_version_is_a_
 
     let album = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Lisbon" }),
     );
     command(
@@ -108,7 +119,7 @@ fn a_photo_found_by_its_album_tag_or_note_is_a_tile_and_an_earlier_version_is_a_
     );
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon trip", "body": "We booked flights for Lisbon in May and the hotel by the river.", "format": "plain" }),
     );
     command(
@@ -208,17 +219,68 @@ fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
 }
 
 #[test]
+fn tag_prefixes_find_manually_tagged_notes_even_when_ordinary_titles_fill_the_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-prefix");
+    let mut ids = Vec::new();
+    for title in ["Packing", "Tickets"] {
+        ids.push(made(
+            &handle,
+            "note.add",
+            json!({"title":title,"body":"Weekend"}),
+        ));
+    }
+    command(
+        &handle,
+        "tag.add",
+        json!({"ids":ids,"label":"Travel"}),
+        "manual",
+    );
+    command(
+        &handle,
+        "tag.add",
+        json!({"ids":[ids[0]],"label":"Trail"}),
+        "overlap",
+    );
+    for i in 0..24 {
+        command(
+            &handle,
+            "note.add",
+            json!({"title":format!("Train {i}"),"body":"Trail travel"}),
+            &format!("other-{i}"),
+        );
+    }
+    for key in ["notes", "home"] {
+        let mut terms = vec!["#tr", "#Tra", "#travel", "#t"];
+        if key == "home" {
+            terms.extend(["notes #tr", "#tr notes"]);
+        }
+        for term in terms {
+            let shown = searched(&handle, key, term);
+            for title in ["Packing", "Tickets"] {
+                assert_eq!(
+                    shown.matches(&format!("\"{title}\"")).count(),
+                    1,
+                    "{key} {term}: {shown}"
+                );
+            }
+            assert!(!shown.contains("Train "), "{shown}");
+        }
+    }
+}
+
+#[test]
 fn searching_a_hash_tag_finds_the_notes_with_that_tag_and_a_heading_is_not_one() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "note-tag-search");
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Packing", "body": "Passports and chargers\n\n#lisbon", "format": "plain" }),
     );
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Heading only", "body": "# Lisbon\nnothing else", "format": "plain" }),
     );
     let text = searched(&handle, "notes", "#lisbon");
@@ -230,18 +292,78 @@ fn searching_a_hash_tag_finds_the_notes_with_that_tag_and_a_heading_is_not_one()
 }
 
 #[test]
+fn select_all_in_search_only_selects_rows_with_a_selection_control() {
+    for (app, kind, create, input) in [
+        (
+            "people",
+            "list",
+            "person.add",
+            json!({ "title": "Harbour Ada" }),
+        ),
+        (
+            "notes",
+            "notebook",
+            "note.add",
+            json!({ "title": "Harbour walk", "body": "A quiet street" }),
+        ),
+        (
+            "docs",
+            "folder",
+            "document.add",
+            json!({ "title": "Harbour map.txt", "body_text": "Bayside", "media_type": "text/plain" }),
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = phone(dir.path(), "mixed-search-selection");
+        let container = made(
+            &handle,
+            "container.add",
+            json!({ "kind": kind, "title": "Harbour group" }),
+        );
+        let item = made(&handle, create, input);
+        let root = open(&handle, app);
+        let found = searched_from(&handle, &root, "harbour");
+        let row = format!("search/hit/{item}");
+        assert!(
+            found.contains(&format!("#search/container/{container}")),
+            "{found}"
+        );
+        assert!(
+            found.contains(&row) && found.contains("#filter/select"),
+            "{found}"
+        );
+
+        let selecting = last(send(&handle, &root, tap("filter/select")));
+        let controls = rendered(&selecting);
+        assert!(controls.contains("#selection/all"), "{controls}");
+        let selected = last(send(&handle, &selecting, tap("selection/all")));
+        let count = |shown: &wire::RoomShown| {
+            shown
+                .room
+                .as_ref()
+                .and_then(|room| room.selection.as_ref())
+                .expect("selection mode")
+                .count
+        };
+        assert_eq!(count(&selected), 1, "{app}: {}", rendered(&selected));
+        let cleared = last(send(&handle, &selected, tap(&row)));
+        assert_eq!(count(&cleared), 0, "{app}: {}", rendered(&cleared));
+    }
+}
+
+#[test]
 fn a_search_from_any_tab_of_an_app_finds_the_same_things_and_a_miss_says_so() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "tab-search");
     add_photo(&handle, "Harbour", 1);
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Harbour walk", "body": "Low tide", "format": "plain" }),
     );
     command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Harbour club" }),
         "calendar",
     );
@@ -277,20 +399,20 @@ fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
     let handle = phone(dir.path(), "workout-search");
     command(
         &handle,
-        "workout.log",
-        json!({ "type": "run", "starts": "2026-11-25T23:10:00.000Z", "offset_min": 840 }),
+        "workout.add",
+        json!({ "kind": "run", "starts": "2026-11-25T23:10:00.000Z", "offset_min": 840 }),
         "unnamed",
     );
     command(
         &handle,
-        "workout.log",
-        json!({ "type": "ride", "starts": "2026-11-24T07:00:00.000Z", "title": "Race day" }),
+        "workout.add",
+        json!({ "kind": "ride", "starts": "2026-11-24T07:00:00.000Z", "title": "Race day" }),
         "named",
     );
     command(
         &handle,
-        "workout.log",
-        json!({ "type": "walk", "starts": "2026-11-22T12:00:00.000Z", "offset_min": -300 }),
+        "workout.add",
+        json!({ "kind": "walk", "starts": "2026-11-22T12:00:00.000Z", "offset_min": -300 }),
         "abroad",
     );
     let list = rendered(&open(&handle, "health/workouts"));
@@ -319,7 +441,7 @@ fn a_corrected_search_says_so_under_the_title_and_nowhere_else() {
     let handle = phone(dir.path(), "corrected-search");
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Dentist on Tuesday", "body": "Ask about the crown", "format": "plain" }),
     );
     for key in ["notes", "home"] {
@@ -335,12 +457,34 @@ fn a_corrected_search_says_so_under_the_title_and_nowhere_else() {
 }
 
 #[test]
+fn a_rare_reminder_word_is_not_replaced_by_another_titles_prefix() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "exact-reminder-search");
+    for name in ["Hill", "Tree", "Bell", "Lane", "Aqua"] {
+        command(
+            &handle,
+            "task.add",
+            json!({ "title": format!("Willowfield {name}") }),
+            name,
+        );
+    }
+    for key in ["reminders", "home"] {
+        for query in ["Willowfield Hill", "Hill"] {
+            let found = searched(&handle, key, query).replace(['⟦', '⟧'], "");
+            assert!(found.contains("Willowfield Hill"), "{key}: {found}");
+            assert!(!found.contains("Including results"), "{key}: {found}");
+            assert!(!found.contains("Willowfield Tree"), "{key}: {found}");
+        }
+    }
+}
+
+#[test]
 fn a_search_takes_the_filter_and_the_plus_away_in_every_app() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "search-keys");
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Alfama", "body": "" }),
     );
     for key in [
@@ -359,5 +503,87 @@ fn a_search_takes_the_filter_and_the_plus_away_in_every_app() {
             .filter(|line| line.trim_start().starts_with("key "))
             .collect();
         assert!(keys.is_empty(), "{key}: {keys:?}");
+    }
+}
+
+#[test]
+fn searching_an_app_sets_aside_list_filters_and_restores_them_on_close() {
+    for (app, create) in [
+        ("people", "person.add"),
+        ("notes", "note.add"),
+        ("docs", "document.add"),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = phone(dir.path(), "search-filters");
+        let ids = ["Quartz A", "Quartz B"].map(|title| {
+            let mut input = json!({"title": title});
+            if app == "notes" {
+                input["body"] = json!("Trip");
+            }
+            made(&handle, create, input)
+        });
+        command(
+            &handle,
+            "tag.add",
+            json!({"ids":ids,"label":"Skyloop"}),
+            "both",
+        );
+        let filter = if app == "docs" {
+            let tagged = command(
+                &handle,
+                "tag.add",
+                json!({"id":ids[0],"label":"Blue"}),
+                "one",
+            );
+            format!("label/{}", tagged["tag"].as_str().unwrap())
+        } else {
+            command(
+                &handle,
+                "flag.set",
+                json!({"ids":[ids[0]], "flag":"starred"}),
+                "one",
+            );
+            "filter/starred".to_owned()
+        };
+        let start = open(&handle, app);
+        let mut page = last(send(&handle, &start, tap(&filter)));
+        let menu = |page: &wire::RoomShown| {
+            page.room
+                .as_ref()
+                .unwrap()
+                .header
+                .as_ref()
+                .unwrap()
+                .filter
+                .clone()
+                .unwrap()
+        };
+        let original = menu(&page).chip.expect("the active list filter");
+        for query in ["Quartz", "#sky"] {
+            let results = results_from(&handle, &page, query);
+            let text = rendered(&results);
+            for id in &ids {
+                assert!(
+                    text.contains(&format!("search/hit/{id}")),
+                    "{app} {query}: {text}"
+                );
+            }
+            let active = menu(&results);
+            assert!(
+                !active.filtering && active.chip.is_none() && active.filters.is_none(),
+                "{app}: {text}"
+            );
+            assert!(
+                text.contains("Searching without list filters") && text.contains("#filter/select"),
+                "{text}"
+            );
+            page = last(send(&handle, &results, tap("search/close")));
+            assert_eq!(menu(&page).chip.as_ref(), Some(&original));
+            let text = rendered(&page);
+            assert!(
+                text.contains(&ids[0]) && !text.contains(&ids[1]),
+                "{app}: {text}"
+            );
+        }
     }
 }

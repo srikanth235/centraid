@@ -33,7 +33,7 @@ fn edge(w: &World, from: &str, rel: &str, to: &str) {
 }
 
 fn note(w: &World, title: &str, body: &str) -> String {
-    w.ok("note.create", json!({ "title": title, "body": body }))["id"]
+    w.ok("note.add", json!({ "title": title, "body": body }))["id"]
         .as_str()
         .expect("an id")
         .to_owned()

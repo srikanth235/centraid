@@ -346,10 +346,21 @@ fn a_trashed_photo_stays_trashed_after_a_rescan_and_a_purged_one_is_never_added_
         f.count("SELECT COUNT(*) FROM entity WHERE kind = 'photo'", &[]),
         3
     );
+    assert_eq!(f.count("SELECT COUNT(*) FROM source", &[]), 1);
     assert_eq!(
-        f.count("SELECT COUNT(*) FROM source", &[]),
-        0,
-        "every link and tombstone is gone"
+        f.count(
+            "SELECT COUNT(*) FROM source WHERE external_id='p2' AND entity_id=?1",
+            &[&trashed]
+        ),
+        1
+    );
+    let returned = roll(&f, &[("p2", 'b')], true);
+    assert_eq!(returned["added"], 0);
+    assert_eq!(returned["restored"], 0);
+    assert!(f.trashed(&trashed));
+    assert_eq!(
+        f.count("SELECT COUNT(*) FROM entity WHERE kind='photo'", &[]),
+        3
     );
 }
 
@@ -445,4 +456,137 @@ fn a_changed_record_still_writes_its_source_and_a_returned_one_clears_gone() {
     f.pass(CONTACTS, origin, &read(&changed, &[]), true);
     let gone: Option<i64> = f.one("SELECT gone_at FROM source WHERE external_id = 'c1'", &[]);
     assert!(gone.is_none());
+}
+#[test]
+fn an_android_local_rename_preserves_the_same_person_and_their_edits() {
+    let f = Follow::new("contacts_local_edit");
+    let origin = contacts_origin("android:contacts", "phone-1");
+    let original = "lookup:0r2-432B4D3B37474131392B5B334F";
+    let changed = "lookup:0r2-432B4D3B37474131374D475533";
+    f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[(original, json!({"title":"Marigold Hayes","family":"Hayes"}))],
+        true,
+    );
+    let id = f.by_title("person", "Marigold Hayes");
+    f.ok("entity.retitle", json!({"id":id,"title":"M. Hayes"}));
+    let result = f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[(changed, json!({"title":"Marigold Grove","family":"Grove"}))],
+        true,
+    );
+    assert_eq!(result["added"], 0);
+    assert_eq!(f.by_title("person", "M. Hayes"), id);
+    assert_eq!(
+        f.one::<String>("SELECT family FROM person WHERE id=?1", &[&id]),
+        "Grove"
+    );
+    f.ok("entity.trash", json!({"id":id}));
+    f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[(original, json!({"title":"Marigold Hayes"}))],
+        true,
+    );
+    assert!(f.trashed(&id));
+    assert_eq!(
+        f.count("SELECT COUNT(*) FROM entity WHERE kind='person'", &[]),
+        2
+    );
+    let different = f.pass(
+        CONTACTS,
+        origin,
+        &[(
+            "lookup:0r21-432B4D3B37474131374D475533",
+            json!({"title":"Marigold Grove"}),
+        )],
+        true,
+    );
+    assert_eq!(different["added"], 1);
+}
+
+#[test]
+fn an_android_rename_keeps_the_only_current_mapping_after_an_earlier_name_was_trashed() {
+    let f = Follow::new("contacts_legacy_rename");
+    let origin = contacts_origin("android:contacts", "phone-1");
+    let earlier = ("lookup:0r12-AA", json!({"title":"Original"}));
+    let current = (
+        "lookup:0r12-BB",
+        json!({"title":"Renamed","family":"Hayes"}),
+    );
+    f.pass(CONTACTS, origin.clone(), &[earlier, current.clone()], true);
+    let stale = f.by_title("person", "Original");
+    let id = f.by_title("person", "Renamed");
+    f.pass(CONTACTS, origin.clone(), &[current], true);
+    assert!(f.trashed(&stale));
+    f.ok(
+        "entity.retitle",
+        json!({"id":id,"title":"My name for them"}),
+    );
+    for key in ["lookup:0r12-CC", "lookup:0r12-AA"] {
+        let answer = f.pass(
+            CONTACTS,
+            origin.clone(),
+            &[(key, json!({"title":"New name","family":"Grove"}))],
+            true,
+        );
+        assert_eq!(answer["added"], 0);
+        assert_eq!(answer["restored"], 0);
+        assert_eq!(f.by_title("person", "My name for them"), id);
+        assert!(f.trashed(&stale));
+        assert_eq!(
+            f.one::<String>("SELECT family FROM person WHERE id=?1", &[&id]),
+            "Grove"
+        );
+        assert_eq!(
+            f.count(
+                "SELECT count(*) FROM source WHERE entity_id=?1 AND gone_at IS NULL",
+                &[&id]
+            ),
+            1
+        );
+    }
+}
+
+#[test]
+fn an_ambiguous_android_row_is_never_assumed_to_be_a_rename() {
+    let f = Follow::new("contacts_ambiguous_local");
+    let origin = contacts_origin("android:contacts", "phone-1");
+    f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[
+            ("lookup:0r2-CA", json!({"title":"First"})),
+            ("lookup:0r9-AB.0r8-DE", json!({"title":"Together"})),
+        ],
+        true,
+    );
+    let changed = f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[
+            ("lookup:0r2-FE", json!({"title":"Another"})),
+            ("lookup:0r2-AF", json!({"title":"Different"})),
+            ("lookup:0r9-CD", json!({"title":"Just one"})),
+        ],
+        false,
+    );
+    assert_eq!(changed["added"], 3);
+    // A unique incoming row still has more than one candidate in the vault.
+    let one = f.pass(
+        CONTACTS,
+        origin,
+        &[("lookup:0r2-AB", json!({"title":"Unrelated"}))],
+        false,
+    );
+    assert_eq!(one["added"], 1);
+    let other_phone = f.pass(
+        CONTACTS,
+        contacts_origin("android:contacts", "phone-2"),
+        &[("lookup:0r9-FF", json!({"title":"Other phone"}))],
+        false,
+    );
+    assert_eq!(other_phone["added"], 1);
 }

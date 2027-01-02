@@ -15,6 +15,7 @@ use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use super::text_editor;
+use super::writing::{self, Did, Writing};
 use crate::kit::rich_text;
 use crate::strings::{Locale, docs as words, fill, home as home_words, shared};
 
@@ -26,6 +27,8 @@ pub const ADD_SHEET: &str = "docs/add";
 pub const NEW_FOLDER: &str = "docs/folders/new";
 pub const NEW_TEXT: &str = "docs/new-text";
 pub const TRASH: &str = "docs/trash";
+/// What the editor's own sheets are opened under.
+const ASKS: &str = "docs/ask/";
 
 const EN: Locale = Locale::En;
 const MAX_NAME_CHARS: usize = 200;
@@ -124,7 +127,7 @@ fn modified_label(id: &str) -> String {
     }
 }
 
-fn kind_icon(kind: super::doc_kind::Kind) -> &'static str {
+pub(super) fn kind_icon(kind: super::doc_kind::Kind) -> &'static str {
     use super::doc_kind::Kind;
     match kind {
         Kind::Image => "Image",
@@ -193,20 +196,32 @@ fn breadcrumb<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     })
 }
 
-fn docs_in(b: &mut Build<'_>, folder: &str) -> u64 {
-    b.run(
-        &entity_reads::HELD_COUNTS,
-        &Args::new().text("home", folder),
+pub(super) fn folder_hint(door: &dyn Door) -> String {
+    if door.platform() == "android" {
+        words::connect_folder_android(EN)
+    } else {
+        words::connect_folder_ios(EN)
+    }
+}
+
+pub(super) fn connected_folders_row(b: &mut Build<'_>) -> wire::RoomBlock {
+    let count = b
+        .run(&reads::FOLLOWED_FOLDERS_COUNT, &Args::new())
+        .ok()
+        .and_then(|answer| answer.rows.first().copied())
+        .map_or_else(
+            || shared::read_failed(EN),
+            |n| words::folders_count(EN, n.unsigned_abs()),
+        );
+    blocks::row(
+        &mut b.sel,
+        "apps/folders",
+        &words::followed_title(EN),
+        Handler::Open(FOLLOWED.to_owned()),
     )
-    .map(|answer| {
-        answer
-            .rows
-            .iter()
-            .filter(|held| held.kind == "document")
-            .map(|held| held.count.max(0) as u64)
-            .sum()
-    })
-    .unwrap_or(0)
+    .meta(&count)
+    .chevron()
+    .into_block()
 }
 
 fn docs_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
@@ -239,7 +254,7 @@ fn docs_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         super::more::row(
             sel,
             "more/followed",
-            &words::more_followed(EN),
+            &words::followed_title(EN),
             &words::more_followed_meta(EN),
             "Folder",
             Handler::Open(FOLLOWED.to_owned()),
@@ -285,14 +300,44 @@ fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
 }
 
 pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
-    match stored(e, id) {
-        Ok(doc) => super::export::share(
-            &doc.title,
-            "document",
-            doc.body_text.as_deref(),
-            &words::shared(EN),
-        ),
-        Err(why) => Outcome::refuse(&why),
+    let doc = match stored(e, id) {
+        Ok(doc) => doc,
+        Err(why) => return Outcome::refuse(&why),
+    };
+    let Some(path) = super::attachments::original_path(e.door, document_ref(id, doc.blob)) else {
+        return Outcome::refuse(&shared::original_unavailable(EN));
+    };
+    let source = doc
+        .original_name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(&doc.title);
+    let mut name = centraid_vault::commands::note_portable::file_name(source);
+    if std::path::Path::new(&name).extension().is_none()
+        && let Some(ext) = super::doc_kind::extension_for(&doc.media_type)
+    {
+        name = centraid_vault::commands::note_portable::file_name(&format!("{name}.{ext}"));
+    }
+    super::export::share_items(
+        vec![wire::ShellShareItem {
+            name,
+            media_type: doc.media_type,
+            path,
+            ..Default::default()
+        }],
+        &doc.title,
+        &words::shared(EN),
+        &[],
+        false,
+    )
+}
+
+fn document_ref(id: &str, content_id: String) -> wire::ContentRef {
+    wire::ContentRef {
+        content_id,
+        owner_type: "document".to_owned(),
+        owner_id: id.to_owned(),
+        ..Default::default()
     }
 }
 
@@ -315,18 +360,10 @@ fn stored(e: &Event<'_>, id: &str) -> Result<reads::DocDetail, String> {
         .ok_or_else(|| words::not_found(EN))
 }
 
-const PREVIEWED: &str = "previewed";
-
-fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
+pub(super) fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
     let located = door.call(&wire::Request {
         kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
-            refs: vec![wire::ContentRef {
-                content_id: blob.to_owned(),
-                owner_type: "document".to_owned(),
-                owner_id: id.to_owned(),
-                picture: false,
-                tile: false,
-            }],
+            refs: vec![document_ref(id, blob.to_owned())],
         })),
     });
     matches!(
@@ -336,67 +373,61 @@ fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
     )
 }
 
-/// The document itself in the phone's own viewer, from the path the vault keeps its bytes at.
-fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
-    let Ok(reader) = e.door.reader() else {
-        return Outcome::refuse(&shared::read_failed(EN));
+pub(super) fn preview_doc(e: &Event<'_>, id: &str, play_on_open: bool) -> Outcome {
+    let doc = match stored(e, id) {
+        Ok(doc) => doc,
+        Err(why) => return Outcome::refuse(&why),
     };
-    let Some(doc) = reader
-        .run(&reads::BY_ID, &Args::new().text("id", id))
-        .ok()
-        .and_then(|answer| answer.rows.into_iter().next())
-    else {
-        return Outcome::refuse(&words::not_found(EN));
-    };
-    let located = e.door.call(&wire::Request {
-        kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
-            refs: vec![wire::ContentRef {
-                content_id: doc.blob.clone(),
-                owner_type: "document".to_owned(),
-                owner_id: id.to_owned(),
-                picture: false,
-                tile: false,
-            }],
-        })),
-    });
-    let path = match located.map(|response| response.kind) {
-        Ok(Some(wire::response::Kind::ContentUrls(urls))) => urls
-            .urls
-            .into_iter()
-            .next()
-            .filter(|url| url.source == wire::ContentSource::Store as i32)
-            .and_then(|url| url.path)
-            .filter(|path| !path.is_empty()),
-        _ => None,
-    };
-    let Some(path) = path else {
-        return Outcome::refuse(&shared::original_unavailable(EN));
-    };
-    Outcome::effect(
-        PREVIEWED,
-        wire::shell_effect::Kind::PreviewFile(wire::ShellPreviewFile {
-            path,
-            name: doc.title,
-            media_type: doc.media_type,
-        }),
+    let details = || Outcome::push(&format!("docs/doc/{id}"));
+    if play_on_open && !super::attachments::opens_directly(&doc.media_type, &doc.title) {
+        return details();
+    }
+    super::attachments::preview_file(
+        e,
+        document_ref(id, doc.blob),
+        doc.title,
+        doc.media_type,
+        play_on_open,
     )
+    .unwrap_or_else(|| {
+        if play_on_open {
+            details()
+        } else {
+            Outcome::refuse(&shared::preview_unavailable(EN))
+        }
+    })
+}
+
+fn doc_tap(doc: &reads::DocRow, selecting: bool) -> Handler {
+    if selecting {
+        Handler::Pick(doc.id.clone())
+    } else if super::attachments::opens_directly(&doc.media_type, &doc.title) {
+        super::attachments::play_document(&doc.id)
+    } else {
+        Handler::Open(format!("docs/doc/{}", doc.id))
+    }
 }
 
 fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomMenu {
     let id = &doc.id;
-    let edit = is_text(&doc.media_type).then(|| Handler::Open(format!("docs/doc/{id}/edit")));
-    doc_menu(
-        sel,
-        &format!("{prefix}/{id}/menu"),
-        id,
-        doc.starred,
-        false,
-        edit,
-    )
-    .share()
-    .select(id)
-    .trash(item_menu::to_trash(id, false))
-    .build()
+    let edit = doc
+        .can_edit_text()
+        .then(|| Handler::Open(format!("docs/doc/{id}/edit")));
+    let at = format!("{prefix}/{id}/menu");
+    let pdf = super::pdf::is_pdf(&doc.media_type).then(|| super::pdf::edit_menu(sel, &at, id));
+    let mut menu = doc_menu(sel, &at, id, doc.starred, false, edit).own_items(pdf);
+    if super::attachments::opens_directly(&doc.media_type, &doc.title) {
+        menu = menu.own(
+            "details",
+            &shared::kit_details(EN),
+            "Info",
+            Handler::Open(format!("docs/doc/{id}")),
+        );
+    }
+    menu.share()
+        .select(id)
+        .trash(item_menu::to_trash(id, false))
+        .build()
 }
 
 fn name_of(title: &str) -> &str {
@@ -423,11 +454,7 @@ fn build_doc_row(
 ) -> wire::RoomBlock {
     let prefix = "doc";
     let id = &doc.id;
-    let tap = if selecting {
-        Handler::Pick(id.clone())
-    } else {
-        Handler::Open(format!("docs/doc/{id}"))
-    };
+    let tap = doc_tap(doc, selecting);
     let mut row =
         doc_look(door, sel, &format!("{prefix}/{id}"), doc, style, tap).selected(selected);
     if !selecting {
@@ -449,6 +476,19 @@ pub(super) fn library_look(
     doc: &reads::DocRow,
     tap: Handler,
 ) -> blocks::Row {
+    if matches!(tap, Handler::OpenSearchResult(_))
+        && super::attachments::opens_directly(&doc.media_type, &doc.title)
+    {
+        let row = doc_look(
+            door,
+            sel,
+            key,
+            doc,
+            RowStyle::Library,
+            super::attachments::play_document(&doc.id),
+        );
+        return row.menu(doc_row_menu(sel, "doc", doc));
+    }
     doc_look(door, sel, key, doc, RowStyle::Library, tap)
 }
 
@@ -493,11 +533,7 @@ fn build_doc_card(
 ) -> wire::RoomDocCard {
     let prefix = "doc";
     let id = &doc.id;
-    let tap = if selecting {
-        Handler::Pick(id.clone())
-    } else {
-        Handler::Open(format!("docs/doc/{id}"))
-    };
+    let tap = doc_tap(doc, selecting);
     let badge = badge(&doc.media_type, &doc.title);
     let day = super::said::day(EN, door, &doc.at);
     let meta = match said_size(doc.size) {
@@ -595,7 +631,11 @@ fn preview_mark(doc: &reads::DocRow, fallback: &str) -> wire::RoomMark {
     }
 }
 
-fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
+fn selection_actions(
+    sel: &mut Sel,
+    ids: &[String],
+    docs: &[reads::DocRow],
+) -> Vec<wire::RoomMenuItem> {
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
@@ -623,6 +663,21 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
     ];
     if let Some(move_to) = super::organize::move_item(sel, "selection/move", "document", ids) {
         actions.insert(1, move_to);
+    }
+    let gives_pages = |id: &String| {
+        docs.iter()
+            .any(|doc| doc.id == *id && super::pdf::gives_pages(&doc.media_type))
+    };
+    if super::pdf::combines(ids.len()) && ids.iter().all(gives_pages) {
+        actions.push(blocks::iconed_item(
+            blocks::menu_item(
+                sel,
+                "selection/combine",
+                &crate::strings::pdf::combine(EN),
+                super::selecting::page(ids, super::pdf::combine_route),
+            ),
+            "Layers",
+        ));
     }
     actions
 }
@@ -822,35 +877,35 @@ impl RoomScreen for DocsList {
             .all(&centraid_domain::apps::notes::TAGS, &Args::new())
             .map(|tags| tags.into_iter().map(|tag| (tag.id, tag.title)).collect())
             .unwrap_or_default();
-        let mut filters = Filters::of(b.ui, b.door.now_ms());
-        filters.label = self
-            .labels
-            .iter()
-            .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")))
-            .map(|(id, _)| id.clone())
-            .unwrap_or_default();
-        let answer = match b.pages(
-            self.sort.read(),
-            &filters.args(),
-            self.loaded,
-            LastPage::Trim,
-        ) {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::AppPlace, DOCS)
-                    .title(&words::title(EN))
-                    .band(docs_band(b, DOCS))
-                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
+        let (rows, more) = if term.is_empty() {
+            let mut filters = Filters::of(b.ui, b.door.now_ms());
+            filters.label = self
+                .labels
+                .iter()
+                .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")))
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default();
+            match b.selectable(self.sort.read(), &filters.args(), self.loaded, |row| {
+                (&row.id, row.starred)
+            }) {
+                Ok(answer) => (answer.rows, answer.next.is_some()),
+                Err(err) => {
+                    return room(wire::RoomKind::AppPlace, DOCS)
+                        .title(&words::title(EN))
+                        .band(docs_band(b, DOCS))
+                        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
             }
+        } else {
+            (Vec::new(), false)
         };
         let total = b
             .run(&reads::LIBRARY_COUNT, &Args::new())
             .ok()
             .and_then(|answer| answer.rows.first().copied())
             .unwrap_or(0);
-        let rows = answer.rows;
 
         if !term.is_empty()
             && let Err(sentence) = search_view::load(b.ui, b.door, &["document", "folder"], &term)
@@ -866,9 +921,9 @@ impl RoomScreen for DocsList {
         let ids: Vec<String> = if term.is_empty() {
             rows.iter().map(|r| r.id.clone()).collect()
         } else {
-            b.ui.search_hits().iter().map(|r| r.id.clone()).collect()
+            search_view::selectable_ids(b.ui)
         };
-        b.ui.list(ids);
+        b.list(ids);
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
@@ -918,13 +973,13 @@ impl RoomScreen for DocsList {
                 vec![blocks::doc_cards(cards)]
             };
             let mut sec = blocks::section(&mut b.sel, "section/documents", "").blocks(documents);
-            if answer.next.is_some() {
+            if more {
                 sec = sec.next_page(&mut b.sel, "section/documents/more");
             }
             content.push(sec.into_block());
         }
 
-        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_actions = selection_actions(&mut b.sel, &picked, &rows);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = docs_band(b, DOCS);
         let place = room(wire::RoomKind::AppPlace, DOCS)
@@ -1002,7 +1057,9 @@ impl RoomScreen for StarredList {
         if let Some(found) = search_results(b, STARRED) {
             return found;
         }
-        let answer = match b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim) {
+        let answer = match b.selectable(&reads::STARRED, &Args::new(), self.loaded, |row| {
+            (&row.id, row.starred)
+        }) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, STARRED)
@@ -1013,7 +1070,7 @@ impl RoomScreen for StarredList {
                     .build();
             }
         };
-        b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        b.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         let total = b
             .run(&reads::STARRED_COUNT, &Args::new())
             .ok()
@@ -1042,7 +1099,7 @@ impl RoomScreen for StarredList {
             }
             vec![sec.into_block()]
         };
-        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_actions = selection_actions(&mut b.sel, &picked, &answer.rows);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = docs_band(b, STARRED);
         let place = room(wire::RoomKind::AppPlace, STARRED)
@@ -1069,23 +1126,26 @@ impl RoomScreen for StarredList {
 }
 
 struct AddDocSheet {
-    folder_id: Option<String>,
+    parent_id: Option<String>,
 }
 
 impl RoomScreen for AddDocSheet {
     fn key(&self) -> String {
-        match &self.folder_id {
+        match &self.parent_id {
             Some(id) => format!("docs/add/in/{id}"),
             None => ADD_SHEET.to_owned(),
         }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let text_route = match &self.folder_id {
+        let text_route = match &self.parent_id {
             Some(id) => format!("docs/new-text/in/{id}"),
             None => NEW_TEXT.to_owned(),
         };
         let camera = b.door.has_camera();
+        b.watch(&[super::follow::WATCH]);
+        let can_connect = super::follow::status(b.door, "files")
+            .is_none_or(|status| super::follow::blocked(&status).is_none());
         let mut item = |id: &str, label: String, icon: &str, handler: Handler| {
             blocks::iconed_item(blocks::menu_item(&mut b.sel, id, &label, handler), icon)
         };
@@ -1098,13 +1158,23 @@ impl RoomScreen for AddDocSheet {
                 Handler::Tag("scan".to_owned()),
             ));
         }
+        items.push(item(
+            "add/file",
+            words::add_choose_file(EN),
+            "FileText",
+            Handler::Tag("file".to_owned()),
+        ));
+        if can_connect {
+            let mut connect = item(
+                "add/connect-folder",
+                words::add_connect_folder(EN),
+                "Refresh",
+                Handler::Tag("connect-folder".to_owned()),
+            );
+            connect.secondary = folder_hint(b.door);
+            items.push(connect);
+        }
         items.extend([
-            item(
-                "add/file",
-                words::add_choose_file(EN),
-                "FileText",
-                Handler::Tag("file".to_owned()),
-            ),
             item(
                 "add/text",
                 words::add_text_doc(EN),
@@ -1141,9 +1211,11 @@ impl RoomScreen for AddDocSheet {
             return outcome;
         }
         match tag {
-            "scan" => super::attachments::ask("scan", self.folder_id.as_deref().unwrap_or("")),
-            "file" => super::attachments::ask("file", self.folder_id.as_deref().unwrap_or("")),
-            "folder" => Outcome::swap(&match &self.folder_id {
+            "scan" => super::attachments::ask("scan", self.parent_id.as_deref().unwrap_or("")),
+            "file" => super::attachments::ask("file", self.parent_id.as_deref().unwrap_or("")),
+            "connect-folder" => super::follow::ask(e.door, wire::FollowVerb::Enrol, "files")
+                .map_or_else(|refused| Outcome::refuse(&refused.0), |()| Outcome::pop()),
+            "folder" => Outcome::swap(&match &self.parent_id {
                 Some(id) => format!("docs/folders/new/in/{id}"),
                 None => NEW_FOLDER.to_owned(),
             }),
@@ -1152,34 +1224,65 @@ impl RoomScreen for AddDocSheet {
     }
 }
 
-fn folder_menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
-    ItemMenu::new(sel, at, id)
-        .moves()
-        .own(
-            "rename",
-            &crate::strings::naming::rename(EN),
-            "Pencil",
-            Handler::Open(super::naming::rename_route(id)),
+fn folder_summary(b: &mut Build<'_>, id: &str) -> (String, bool) {
+    let Some(summary) = b
+        .run(&reads::FOLDER_SUMMARY, &Args::new().text("folder", id))
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+    else {
+        return (shared::read_failed(EN), false);
+    };
+    let count = words::docs_here(EN, summary.documents.unsigned_abs());
+    if summary.connected {
+        (
+            fill(
+                &words::folder_subtitle(EN),
+                &[
+                    ("path", &crate::strings::follow::connected(EN)),
+                    ("count", &count),
+                ],
+            ),
+            true,
         )
-        .trash(super::trash::move_question("docs", id))
+    } else {
+        (count, false)
+    }
 }
 
-fn folder_row(b: &mut Build<'_>, folder: &reads::FolderRow, with_menu: bool) -> wire::RoomBlock {
-    let id = folder.id.clone();
-    let count = words::docs_count(EN, docs_in(b, &id));
-    let mut row = blocks::row(
+fn folder_menu(sel: &mut Sel, at: &str, id: &str, connected: bool) -> wire::RoomMenu {
+    let mut menu = ItemMenu::new(sel, at, id).moves();
+    if connected {
+        menu = menu.own(
+            "connected",
+            &words::followed_title(EN),
+            "Refresh",
+            Handler::Open(FOLLOWED.to_owned()),
+        );
+    }
+    menu.own(
+        "rename",
+        &crate::strings::naming::rename(EN),
+        "Pencil",
+        Handler::Open(super::naming::rename_route(id)),
+    )
+    .trash(super::trash::move_question("docs", id))
+    .build()
+}
+
+fn folder_row(b: &mut Build<'_>, folder: &reads::FolderRow) -> wire::RoomBlock {
+    let id = &folder.id;
+    let (caption, connected) = folder_summary(b, id);
+    let menu = folder_menu(&mut b.sel, &format!("folder/{id}/menu"), id, connected);
+    blocks::row(
         &mut b.sel,
         &format!("folder/{id}"),
         &folder.title,
         Handler::Open(format!("docs/folder/{id}")),
     )
-    .meta(&count)
-    .mark(blocks::glyph_mark("Folder", "docs"));
-    if with_menu {
-        let menu = folder_menu(&mut b.sel, &format!("folder/{id}/menu"), &id).build();
-        row = row.menu(menu);
-    }
-    row.into_block()
+    .meta(&caption)
+    .mark(blocks::glyph_mark("Folder", "docs"))
+    .menu(menu)
+    .into_block()
 }
 
 struct FoldersList {
@@ -1221,7 +1324,9 @@ impl RoomScreen for FoldersList {
                     .build();
             }
         };
-        let loose = match b.pages(&reads::TOP_LEVEL, &Args::new(), self.loaded, LastPage::Trim) {
+        let loose = match b.selectable(&reads::TOP_LEVEL, &Args::new(), self.loaded, |row| {
+            (&row.id, row.starred)
+        }) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, FOLDERS)
@@ -1232,7 +1337,7 @@ impl RoomScreen for FoldersList {
                     .build();
             }
         };
-        b.ui.list(loose.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        b.list(loose.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let mut content = Vec::new();
@@ -1251,11 +1356,7 @@ impl RoomScreen for FoldersList {
             ));
         } else {
             if !folders.rows.is_empty() {
-                let rows: Vec<_> = folders
-                    .rows
-                    .iter()
-                    .map(|f| folder_row(b, f, true))
-                    .collect();
+                let rows: Vec<_> = folders.rows.iter().map(|f| folder_row(b, f)).collect();
                 let mut sec =
                     blocks::section(&mut b.sel, "section/folders", &words::section_folders(EN))
                         .blocks(rows);
@@ -1285,7 +1386,7 @@ impl RoomScreen for FoldersList {
                 content.push(sec.into_block());
             }
         }
-        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_actions = selection_actions(&mut b.sel, &picked, &loose.rows);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = docs_band(b, FOLDERS);
         let place = room(wire::RoomKind::AppPlace, FOLDERS)
@@ -1375,7 +1476,9 @@ impl RoomScreen for FolderDetail {
                 LastPage::Keep,
             )
             .and_then(|folders| {
-                let docs = b.pages(&reads::IN_FOLDER, &home, self.loaded, LastPage::Trim)?;
+                let docs = b.selectable(&reads::IN_FOLDER, &home, self.loaded, |row| {
+                    (&row.id, row.starred)
+                })?;
                 Ok((folders, docs))
             });
         let (subfolders, docs) = match read {
@@ -1389,7 +1492,7 @@ impl RoomScreen for FolderDetail {
             }
         };
 
-        b.ui.list(docs.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        b.list(docs.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let add_in_folder = format!("docs/add/in/{}", self.id);
@@ -1408,11 +1511,7 @@ impl RoomScreen for FolderDetail {
                 Some(add),
             ));
         } else {
-            let mut rows: Vec<_> = subfolders
-                .rows
-                .iter()
-                .map(|f| folder_row(b, f, true))
-                .collect();
+            let mut rows: Vec<_> = subfolders.rows.iter().map(|f| folder_row(b, f)).collect();
             let card = if subfolders.next.is_some() {
                 blocks::section(&mut b.sel, "section/folders", "")
                     .blocks(rows)
@@ -1432,11 +1531,10 @@ impl RoomScreen for FolderDetail {
             content.push(card.into_block());
         }
 
-        let caption = if subfolders.rows.is_empty() && docs.rows.is_empty() {
-            String::new()
-        } else {
-            words::docs_count(EN, docs_in(b, &self.id))
-        };
+        let (mut caption, connected) = folder_summary(b, &self.id);
+        if !connected && subfolders.rows.is_empty() && docs.rows.is_empty() {
+            caption.clear();
+        }
         let nested = path.len() > 1;
         let crumbs = if nested {
             self.crumbs(&mut b.sel, &path)
@@ -1456,14 +1554,14 @@ impl RoomScreen for FolderDetail {
         } else {
             caption.clone()
         };
-        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_actions = selection_actions(&mut b.sel, &picked, &docs.rows);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
             .subtitle(&subtitle)
             .crumbs(crumbs, &caption)
             .back(&mut b.sel, &parent);
-        let menu = folder_menu(&mut b.sel, "header/menu", &self.id).build();
+        let menu = folder_menu(&mut b.sel, "header/menu", &self.id, connected);
         let page = page.menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu);
         add_key(page, &mut b.sel, add_in_folder)
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
@@ -1496,13 +1594,16 @@ pub fn registry() -> Registry {
         })
         .exact(STARRED, || Box::new(StarredList { loaded: 50 }))
         .exact(FOLLOWED, || Box::new(FollowedFoldersPage { loaded: 50 }))
-        .exact(ADD_SHEET, || Box::new(AddDocSheet { folder_id: None }))
+        .exact(ADD_SHEET, || Box::new(AddDocSheet { parent_id: None }))
         .exact(NEW_FOLDER, || Box::new(NewFolderForm::new(None)))
         .exact(NEW_TEXT, || Box::new(TextDocForm::new_doc(None)))
         .with(Box::new(|key| {
+            if let Some(rest) = key.strip_prefix(ASKS) {
+                return writing::sheet(ASKS, rest);
+            }
             if let Some(id) = key.strip_prefix("docs/add/in/") {
                 return Some(Box::new(AddDocSheet {
-                    folder_id: Some(id.to_owned()),
+                    parent_id: Some(id.to_owned()),
                 }));
             }
             if let Some(id) = key.strip_prefix("docs/folders/new/in/") {
@@ -1665,9 +1766,9 @@ impl RoomScreen for NewFolderForm {
             let id = mint_uuid_v7(e.door.now_ms());
             let mut input = json!({ "id": id, "kind": "folder", "title": name });
             if let Some(parent) = &self.parent_id {
-                input["parent"] = json!(parent);
+                input["parent_id"] = json!(parent);
             }
-            match e.door.act(&Act::new("container.create", input)) {
+            match e.door.act(&Act::new("container.add", input)) {
                 Ok(done) => {
                     if let Some(key) = draft_key(e.door, "folder") {
                         let _ = e.door.device_delete(&key);
@@ -1686,7 +1787,7 @@ impl RoomScreen for NewFolderForm {
 /// A new text document: a name and words, kept as a draft until Save. An existing one is edited
 /// in place on its page ([`DocDetail`]).
 struct TextDocForm {
-    folder_id: Option<String>,
+    parent_id: Option<String>,
     initialized: bool,
     error: Option<String>,
     dirty: bool,
@@ -1694,9 +1795,9 @@ struct TextDocForm {
 }
 
 impl TextDocForm {
-    fn new_doc(folder_id: Option<String>) -> Self {
+    fn new_doc(parent_id: Option<String>) -> Self {
         Self {
-            folder_id,
+            parent_id,
             initialized: false,
             error: None,
             dirty: false,
@@ -1707,7 +1808,7 @@ impl TextDocForm {
 
 impl RoomScreen for TextDocForm {
     fn key(&self) -> String {
-        match &self.folder_id {
+        match &self.parent_id {
             Some(folder) => format!("docs/new-text/in/{folder}"),
             None => NEW_TEXT.to_owned(),
         }
@@ -1823,10 +1924,10 @@ impl RoomScreen for TextDocForm {
                 "media_type": "text/plain",
                 "mentions": e.ui.fields.pins("body"),
             });
-            if let Some(folder) = &self.folder_id {
-                input["folder_id"] = json!(folder);
+            if let Some(folder) = &self.parent_id {
+                input["parent_id"] = json!(folder);
             }
-            return match e.door.act(&Act::new("document.create_text", input)) {
+            return match e.door.act(&Act::new("document.add", input)) {
                 Ok(done) => {
                     if let Some(key) = draft_key(e.door, "document") {
                         let _ = e.door.device_delete(&key);
@@ -1850,16 +1951,32 @@ struct DocDetail {
     only_editing: bool,
 }
 
+struct DocTaps {
+    editable: bool,
+}
+
+impl rich_text::Taps for DocTaps {
+    fn link(&mut self, _: &mut Sel, _: &str) -> rich_text::LinkTarget {
+        rich_text::LinkTarget::still(wire::RoomRichSpanKind::Link)
+    }
+
+    fn check(&mut self, sel: &mut Sel, line: usize) -> String {
+        if !self.editable {
+            return String::new();
+        }
+        sel.on(
+            format!("check/{line}"),
+            Handler::Tag(format!("check:{line}")),
+        )
+    }
+}
+
 /// The words of a text document while they are being edited on its page.
 struct TextEdit {
-    body: String,
-    accepted_seq: u64,
+    writing: Writing,
     expected_rev: Option<i64>,
     autosave_phase: wire::RoomAutosavePhase,
-    trigger: Option<(String, String)>,
-    pins: Vec<(String, String)>,
     asking: bool,
-    caret: Option<u32>,
 }
 
 /// A document whose text is Markdown, read as such; any other text is drawn as written.
@@ -1951,7 +2068,7 @@ impl DocDetail {
             .ok()
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
         let flipped = doc.as_ref().and_then(|doc| {
-            let body = doc.body_text.as_deref()?;
+            let body = doc.editable_body()?;
             rich_text::toggle(body, line.parse().ok()?)
         });
         let (Some(doc), Some(rev), Some(body)) = (doc, rev, flipped) else {
@@ -1990,33 +2107,33 @@ impl DocDetail {
             )
             .ok()
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
-        let Some(doc) = doc.filter(|doc| is_text(&doc.media_type)) else {
+        let Some(doc) = doc.filter(|doc| doc.editable_body().is_some()) else {
             return Outcome::refuse(&words::not_found(EN));
         };
-        let body = doc.body_text.unwrap_or_default();
+        let body = doc.search_text.unwrap_or_default();
+        let markdown = is_markdown(&doc.media_type, &doc.title);
         let caret = tapped.map(|tap| {
-            if is_markdown(&doc.media_type, &doc.title) {
+            if markdown {
                 rich_text::place(&body, tap.line, tap.within)
             } else {
                 tap.within
-                    .min(u32::try_from(body.encode_utf16().count()).unwrap_or(u32::MAX))
             }
         });
+        let mut writing = Writing::new(String::new(), body, !markdown);
+        if let Some(caret) = caret {
+            writing.place_at(caret);
+        }
         self.editing = Some(TextEdit {
-            caret,
-            body,
-            accepted_seq: 0,
+            writing,
             expected_rev: rev,
             autosave_phase: wire::RoomAutosavePhase::Clean,
-            trigger: None,
-            pins: Vec::new(),
             asking: false,
         });
         Outcome::default()
     }
 
     /// Save what the editor holds, as one more autosave of this visit.
-    fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
+    fn autosave(&mut self, door: &dyn Door) -> Outcome {
         let Some(edit) = self.editing.as_mut() else {
             return Outcome::default();
         };
@@ -2025,17 +2142,18 @@ impl DocDetail {
             return Outcome::refuse(&shared::read_failed(EN));
         };
         let pins: Vec<serde_json::Value> = edit
+            .writing
             .pins
             .iter()
             .map(|(title, id)| json!({ "title": title, "id": id }))
             .collect();
         let input = json!({
             "id": self.id,
-            "body_text": edit.body,
+            "body_text": edit.writing.body(),
             "expected_rev": expected_rev,
             "mentions": pins,
         });
-        match e.door.act(&Act::new("document.edit", input).quiet()) {
+        match door.act(&Act::new("document.edit", input).quiet()) {
             Ok(done) => {
                 if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64()) {
                     edit.expected_rev = Some(rev);
@@ -2056,37 +2174,37 @@ impl DocDetail {
         if tag == "editor" {
             return Some(match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edited)) => {
-                    edit.accepted_seq = edited.seq;
-                    if edited.body == edit.body {
+                    if edit.writing.accept_edit(edited.seq)
+                        && edit.writing.typed("", &edited.body, edited.caret)
+                    {
+                        self.autosave(e.door)
+                    } else {
+                        Outcome::default()
+                    }
+                }
+                Input::Canvas(wire::room_canvas_event::Kind::NoteFormat(asked)) => {
+                    if !edit.writing.accept_edit(asked.seq) {
                         return Some(Outcome::default());
                     }
-                    edit.body = edited.body.clone();
-                    edit.trigger = None;
-                    self.autosave(e)
+                    match edit.writing.format(asked, ASKS) {
+                        Did::Nothing | Did::Photo => Outcome::default(),
+                        Did::Ask(route) => Outcome::push(&route),
+                        Did::Changed | Did::Removed(_) => self.autosave(e.door),
+                    }
                 }
-                Input::Canvas(wire::room_canvas_event::Kind::NoteTrigger(trig)) => {
-                    edit.trigger = (!trig.trigger.is_empty())
-                        .then(|| (trig.trigger.clone(), trig.query.clone()));
+                Input::Canvas(wire::room_canvas_event::Kind::NoteTrigger(typed)) => {
+                    edit.writing.trigger(typed);
                     Outcome::default()
                 }
                 _ => Outcome::default(),
             });
         }
         let picked = tag.strip_prefix("suggest:")?;
-        let Some((id, title)) = picked.split_once(':') else {
-            return Some(Outcome::refuse(&shared::read_failed(EN)));
-        };
-        let Some((trigger, query)) = edit.trigger.take() else {
-            return Some(Outcome::refuse(&shared::read_failed(EN)));
-        };
-        let needle = format!("{trigger}{query}");
-        let Some(start) = edit.body.rfind(&needle) else {
-            return Some(Outcome::refuse(&shared::read_failed(EN)));
-        };
-        edit.body
-            .replace_range(start..start + needle.len(), &format!("[[{title}]]"));
-        edit.pins.push((title.to_owned(), id.to_owned()));
-        Some(self.autosave(e))
+        Some(if edit.writing.pick_item(picked) {
+            self.autosave(e.door)
+        } else {
+            Outcome::refuse(&shared::read_failed(EN))
+        })
     }
 
     /// The page while its words are being edited: the editor alone, under the text editors' bar.
@@ -2100,43 +2218,32 @@ impl DocDetail {
         if self.editing.as_ref()?.asking {
             return Some(text_editor::ask_before_dropping(b, &key));
         }
-        let (body, accepted_seq, phase, trigger, caret) = {
-            let edit = self.editing.as_ref()?;
-            (
-                edit.body.clone(),
-                edit.accepted_seq,
-                edit.autosave_phase,
-                edit.trigger.clone(),
-                edit.caret,
-            )
-        };
-        let suggest = trigger.map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
+        let edit = self.editing.as_ref()?;
+        let phase = edit.autosave_phase;
+        let suggest = edit
+            .writing
+            .trigger
+            .clone()
+            .map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
-        let toolbar = blocks::editor_toolbar(&mut b.sel);
+        let (_, parts) = edit.writing.drawn(&mut b.sel, &mut rich_text::Still);
+        let (caret, caret_end) = edit.writing.selection();
+        let [undo, redo] = edit.writing.turns(&mut b.sel);
         let editor = blocks::note_editor(wire::RoomNoteEditor {
-            toolbar,
+            keys: writing::keys(&mut b.sel, false),
+            undo,
+            redo,
+            parts,
             selector_id: editor_sel,
-            title: String::new(),
-            body,
-            rev: 0,
-            accepted_seq,
-            read_only: false,
+            body: edit.writing.body().to_owned(),
+            accepted_seq: edit.writing.accepted_seq,
             focused: true,
             autosave: Some(text_editor::saved(phase, &shared::autosave_not_saved(EN))),
             suggest,
-            assets: Vec::new(),
-            rich: Vec::new(),
             body_only: true,
-            chips: Vec::new(),
-            starred: false,
-            byline: String::new(),
-            missing_label: String::new(),
-            missing_action: None,
-            missing_start: 0,
-            missing_end: 0,
-            tags: None,
             caret,
-            details: Vec::new(),
+            caret_end,
+            ..Default::default()
         });
         Some(
             text_editor::bar(
@@ -2193,7 +2300,7 @@ fn doc_menu<'a>(
             item_menu::download(id),
         );
     }
-    menu.history(&format!("docs/doc/{id}"))
+    menu.widget().history(&format!("docs/doc/{id}"))
 }
 
 impl RoomScreen for DocDetail {
@@ -2251,7 +2358,7 @@ impl RoomScreen for DocDetail {
 
         let mut content = Vec::new();
         let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
-        let missing = doc.body_text.as_deref().unwrap_or_default().is_empty()
+        let missing = doc.search_text.as_deref().unwrap_or_default().is_empty()
             && not_on_this_phone(b.door, &self.id, &doc.blob);
         if missing {
             content.push(blocks::placeholder_card(&words::missing(EN)));
@@ -2264,48 +2371,46 @@ impl RoomScreen for DocDetail {
                 media_type: doc.media_type.clone(),
                 text: String::new(),
             };
-            let preview = whole_page(&mut b.sel, thumb, kind);
+            let mut preview = whole_page(&mut b.sel, thumb, kind);
+            if kind == super::doc_kind::Kind::Pdf {
+                preview.open_label = words::open_pdf(EN);
+                if let Some(thumb) = preview.thumb.as_mut() {
+                    "application/pdf".clone_into(&mut thumb.media_type);
+                }
+            }
             content.push(blocks::media_block(preview));
         } else if !doc.media_type.to_ascii_lowercase().starts_with("text/") {
             content.push(open_row(&mut b.sel, kind));
         }
-        let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
+        let text_doc = is_text(&doc.media_type);
+        let editable = doc.editable_body().is_some();
         let markdown = is_markdown(&doc.media_type, &doc.title);
-        let whole = doc.body_text.as_deref().unwrap_or_default();
+        let whole = doc.search_text.as_deref().unwrap_or_default();
         let capped = if text_doc { text_card(whole) } else { None }.unwrap_or_default();
         let body = if capped.is_empty() {
             whole
         } else {
             capped.as_str()
         };
-        if !missing && (text_doc || !body.is_empty()) {
+        if !missing && text_doc && !editable && body.is_empty() {
+            content.push(open_row(&mut b.sel, kind));
+        } else if !missing && (text_doc || !body.is_empty()) {
             let mut prose = if markdown && !body.is_empty() {
-                let mut check = |sel: &mut Sel, line: usize| -> String {
-                    sel.on(
-                        format!("check/{line}"),
-                        Handler::Tag(format!("check:{line}")),
-                    )
-                };
                 let rich = rich_text::wire_lines(
                     &mut b.sel,
                     body,
-                    |_, _| rich_text::LinkTarget {
-                        kind: wire::RoomRichSpanKind::Link,
-                        hue_key: String::new(),
-                        selector_id: String::new(),
-                        label: None,
-                    },
-                    text_doc.then_some(&mut check as rich_text::CheckSelector<'_>),
+                    &rich_text::parse(body),
+                    &mut DocTaps { editable },
                 );
                 blocks::rich_prose(body, rich)
             } else {
                 blocks::prose(body)
             };
-            if text_doc && let Some(wire::room_block::Kind::Prose(words)) = prose.kind.as_mut() {
+            if editable && let Some(wire::room_block::Kind::Prose(words)) = prose.kind.as_mut() {
                 words.edit_selector_id = blocks::canvas(&mut b.sel, "body/open", "edit");
             }
             content.push(prose);
-            if !capped.is_empty() {
+            if !capped.is_empty() || (text_doc && !editable) {
                 content.push(open_row(&mut b.sel, kind));
             }
         }
@@ -2353,12 +2458,11 @@ impl RoomScreen for DocDetail {
             );
         }
 
-        if let Ok(att) = b.run(
+        if let Ok(att) = b.all(
             &entity_reads::ATTACHMENTS,
             &Args::new().text("id", &self.id),
         ) {
             let items: Vec<_> = att
-                .rows
                 .iter()
                 .map(|item| {
                     super::attachments::item(
@@ -2405,7 +2509,13 @@ impl RoomScreen for DocDetail {
             content.push(blocks::origin(&mut b.sel, &line, None));
         }
 
-        let edit = (!missing && text_doc).then(|| Handler::Tag("edit".to_owned()));
+        let edit = (!missing && editable).then(|| Handler::Tag("edit".to_owned()));
+        let recorded = super::location::recorded(b, &self.id);
+        let pdf = (!missing && super::pdf::is_pdf(&doc.media_type)).then(|| {
+            let find = super::pdf::find_item(&mut b.sel, b.door, "header/menu", &self.id);
+            let edit = super::pdf::edit_menu(&mut b.sel, "header/menu", &self.id);
+            find.into_iter().chain([edit])
+        });
         let mut menu = doc_menu(
             &mut b.sel,
             "header/menu",
@@ -2413,11 +2523,15 @@ impl RoomScreen for DocDetail {
             doc.starred,
             missing,
             edit,
-        );
+        )
+        .own_items(pdf.into_iter().flatten());
         if !missing {
             menu = menu.share();
         }
-        let menu = menu.trash(Handler::Tag("trash".to_owned())).build();
+        let menu = menu
+            .location(recorded)
+            .trash(Handler::Tag("trash".to_owned()))
+            .build();
 
         let path = match doc.parent_id.as_deref() {
             Some(folder) => folder_path(b, folder),
@@ -2513,7 +2627,7 @@ impl RoomScreen for DocDetail {
             return self.start_editing(e.door, tapped);
         }
         if tag == text_editor::LEAVE {
-            let mut saved = self.autosave(e);
+            let mut saved = self.autosave(e.door);
             if let Some(edit) = self
                 .editing
                 .as_mut()
@@ -2534,13 +2648,7 @@ impl RoomScreen for DocDetail {
             return self.toggle(e, line);
         }
         match tag {
-            "preview" => preview_doc(e, &self.id),
-            PREVIEWED => match super::export::effect_outcome(input) {
-                Some(wire::shell_effect_result::Outcome::Failed(failed)) if !failed.cancelled => {
-                    Outcome::refuse(&shared::original_unavailable(EN))
-                }
-                _ => Outcome::default(),
-            },
+            "preview" => preview_doc(e, &self.id, false),
             "trash" => {
                 let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
                 match e.door.act(&act) {
@@ -2581,29 +2689,21 @@ impl RoomScreen for FollowedFoldersPage {
                     .build();
             }
         };
-        let mut content = Vec::new();
-        if origins.rows.is_empty() {
-            content.push(blocks::empty(
-                glyph("Folder", "docs"),
-                &words::empty_followed_body(EN),
-                None,
-            ));
-        } else {
+        let follow = super::follow::items(b, "files");
+        let connect = super::more::sheet(&mut b.sel, "", follow, Vec::new());
+        let mut content = vec![blocks::menu_block(connect)];
+        if !origins.rows.is_empty() {
             let rows: Vec<_> = origins
                 .rows
                 .iter()
                 .map(|origin| {
-                    let held = origin
-                        .fills
-                        .as_deref()
-                        .map_or(0, |folder| docs_in(b, folder));
                     blocks::row(
                         &mut b.sel,
                         &format!("followed/{}", origin.id),
                         &fill(&words::followed_stop_row(EN), &[("name", &origin.label)]),
                         Handler::Open(format!("follow/stop/files:{}", origin.external_ref)),
                     )
-                    .meta(&words::followed_stays(EN, held))
+                    .meta(&words::followed_stays(EN))
                     .mark(blocks::glyph_mark("Folder", ""))
                     .into_block()
                 })
@@ -2613,10 +2713,10 @@ impl RoomScreen for FollowedFoldersPage {
                 sec = sec.next_page(&mut b.sel, "section/followed/more");
             }
             content.push(sec.into_block());
-            content.push(blocks::prose(&words::followed_body(EN)));
         }
         room(wire::RoomKind::Sheet, FOLLOWED)
             .title(&words::followed_title(EN))
+            .back(&mut b.sel, &shared::kit_dismiss(EN))
             .ready(content)
             .build()
     }

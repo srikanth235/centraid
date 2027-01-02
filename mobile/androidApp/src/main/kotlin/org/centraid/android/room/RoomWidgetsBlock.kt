@@ -51,12 +51,12 @@ import centraid.core.v1.RoomWidgetState
 import centraid.core.v1.RoomWidgets
 import org.centraid.android.R
 import org.centraid.android.kit.CentraidIcon
-import org.centraid.android.kit.ContentImage
-import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
+import org.centraid.android.kit.PhotoThumbnail
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.rememberLargestText
 import org.centraid.android.kit.tokenSp
+import org.centraid.android.kit.kitCard
 import org.centraid.android.theme.LocalCentraidTokens
 import org.centraid.android.theme.centraidType
 import org.centraid.design.CentraidGeometry
@@ -204,8 +204,7 @@ private fun WidgetCard(widget: RoomWidget, onTap: (String) -> Unit) {
     val content = widget.state == RoomWidgetState.ROOM_WIDGET_STATE_CONTENT
     Box(
         Modifier
-            .clip(shape)
-            .background(Surface.card)
+            .kitCard(shape)
             .clickable(enabled = widget.selector_id.isNotEmpty()) { onTap(widget.selector_id) }
             .testTag(widget.selector_id.ifEmpty { "tile/${widget.widget_key}" })
             .semantics { contentDescription = widget.a11y_label; role = Role.Button },
@@ -268,6 +267,7 @@ private fun WidgetBody(widget: RoomWidget, onTap: (String) -> Unit, modifier: Mo
 @Composable
 private fun WidgetHeader(widget: RoomWidget, trailing: String = "") {
     val accent = appAccent(widget.app_key)
+    val stacked = trailing.isNotEmpty() && textGrowth() > 1f
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -277,8 +277,9 @@ private fun WidgetHeader(widget: RoomWidget, trailing: String = "") {
             CentraidIcon(iconKey = it, tint = accent.text, size = 16.dp * textGrowth())
         }
         WText(widget.name, accent.text, strong = true, modifier = Modifier.weight(1f))
-        if (trailing.isNotEmpty()) WText(trailing, Surface.meta, strong = true)
+        if (trailing.isNotEmpty() && !stacked) WText(trailing, Surface.meta, strong = true)
     }
+    if (stacked) WText(trailing, Surface.meta, strong = true, maxLines = Int.MAX_VALUE)
 }
 
 @Composable
@@ -310,10 +311,13 @@ private fun DayFace(widget: RoomWidget, day: centraid.core.v1.RoomWidgetDay, mod
 private fun ChecklistFace(widget: RoomWidget, list: centraid.core.v1.RoomWidgetChecklist, modifier: Modifier) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         WidgetHeader(widget, widget.count_label)
+        val firstLine = with(LocalDensity.current) { centraidType("annotLabel").lineHeight.toDp() }
         list.titles.forEach { title ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(14.dp).border(2.dp, Surface.meta, CircleShape))
-                WText(title, Surface.ink, maxLines = if (rememberLargestText()) 4 else 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(14.dp, firstLine), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(14.dp).border(2.dp, Surface.meta, CircleShape))
+                }
+                WText(title, Surface.ink, maxLines = Int.MAX_VALUE)
             }
         }
     }
@@ -354,7 +358,7 @@ private fun SettingsKey(widget: RoomWidget, onTap: (String) -> Unit) {
             .testTag(settings.selector_id),
         contentAlignment = Alignment.BottomStart,
     ) {
-        WText(settings.label, appAccent("").text, strong = true)
+        WText(settings.label, appAccent("").text, strong = true, maxLines = Int.MAX_VALUE)
     }
 }
 
@@ -398,7 +402,7 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
         Box(modifier.background(Surface.line)) {
             val ref = thumbs.getOrNull(index)?.ref.orEmpty()
             val path = ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolved[ref]
-            if (!path.isNullOrEmpty()) ContentImage(path = path, maxDimension = TILE_IMAGE_MAX_DIMENSION)
+            if (!path.isNullOrEmpty()) PhotoThumbnail(path)
         }
     }
     Box(Modifier.fillMaxSize().heightIn(min = floorOf(2))) {

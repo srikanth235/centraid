@@ -163,8 +163,8 @@ fn note_import_undo_refuses_when_a_created_child_was_edited_or_added() {
     );
 
     let added = w.ok(
-        "note.create",
-        json!({ "title": "Later note", "body": "Created after the import", "notebook_id": book }),
+        "note.add",
+        json!({ "title": "Later note", "body": "Created after the import", "parent_id": book }),
     );
     let new_child = added["id"].as_str().unwrap();
     let mut current_guards = imported["created_items"].clone();
@@ -195,7 +195,7 @@ fn note_import_undo_refuses_when_a_created_child_was_edited_or_added() {
 }
 
 fn note(w: &World, title: &str, body: &str) -> String {
-    w.ok("note.create", json!({ "title": title, "body": body }))["id"]
+    w.ok("note.add", json!({ "title": title, "body": body }))["id"]
         .as_str()
         .expect("an id")
         .to_owned()
@@ -231,8 +231,8 @@ fn a_note_is_made_at_the_top_or_in_a_notebook_edited_and_moved_through_entity_mo
     let second = w.container("notebook", "Second");
     let top = note(&w, "Loose", "words");
     let filed = w.ok(
-        "note.create",
-        json!({ "title": "Filed", "body": "b", "notebook_id": first }),
+        "note.add",
+        json!({ "title": "Filed", "body": "b", "parent_id": first }),
     )["id"]
         .as_str()
         .unwrap()
@@ -268,7 +268,7 @@ fn a_note_is_made_at_the_top_or_in_a_notebook_edited_and_moved_through_entity_mo
     );
     // The shared verb moves it between notebooks and to the top, and a no-op writes nothing.
     assert_eq!(
-        w.ok("entity.move", json!({ "id": filed, "parent": second }))["moved"],
+        w.ok("entity.move", json!({ "id": filed, "parent_id": second }))["moved"],
         true
     );
     assert_eq!(
@@ -276,17 +276,17 @@ fn a_note_is_made_at_the_top_or_in_a_notebook_edited_and_moved_through_entity_mo
         second
     );
     assert_eq!(
-        w.ok("entity.move", json!({ "id": filed, "parent": second }))["moved"],
+        w.ok("entity.move", json!({ "id": filed, "parent_id": second }))["moved"],
         false
     );
-    w.ok("entity.move", json!({ "id": filed, "parent": null }));
+    w.ok("entity.move", json!({ "id": filed, "parent_id": null }));
     assert_eq!(
         w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&filed]),
         None
     );
     // A notebook may sit in a notebook, and a note goes in the inner one.
-    w.ok("entity.move", json!({ "id": second, "parent": first }));
-    w.ok("entity.move", json!({ "id": filed, "parent": second }));
+    w.ok("entity.move", json!({ "id": second, "parent_id": first }));
+    w.ok("entity.move", json!({ "id": filed, "parent_id": second }));
     assert_eq!(
         w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&filed]),
         second
@@ -311,15 +311,12 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
         (missing, format!("there is nothing with the id `{missing}`")),
     ] {
         assert_eq!(
-            w.refused(
-                "note.create",
-                json!({ "title": "T", "notebook_id": holder }),
-            ),
+            w.refused("note.add", json!({ "title": "T", "parent_id": holder }),),
             expected
         );
     }
     let untitled = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "  ", "body": "First body line\nMore text" }),
     );
     let untitled_id = untitled["id"].as_str().unwrap();
@@ -329,7 +326,7 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
     );
     let big = "x".repeat(65 * 1024);
     assert!(
-        w.refused("note.create", json!({ "title": "Big", "body": big }))
+        w.refused("note.add", json!({ "title": "Big", "body": big }))
             .contains("That note is too long. Shorten it, or split it into two notes.")
     );
     w.ok("note.edit", json!({ "id": a_note, "title": " " }));
@@ -345,7 +342,7 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
     w.ok("entity.trash", json!({ "id": a_note }));
     assert!(
         w.refused("note.edit", json!({ "id": a_note, "body": "y" }))
-            .contains("Restore “” from Trash first.")
+            .contains("Restore “x” from Trash first.")
     );
     assert_eq!(
         w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&a_note]),
@@ -806,7 +803,7 @@ fn a_journal_day_is_set_changed_and_cleared_and_being_about_the_owner_is_not_one
     let w = world("note_journal");
     let owner = common::self_person(w.vault()).expect("the owner");
     let entry = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Tuesday", "body": "good day", "journal_on": "2026-02-24" }),
     )["id"]
         .as_str()
@@ -838,7 +835,7 @@ fn a_journal_day_is_set_changed_and_cleared_and_being_about_the_owner_is_not_one
         json!({ "from": about_me, "rel": "about", "to": owner }),
     );
     let later = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Wednesday", "journal_on": "2026-02-26" }),
     )["id"]
         .as_str()
@@ -867,7 +864,7 @@ fn a_journal_day_is_set_changed_and_cleared_and_being_about_the_owner_is_not_one
             sentence.contains("Enter a real date, like 2026-03-01."),
             "{sentence}"
         );
-        let sentence = w.refused("note.create", json!({ "title": "x", "journal_on": bad }));
+        let sentence = w.refused("note.add", json!({ "title": "x", "journal_on": bad }));
         assert!(sentence.contains("Enter a real date, like"), "{sentence}");
     }
 }
@@ -973,6 +970,28 @@ fn an_asset_is_added_reordered_and_removed_and_is_in_no_list_or_search() {
             json!({ "id": id, "blob": hash, "name": "x", "media_type": "image/png" })
         )
         .contains("Restore “Trip” from Trash first.")
+    );
+}
+
+#[test]
+fn removing_a_picture_takes_its_line_out_and_search_reads_words_not_marks() {
+    let w = world("note_asset_line");
+    let id = note(&w, "Trip", "x");
+    let one = add_asset(&w, &id, "dock.png", b"one");
+    let body = format!(
+        "Before\n\n![Harbour](asset:{one})\n\n| Pack | Boots |\n| --- | --- |\n\n[map](https://zanzibar.org)"
+    );
+    w.ok("note.edit", json!({ "id": id, "body": body }));
+    let hits =
+        |word: &str| w.one::<i64>("SELECT count(*) FROM search WHERE search MATCH ?1", &[word]);
+    for word in ["Harbour", "Boots", "zanzibar"] {
+        assert_eq!(hits(word), 1, "{word}");
+    }
+    assert_eq!(hits("asset"), 0);
+    w.ok("note.asset_remove", json!({ "id": id, "asset_id": one }));
+    assert_eq!(
+        w.one::<String>("SELECT body FROM note", &[]),
+        "Before\n\n| Pack | Boots |\n| --- | --- |\n\n[map](https://zanzibar.org)"
     );
 }
 
@@ -1114,7 +1133,7 @@ fn a_notes_title_and_body_are_searchable_now_and_in_earlier_versions() {
     assert_eq!(before("quokka"), 1);
     // The notebook's name finds its notes.
     let book = w.container("notebook", "Cartography");
-    w.ok("entity.move", json!({ "id": id, "parent": book }));
+    w.ok("entity.move", json!({ "id": id, "parent_id": book }));
     assert_eq!(now("cartography"), 1);
 }
 
@@ -1147,7 +1166,7 @@ fn restoring_a_version_with_an_earlier_title_resolves_the_mentions_waiting_for_i
 fn note_properties_create_edit_and_restore_work_end_to_end() {
     let w = world("note_properties");
     let id = w.ok(
-        "note.create",
+        "note.add",
         json!({
             "title": "Reading list",
             "body": "Book one",

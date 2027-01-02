@@ -14,7 +14,7 @@ use centraid_domain::catalogue::ACTIONS;
 use centraid_vault::CommandStatus;
 
 use super::door::{Done, Door, Refused};
-use super::rooms::{Refusal, Rooms};
+use super::rooms::{Refusal, Rooms, Secret};
 use super::screen::Registry;
 use super::selector::Act;
 use crate::strings::{Locale, room as words};
@@ -28,7 +28,11 @@ enum UndoRecord {
         input: serde_json::Value,
         heads: Vec<(String, Option<i64>)>,
     },
-    Restore(Vec<(String, i64, i64)>),
+    Restore {
+        pairs: Vec<(String, i64, i64)>,
+        task_star: Option<serde_json::Value>,
+        require_task_home: bool,
+    },
     /// Several steps the member took as one, in the order they were taken.
     Many(Vec<UndoRecord>),
 }
@@ -42,12 +46,19 @@ pub struct RoomRuntime {
     platform: Mutex<String>,
     biometry: Mutex<String>,
     no_camera: AtomicBool,
+    no_pdf_search: AtomicBool,
+    pickers_leave: AtomicBool,
+    cannot_open: Mutex<Vec<String>>,
     first_weekday: AtomicU32,
     currency: Mutex<String>,
+    can_pin_widget: AtomicBool,
+    wallpaper_colors: AtomicBool,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
     facts: Mutex<Option<wire::RoomDeviceFacts>>,
     progress: Mutex<BTreeMap<String, wire::RoomDownloadProgress>>,
+    prepare_due: AtomicBool,
+    backgrounded: AtomicBool,
 }
 
 type RoomDevice = Arc<centraid_core::device::Checked<centraid_core::device::DirStore>>;
@@ -58,6 +69,12 @@ struct VaultBinding {
 }
 
 impl RoomRuntime {
+    fn update_biometry(&self, word: &str) {
+        if !word.is_empty() {
+            word.clone_into(&mut self.biometry.lock().unwrap_or_else(PoisonError::into_inner));
+        }
+    }
+
     #[must_use]
     pub fn new(registry: Registry) -> Self {
         Self {
@@ -69,12 +86,32 @@ impl RoomRuntime {
             platform: Mutex::new(String::new()),
             biometry: Mutex::new(String::new()),
             no_camera: AtomicBool::new(false),
+            no_pdf_search: AtomicBool::new(false),
+            pickers_leave: AtomicBool::new(false),
+            cannot_open: Mutex::new(Vec::new()),
             first_weekday: AtomicU32::new(1),
             currency: Mutex::new(String::new()),
+            can_pin_widget: AtomicBool::new(false),
+            wallpaper_colors: AtomicBool::new(false),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
             facts: Mutex::new(None),
             progress: Mutex::new(BTreeMap::new()),
+            prepare_due: AtomicBool::new(true),
+            backgrounded: AtomicBool::new(false),
+        }
+    }
+
+    /// The launch's one preparation, held until the phone has said its facts and the vaults
+    /// are open.
+    fn prepare_once(&self, ctx: &dyn RoomCtx) {
+        let told = self
+            .facts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if told && !ctx.opening() && self.prepare_due.swap(false, Ordering::AcqRel) {
+            super::chat_live::prepare_model(&CtxDoor { ctx, runtime: self });
         }
     }
 
@@ -147,7 +184,7 @@ fn target_ids(input: &serde_json::Value, output: &serde_json::Value) -> Vec<Stri
         }
     };
     for source in [input, output] {
-        for field in ["id", "entity_id", "item_id"] {
+        for field in ["id", "entity_id"] {
             if let Some(id) = source.get(field).and_then(serde_json::Value::as_str) {
                 push(id);
             }
@@ -172,6 +209,9 @@ fn inverse_input(
     input: &serde_json::Value,
     output: &serde_json::Value,
 ) -> serde_json::Value {
+    if let Some(undo) = output.get("undo").filter(|undo| undo.is_object()) {
+        return undo.clone();
+    }
     let mut result = serde_json::Map::new();
     let deletion = matches!(inverse.command, "entity.trash" | "entity.purge");
     if deletion {
@@ -202,7 +242,7 @@ fn inverse_input(
         .get("changed_ids")
         .and_then(serde_json::Value::as_array);
     let replaced = output.get("replaced");
-    for field in inverse.input {
+    for field in inverse.input.iter().filter(|field| !field.screen) {
         let value = if field.name == "ids" {
             changed_ids
                 .map(|changed| serde_json::Value::Array(changed.clone()))
@@ -220,8 +260,14 @@ fn inverse_input(
                 .or_else(|| input.get(field.name).cloned())
         } else {
             let replaced_value = replaced.and_then(|value| value.get(field.name)).cloned();
-            if inverse.command == "checkpoint.record"
-                && field.name == "balance_minor"
+            if inverse.command == "account.edit" {
+                match field.name {
+                    "id" => output.get("id").or_else(|| input.get("id")).cloned(),
+                    "expected_rev" => output.get("rev").cloned(),
+                    _ => replaced_value,
+                }
+            } else if inverse.command == "checkpoint.add"
+                && field.name == "balance"
                 && output
                     .get("replaced")
                     .is_some_and(serde_json::Value::is_null)
@@ -241,6 +287,15 @@ fn inverse_input(
             result.insert(field.name.to_owned(), value);
         }
     }
+    // Undo targets the same tag. Removing its last edge frees the name until Undo.
+    let guard = match inverse.command {
+        "tag.remove" => output.get("tag"),
+        "tag.add" => output.get("tag_after"),
+        _ => None,
+    };
+    if let Some(tag) = guard {
+        result.insert("expected_tag".to_owned(), tag.clone());
+    }
     serde_json::Value::Object(result)
 }
 
@@ -259,11 +314,21 @@ fn unversioned_inverse(
         .iter()
         .filter_map(|item| item.get("id")?.as_str())
         .collect();
+    let manual_tags: BTreeSet<&str> = output
+        .get("manual_tag_ids")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
     let rest: Vec<&serde_json::Value> = output
         .get("changed_ids")?
         .as_array()?
         .iter()
-        .filter(|id| id.as_str().is_some_and(|id| !restored.contains(id)))
+        .filter(|id| {
+            id.as_str()
+                .is_some_and(|id| !restored.contains(id) || manual_tags.contains(id))
+        })
         .collect();
     if rest.is_empty() {
         return None;
@@ -315,15 +380,16 @@ fn inverse_decl(
     inverse_name: &str,
     output: &serde_json::Value,
 ) -> Option<&'static ActionDecl> {
-    // A logged measurement replaces an existing daily figure without creating history rows.
-    // Restore that value with another log; clear is correct only for a newly created figure.
-    if decl.command == "measurement.log"
+    if decl.command == "measurement.add" && output["id"].is_string() {
+        return decl_of("entity.trash");
+    }
+    if decl.command == "measurement.add"
         && output
             .get("replaced")
             .and_then(serde_json::Value::as_f64)
             .is_some()
     {
-        decl_of("measurement.log")
+        decl_of("measurement.add")
     } else {
         decl_of(inverse_name)
     }
@@ -396,9 +462,20 @@ fn dev_fail(what: &str) -> std::result::Result<(), Refused> {
 }
 
 impl CtxDoor<'_> {
-    fn unchanged_since(&self, record: &UndoRecord) -> std::result::Result<(), Refused> {
+    /// `later` holds the records a later step wrote again: that step's own receipt answers for them.
+    fn unchanged_since(
+        &self,
+        record: &UndoRecord,
+        later: &mut BTreeSet<String>,
+    ) -> std::result::Result<(), Refused> {
+        if let UndoRecord::Restore { pairs, .. } = record {
+            later.extend(pairs.iter().map(|(id, ..)| id.clone()));
+        }
         if let UndoRecord::Pair { heads, .. } = record {
             for (id, expected) in heads {
+                if !later.insert(id.clone()) {
+                    continue;
+                }
                 // A failed revision read is not evidence that the row still matches the
                 // command's receipt. Propagate the refusal so the inverse remains available.
                 if latest_revision(self.ctx, id)? != *expected {
@@ -412,16 +489,24 @@ impl CtxDoor<'_> {
     fn take_back(&self, record: &UndoRecord) -> std::result::Result<(), Refused> {
         match record {
             UndoRecord::Pair { command, input, .. } => self.run_command(command, input).map(|_| ()),
-            UndoRecord::Restore(pairs) => self
-                .run_command(
-                    "history.restore_many",
-                    &serde_json::json!({
-                        "items": pairs.iter().rev().map(|(id, seq, version)| {
-                            serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
-                        }).collect::<Vec<_>>()
-                    }),
-                )
-                .map(|_| ()),
+            UndoRecord::Restore {
+                pairs,
+                task_star,
+                require_task_home,
+            } => {
+                let mut input = serde_json::json!({
+                    "items": pairs.iter().rev().map(|(id, seq, version)| {
+                        serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
+                    }).collect::<Vec<_>>()
+                });
+                if let Some(star) = task_star {
+                    input["task_star"] = star.clone();
+                }
+                if *require_task_home {
+                    input["require_task_home"] = serde_json::Value::Bool(true);
+                }
+                self.run_command("history.restore_many", &input).map(|_| ())
+            }
             UndoRecord::Many(steps) => steps.iter().rev().try_for_each(|step| self.take_back(step)),
         }
     }
@@ -449,10 +534,19 @@ impl Door for CtxDoor<'_> {
         self.runtime.undo_generation.load(Ordering::Acquire)
     }
 
+    fn wallpaper_colors(&self) -> bool {
+        self.runtime.wallpaper_colors.load(Ordering::Acquire)
+    }
+
+    fn can_pin_widget(&self) -> bool {
+        self.runtime.can_pin_widget.load(Ordering::Acquire)
+    }
     fn photo_delete_supported(&self) -> bool {
         self.runtime.photo_delete_supported.load(Ordering::Acquire)
             && super::follow::status(self, "camera_roll").is_none_or(|status| {
-                status.blocked == wire::FollowGrant::Unspecified as i32 && !status.incomplete
+                status.blocked == wire::FollowGrant::Unspecified as i32
+                    && !status.limited
+                    && !status.incomplete
             })
     }
 
@@ -466,6 +560,46 @@ impl Door for CtxDoor<'_> {
 
     fn has_camera(&self) -> bool {
         !self.runtime.no_camera.load(Ordering::Acquire)
+    }
+
+    fn picks_in_app(&self) -> bool {
+        !self.runtime.pickers_leave.load(Ordering::Acquire)
+    }
+
+    fn finds_in_pdf(&self) -> bool {
+        !self.runtime.no_pdf_search.load(Ordering::Acquire)
+    }
+
+    fn pdf_form(&self, id: &str) -> std::result::Result<centraid_vault::pdf::Form, Refused> {
+        self.ctx.pdf_form(id).map_err(|error| Refused::of(&error))
+    }
+
+    fn painted_pdf(&self, hash: &str) -> Option<String> {
+        self.ctx.painted_pdf(hash)
+    }
+
+    fn pdf_signature(&self) -> std::result::Result<centraid_vault::pdf::SavedSignature, Refused> {
+        self.ctx
+            .pdf_signature()
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn seal_pdf_signature(
+        &self,
+        drawing: &centraid_vault::pdf::Drawing,
+    ) -> std::result::Result<String, Refused> {
+        self.ctx
+            .seal_pdf_signature(drawing)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn can_open(&self, scheme: &str) -> bool {
+        let refused = self
+            .runtime
+            .cannot_open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        !refused.iter().any(|each| each == scheme)
     }
 
     fn first_weekday(&self) -> u32 {
@@ -549,6 +683,16 @@ impl Door for CtxDoor<'_> {
         self.ctx.locker_unlocked()
     }
 
+    fn alerting(&self, ids: &[String]) -> std::result::Result<Vec<String>, Refused> {
+        self.ctx.alerting(ids).map_err(|error| Refused::of(&error))
+    }
+
+    fn place_turn(&self, task_id: &str) -> centraid_vault::alerts::places::Turn {
+        self.ctx
+            .place_turn(task_id)
+            .unwrap_or(centraid_vault::alerts::places::Turn::Ours)
+    }
+
     fn locker_shared_password_items(&self) -> std::result::Result<Vec<String>, Refused> {
         self.ctx
             .locker_shared_password_items()
@@ -559,6 +703,10 @@ impl Door for CtxDoor<'_> {
         self.ctx
             .locker_unlock()
             .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_fill(&self) -> Option<centraid_core::locker_fill::Desk> {
+        self.ctx.locker_fill()
     }
 
     fn locker_unlock_failed(&self) -> std::result::Result<u32, Refused> {
@@ -601,6 +749,49 @@ impl Door for CtxDoor<'_> {
         let done = self.act(&Act::new("locker.import", input))?;
         self.ctx.locker_import_forget();
         Ok(done)
+    }
+
+    fn locker_file_sealed(
+        &self,
+        item_id: &str,
+        path: &std::path::Path,
+        name: &str,
+        media_type: &str,
+    ) -> std::result::Result<serde_json::Value, Refused> {
+        self.ctx
+            .locker_file_sealed(item_id, path, name, media_type)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_file_note(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> std::result::Result<centraid_core::locker_files::FileNote, Refused> {
+        self.ctx
+            .locker_file_note(item_id, field_id)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_file_renamed(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        name: &str,
+    ) -> std::result::Result<serde_json::Value, Refused> {
+        self.ctx
+            .locker_file_renamed(item_id, field_id, name)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_file_opened(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> std::result::Result<centraid_core::locker_files::OpenedFile, Refused> {
+        self.ctx
+            .locker_file_opened(item_id, field_id)
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_reveal_field(
@@ -829,7 +1020,7 @@ impl Door for CtxDoor<'_> {
                         .and_then(serde_json::Value::as_array);
                     // A command that takes itself back and says what it replaced also wrote outside the
                     // record, where a revision does not reach.
-                    let by_receipt = decl.command == inverse.command
+                    let by_receipt = matches!(inverse.inverse, Inverse::Pair(name) if name == inverse.command)
                         && output
                             .get("replaced")
                             .is_some_and(serde_json::Value::is_object);
@@ -1047,7 +1238,13 @@ impl Door for CtxDoor<'_> {
                             (entity.id.clone(), entity.revision_head, entity.edit_version)
                         })
                         .collect::<Vec<_>>();
-                    (!pairs.is_empty()).then_some(UndoRecord::Restore(pairs))
+                    let task_star = output.get("task_star_undo").cloned();
+                    (!pairs.is_empty() || task_star.is_some()).then_some(UndoRecord::Restore {
+                        pairs,
+                        task_star,
+                        require_task_home: decl.command == "task.edit"
+                            && act.input.get("parent_id").is_some(),
+                    })
                 }
             }
             Inverse::None => None,
@@ -1108,6 +1305,64 @@ impl Door for CtxDoor<'_> {
         Ok(undo)
     }
 
+    fn extend_undo(&self, acts: &[Act]) -> std::result::Result<bool, Refused> {
+        // Never reverse the initial payment just to try filing its peers. Check the
+        // original receipt first and keep it available if any new write is refused.
+        let mut first = {
+            let mut last = self
+                .runtime
+                .last
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(UndoRecord::Restore {
+                pairs,
+                task_star: None,
+                require_task_home: false,
+            }) = last.as_ref()
+            else {
+                return Err(Refused(words::act_refused(Locale::En)));
+            };
+            for (id, _, version) in pairs {
+                if latest_revision(self.ctx, id)? != Some(*version) {
+                    return Err(Refused(words::act_changed_since(Locale::En)));
+                }
+            }
+            last.take().expect("checked current receipt")
+        };
+        let applied = self.act_together(acts);
+        let mut last = self
+            .runtime
+            .last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // All category receipts are ordinary history restores. Merge them so a
+        // single guarded history.restore_many validates every payment before Undo.
+        if let Some(UndoRecord::Many(steps)) = last.as_mut()
+            && let UndoRecord::Restore { pairs, .. } = &mut first
+            && steps.iter().all(|step| {
+                matches!(
+                    step,
+                    UndoRecord::Restore {
+                        task_star: None,
+                        require_task_home: false,
+                        ..
+                    }
+                )
+            })
+        {
+            for step in steps {
+                if let UndoRecord::Restore { pairs: extra, .. } = step {
+                    pairs.append(extra);
+                }
+            }
+        } else if let Some(UndoRecord::Many(steps)) = last.as_mut() {
+            steps.insert(0, first);
+            return applied;
+        }
+        *last = Some(first);
+        applied
+    }
+
     fn undo(&self) -> std::result::Result<Done, Refused> {
         let record = self
             .runtime
@@ -1123,7 +1378,11 @@ impl Door for CtxDoor<'_> {
             step => vec![step],
         };
         // Every step is checked before any is taken back, so a changed record leaves all of them.
-        let mut result = steps.iter().try_for_each(|step| self.unchanged_since(step));
+        let mut later = BTreeSet::new();
+        let mut result = steps
+            .iter()
+            .rev()
+            .try_for_each(|step| self.unchanged_since(step, &mut later));
         while result.is_ok()
             && let Some(step) = steps.pop()
         {
@@ -1235,6 +1494,17 @@ impl Door for CtxDoor<'_> {
         self.ctx.reader().map_err(|error| Refused::of(&error))
     }
 
+    fn set_creation_place(
+        &self,
+        owner: &str,
+        id: &str,
+        place: Option<centraid_vault::creation_place::CreationPlace>,
+    ) -> std::result::Result<bool, Refused> {
+        self.ctx
+            .set_creation_place(owner, id, place)
+            .map_err(|error| Refused::of(&error))
+    }
+
     fn vault_id(&self) -> String {
         self.ctx.vault_id()
     }
@@ -1284,18 +1554,28 @@ impl RoomHost for RoomRuntime {
                 return Ok(response(ctx, shown, Vec::new()));
             }
         }
-        // Locker's idle lock fires inside the core when it is next asked; when that ask is this
-        // request, forget what Locker rooms revealed before anything is drawn.
         let epoch = ctx.locker_epoch();
-        let locked_itself = !ctx.locker_unlocked() && ctx.locker_epoch() != epoch;
-        if locked_itself {
-            rooms.forget_locker_reveals(&door);
-        }
+        let live = ctx.locker_unlocked();
+        let expired = !live && (rooms.locker_was_open || ctx.locker_epoch() != epoch);
+        rooms.locker_was_open = live;
+        // Retire the old selectors before handling an input that arrived at the idle limit.
+        let walls = if expired {
+            rooms.lock_locker(&door)
+        } else {
+            Vec::new()
+        };
+        let mut fill_effects = Vec::new();
         let mut shown = match &request.kind {
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {
                     open.platform.clone_into(
                         &mut self.platform.lock().unwrap_or_else(PoisonError::into_inner),
+                    );
+                    self.wallpaper_colors
+                        .store(open.wallpaper_colors, Ordering::Release);
+                    self.can_pin_widget.store(
+                        open.platform == "android" && open.can_pin_widget,
+                        Ordering::Release,
                     );
                     self.photo_delete_supported.store(
                         matches!(open.platform.as_str(), "ios" | "android")
@@ -1303,6 +1583,14 @@ impl RoomHost for RoomRuntime {
                         Ordering::Release,
                     );
                     self.no_camera.store(open.no_camera, Ordering::Release);
+                    self.no_pdf_search
+                        .store(open.no_pdf_search, Ordering::Release);
+                    self.pickers_leave
+                        .store(open.pickers_leave, Ordering::Release);
+                    self.cannot_open
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone_from(&open.cannot_open);
                 }
                 if (1..=7).contains(&open.first_weekday) {
                     self.first_weekday
@@ -1313,11 +1601,7 @@ impl RoomHost for RoomRuntime {
                         &mut self.currency.lock().unwrap_or_else(PoisonError::into_inner),
                     );
                 }
-                if !open.biometry.is_empty() {
-                    open.biometry.clone_into(
-                        &mut self.biometry.lock().unwrap_or_else(PoisonError::into_inner),
-                    );
-                }
+                self.update_biometry(&open.biometry);
                 if !open.time_zone.is_empty() {
                     centraid_vault::time::FireZone::named(&open.time_zone).map_err(|_| {
                         CoreError::InvalidRequest {
@@ -1334,27 +1618,54 @@ impl RoomHost for RoomRuntime {
                 } else {
                     &open.tab
                 };
-                let mut shown = vec![
-                    rooms
-                        .open(&door, &open.key, tab, open.root)
-                        .map_err(|r| refused(&r))?,
-                ];
+                let first = if open.key == "backup"
+                    && !open.owner_vault_id.is_empty()
+                    && open.owner_vault_id == ctx.vault_id()
+                    && ctx.founded()
+                {
+                    rooms.open_backup_notice(&door, tab)
+                } else {
+                    rooms.open(&door, &open.key, tab, open.root)
+                };
+                let mut shown = vec![first.map_err(|r| refused(&r))?];
                 shown.extend(rooms.take_transitions());
                 shown
             }
+            Some(K::Send(send)) if walls.iter().any(|wall| wall.instance == send.instance) => {
+                Vec::new()
+            }
             Some(K::Send(send)) => {
                 let event = send.event.clone().unwrap_or_default();
-                let mut shown: Vec<_> = rooms
+                let secret = rooms.secret_input(send.instance, &event);
+                let updated = rooms
                     .event(&door, send.instance, &event)
-                    .map_err(|r| refused(&r))?
-                    .into_iter()
-                    .collect();
+                    .map_err(|r| refused(&r))?;
+                if updated.is_some() {
+                    match secret {
+                        Some(Secret::Locker) if ctx.locker_epoch() == epoch => {
+                            ctx.locker_activity();
+                        }
+                        Some(Secret::Fill) => {
+                            if let Some(desk) = ctx.locker_fill() {
+                                desk.touch();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let mut shown: Vec<_> = updated.into_iter().collect();
                 shown.extend(rooms.take_transitions());
                 shown
             }
             Some(K::Facts(facts)) => {
                 *self.facts.lock().unwrap_or_else(PoisonError::into_inner) = Some(facts.clone());
-                rooms.device(&door)
+                // A chat room told while the app is away would load the model again; the
+                // return tells it.
+                if self.backgrounded.load(Ordering::Acquire) {
+                    Vec::new()
+                } else {
+                    rooms.device(&door)
+                }
             }
             Some(K::Progress(progress)) => {
                 self.progress
@@ -1367,30 +1678,61 @@ impl RoomHost for RoomRuntime {
                 match wire::room_lifecycle::Phase::try_from(lifecycle.phase).ok() {
                     Some(wire::room_lifecycle::Phase::Background) => {
                         ctx.locker_import_forget();
-                        rooms.background(&door, || ctx.locker_lock())
+                        if let Some(desk) = ctx.locker_fill() {
+                            desk.end_any();
+                        }
+                        fill_effects = rooms.close_fill();
+                        self.backgrounded.store(true, Ordering::Release);
+                        self.prepare_due.store(false, Ordering::Release);
+                        let shown = rooms.background(&door, || ctx.locker_lock());
+                        if ctx.locker_epoch() == epoch {
+                            ctx.locker_cancel_check();
+                        }
+                        super::chat_live::unload_model(&door);
+                        shown
                     }
                     Some(wire::room_lifecycle::Phase::Foreground) => {
-                        rooms.returned(&door, || ctx.locker_lock())
+                        self.update_biometry(&lifecycle.biometry);
+                        self.backgrounded.store(false, Ordering::Release);
+                        self.prepare_due.store(false, Ordering::Release);
+                        super::chat_live::prepare_model(&door);
+                        let mut shown = rooms.returned(&door, || ctx.locker_lock());
+                        merge_shown(&mut shown, rooms.device(&door));
+                        shown.extend(rooms.take_transitions());
+                        shown
                     }
-                    Some(wire::room_lifecycle::Phase::Idle) if !ctx.locker_unlocked() => {
-                        rooms.lock_locker(&door)
+                    Some(wire::room_lifecycle::Phase::Idle) => {
+                        let mut shown = if !expired && !ctx.locker_unlocked() {
+                            rooms.lock_locker(&door)
+                        } else {
+                            Vec::new()
+                        };
+                        if fill_closes_in_ms(ctx) == 0 {
+                            shown.extend(rooms.redraw_fill(&door));
+                        }
+                        shown
                     }
                     _ => Vec::new(),
                 }
             }
-            None => {
+            Some(K::MemberWidgets(_)) | None => {
                 return Err(CoreError::InvalidRequest {
                     detail: "a room request names open or send".to_owned(),
                 });
             }
         };
-        if locked_itself && matches!(&request.kind, Some(K::Facts(_) | K::Progress(_))) {
-            shown.extend(rooms.lock_locker(&door));
+        for wall in walls {
+            if !shown.iter().any(|current| current.tab == wall.tab) {
+                shown.push(wall);
+            }
         }
+        self.prepare_once(ctx);
+        rooms.retire_expired_locker(&door, &mut shown);
         if !rooms.reviews_an_import() {
             ctx.locker_import_forget();
         }
-        let effects = rooms.take_effects();
+        let mut effects = rooms.take_effects();
+        effects.append(&mut fill_effects);
         if effects.iter().any(|effect| {
             effect.kind.as_ref().is_some_and(
                 |kind| matches!(kind, wire::shell_effect::Kind::OwnerCheck(check) if check.cancel),
@@ -1398,18 +1740,82 @@ impl RoomHost for RoomRuntime {
         }) {
             ctx.locker_cancel_check();
         }
-        Ok(response(ctx, shown, effects))
+        let result = response(ctx, shown, effects);
+        rooms.locker_was_open = ctx.locker_locks_in_ms() > 0;
+        Ok(result)
+    }
+
+    fn fill(
+        &self,
+        ctx: &dyn RoomCtx,
+        request: &wire::LockerFillRequest,
+    ) -> Result<wire::LockerFillResponse> {
+        use wire::locker_fill_request::Kind as K;
+        let Some(kind) = &request.kind else {
+            return Err(CoreError::InvalidRequest {
+                detail: "a fill request names what it is for".to_owned(),
+            });
+        };
+        let desk = ctx.locker_fill();
+        match kind {
+            K::Offered(asked) => return Ok(super::fill::offered(desk.as_ref(), asked)),
+            K::Browsers(_) => {
+                return Ok(wire::LockerFillResponse {
+                    browsers: centraid_core::locker_fill::browsers::privileged_list(),
+                    ..Default::default()
+                });
+            }
+            _ => {}
+        }
+        if let K::End(end) = kind
+            && let Some(desk) = &desk
+        {
+            let in_hand = end
+                .room
+                .strip_prefix(centraid_core::locker_fill::ROOM)
+                .is_some_and(|id| desk.view(id).is_some());
+            if !in_hand && desk.closes_in_ms() > 0 {
+                return Ok(wire::LockerFillResponse::default());
+            }
+            desk.end_any();
+        }
+        let cancelled = self
+            .rooms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close_fill();
+        for effect in cancelled {
+            ctx.push_effect(effect);
+        }
+        let started = match (&desk, kind) {
+            (_, K::End(_)) => None,
+            (None, _) if ctx.opening() => {
+                return Err(CoreError::Unavailable {
+                    reason: "the vault is still opening".to_owned(),
+                });
+            }
+            (None, _) => None,
+            (Some(desk), kind) => desk.start(kind)?,
+        };
+        Ok(wire::LockerFillResponse {
+            room: started
+                .map(|id| format!("{}{id}", centraid_core::locker_fill::ROOM))
+                .unwrap_or_default(),
+            ..Default::default()
+        })
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+            self.prepare_once(ctx);
             if let Some(shown) = self.transition_vault(ctx, &mut rooms) {
                 (shown, rooms.take_effects())
             } else {
-                let shown = rooms.changed(&door, tables.iter().map(String::as_str));
-                (shown, Vec::new())
+                let mut shown = rooms.changed(&door, tables.iter().map(String::as_str));
+                rooms.retire_expired_locker(&door, &mut shown);
+                (shown, rooms.take_effects())
             }
         };
         for effect in effects {
@@ -1422,13 +1828,28 @@ impl RoomHost for RoomRuntime {
         }
     }
 
-    fn environment_changed(&self, ctx: &dyn RoomCtx) {
+    fn environment_changed(&self, ctx: &dyn RoomCtx, zone: Option<&str>, clock_changed: bool) {
         let door = CtxDoor { ctx, runtime: self };
-        let shown = self
-            .rooms
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .redraw(&door);
+        let shown = {
+            let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+            let zone_changed = zone.is_some_and(|name| {
+                let mut current = self
+                    .time_zone
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if current.as_deref() == Some(name) {
+                    return false;
+                }
+                *current = Some(name.to_owned());
+                true
+            });
+            if !zone_changed && !clock_changed {
+                return;
+            }
+            let mut shown = rooms.redraw(&door);
+            rooms.retire_expired_locker(&door, &mut shown);
+            shown
+        };
         for each in shown {
             let mut shown = each.wire();
             shown.secure_epoch = ctx.locker_epoch();
@@ -1440,7 +1861,8 @@ impl RoomHost for RoomRuntime {
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
-            let shown = rooms.assist(&door, event);
+            let mut shown = rooms.assist(&door, event);
+            rooms.retire_expired_locker(&door, &mut shown);
             (shown, rooms.take_effects())
         };
         for effect in effects {
@@ -1450,6 +1872,21 @@ impl RoomHost for RoomRuntime {
             let mut shown = each.wire();
             shown.secure_epoch = ctx.locker_epoch();
             ctx.push(shown);
+        }
+    }
+}
+
+fn merge_shown(shown: &mut Vec<super::rooms::Shown>, later: Vec<super::rooms::Shown>) {
+    for mut next in later {
+        match shown
+            .iter_mut()
+            .find(|held| held.tab == next.tab && held.instance == next.instance)
+        {
+            Some(held) => {
+                next.movement = held.movement;
+                *held = next;
+            }
+            None => shown.push(next),
         }
     }
 }
@@ -1471,8 +1908,17 @@ fn response(
             .collect(),
         effects,
         secure_epoch,
-        locks_in_ms: ctx.locker_locks_in_ms(),
+        locks_in_ms: [ctx.locker_locks_in_ms(), fill_closes_in_ms(ctx)]
+            .into_iter()
+            .filter(|left| *left > 0)
+            .min()
+            .unwrap_or(0),
+        member_widgets: None,
     }
+}
+
+fn fill_closes_in_ms(ctx: &dyn RoomCtx) -> u64 {
+    ctx.locker_fill().map_or(0, |desk| desk.closes_in_ms())
 }
 
 #[cfg(test)]
@@ -1538,30 +1984,105 @@ mod inverse_tests {
     }
 
     #[test]
-    fn inverse_self_pair_uses_the_vaults_reported_previous_value() {
-        let inverse = decl_of("budget.set").expect("budget set is declared");
-        let actual = inverse_input(
-            inverse,
-            &serde_json::json!({ "category_id": "food", "month": "2026-11", "amount_minor": 900 }),
-            &serde_json::json!({ "changed": true, "replaced": { "amount_minor": 250, "carry": true } }),
-        );
+    fn an_account_inverse_uses_the_new_revision_and_only_the_values_replaced() {
+        use serde_json::json;
+
+        let edit = decl_of("account.edit").expect("account edit is declared");
+        let forward = json!({
+            "id":"card", "expected_rev":2, "title":"Visa", "type":"credit_card",
+            "opening":"20.00", "opening_on":"2026-11-25", "opening_owed":true
+        });
+        let output = json!({
+            "id":"card", "rev":3, "changed":true,
+            "replaced":{"opening":"-12.50", "opening_on":"2026-11-01"}
+        });
         assert_eq!(
-            actual,
-            serde_json::json!({
-                "category_id": "food", "month": "2026-11", "amount_minor": 250, "carry": true
+            inverse_input(edit, &forward, &output),
+            json!({
+                "id":"card", "expected_rev":3, "opening":"-12.50", "opening_on":"2026-11-01"
+            })
+        );
+        let unchanged = json!({"id":"card", "rev":2, "changed":false});
+        assert_eq!(
+            inverse_input(edit, &forward, &unchanged),
+            json!({"id":"card", "expected_rev":2})
+        );
+
+        let currency = decl_of("account.edit/currency").expect("currency change is declared");
+        let output = json!({"id":"card", "rev":3, "changed":true, "replaced":{"currency":"JPY"}});
+        let mut relabel = forward;
+        relabel["currency"] = json!("USD");
+        assert_eq!(
+            inverse_input(currency, &relabel, &output),
+            json!({
+                "id":"card", "expected_rev":3, "currency":"JPY"
             })
         );
     }
 
     #[test]
+    fn a_checkpoint_inverse_keeps_the_previous_decimal_or_clears_a_new_balance() {
+        use serde_json::json;
+
+        let inverse = decl_of("checkpoint.add").expect("checkpoint is declared");
+        let forward = json!({"account_id":"bank", "day":"2026-11-28", "balance":"48.500"});
+        for (replaced, balance) in [
+            (json!({"balance":"-12.345"}), json!("-12.345")),
+            (json!(null), json!(null)),
+        ] {
+            assert_eq!(
+                inverse_input(
+                    inverse,
+                    &forward,
+                    &json!({"written":true, "replaced":replaced})
+                ),
+                json!({"account_id":"bank", "day":"2026-11-28", "balance":balance})
+            );
+        }
+    }
+
+    #[test]
+    fn inverse_self_pair_uses_the_vaults_reported_previous_value() {
+        let inverse = decl_of("budget.set").expect("budget set is declared");
+        let actual = inverse_input(
+            inverse,
+            &serde_json::json!({ "category_id": "food", "month": "2026-11", "amount": "9.00" }),
+            &serde_json::json!({ "changed": true, "replaced": { "amount": "2.50", "carry": true } }),
+        );
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "category_id": "food", "month": "2026-11", "amount": "2.50", "carry": true
+            })
+        );
+    }
+
+    #[test]
+    fn a_timed_measurement_undo_trashes_only_its_sample() {
+        let forward = decl_of("measurement.add").expect("log is declared");
+        let output = serde_json::json!({"id": "sample"});
+        let inverse =
+            inverse_decl(forward, "measurement.clear", &output).expect("sample trash is declared");
+        assert_eq!(inverse.command, "entity.trash");
+        assert_eq!(
+            inverse_input(
+                inverse,
+                &serde_json::json!({"metric":"weight_kg","value":75}),
+                &output
+            ),
+            serde_json::json!({"ids":["sample"]})
+        );
+    }
+
+    #[test]
     fn a_measurement_overwrite_logs_the_previous_value_on_undo() {
-        let forward = decl_of("measurement.log").expect("log is declared");
+        let forward = decl_of("measurement.add").expect("log is declared");
         let output = serde_json::json!({
             "day": "2026-11-28", "metric": "steps", "value": 9000, "replaced": 7200
         });
         let inverse = inverse_decl(forward, "measurement.clear", &output)
             .expect("measurement restore is declared");
-        assert_eq!(inverse.command, "measurement.log");
+        assert_eq!(inverse.command, "measurement.add");
         assert_eq!(
             inverse_input(inverse, &serde_json::json!({ "value": 9000 }), &output),
             serde_json::json!({
@@ -1572,7 +2093,7 @@ mod inverse_tests {
 
     #[test]
     fn a_new_measurement_undo_clears_only_its_new_value() {
-        let forward = decl_of("measurement.log").expect("log is declared");
+        let forward = decl_of("measurement.add").expect("log is declared");
         let output = serde_json::json!({
             "day": "2026-11-28", "metric": "steps", "value": 9000, "replaced": null
         });
@@ -1590,25 +2111,25 @@ mod inverse_tests {
         let (measurements, budgets, checkpoints) = restore_many_receipts(&serde_json::json!({
             "measurement_undo": {
                 "person_id":"self", "day":"2026-11-28", "metric":"steps",
-                "expected_current_value":9000.0, "restore_value":null
+                "expected_current":{"value":9000.0,"stated_value":null,"origin_id":null}, "restore":null
             },
             "budget_undo": {
                 "category_id":"food", "month":"2026-11", "expected_current":{
-                    "amount_minor":900, "carry":false
+                    "amount":"9.00", "carry":false
                 }, "restore":null
             },
             "checkpoint_undo": {
                 "account_id":"checking", "day":"2026-11-28",
-                "expected_balance_minor":10000, "restore_balance_minor":null
+                "expected_balance":"100.00", "restore_balance":null
             }
         }));
         assert_eq!(measurements.len(), 1);
-        assert_eq!(measurements[0]["expected_current_value"], 9000.0);
-        assert!(measurements[0]["restore_value"].is_null());
+        assert_eq!(measurements[0]["expected_current"]["value"], 9000.0);
+        assert!(measurements[0]["restore"].is_null());
         assert_eq!(budgets.len(), 1);
         assert!(budgets[0]["restore"].is_null());
         assert_eq!(checkpoints.len(), 1);
-        assert_eq!(checkpoints[0]["expected_balance_minor"], 10000);
-        assert!(checkpoints[0]["restore_balance_minor"].is_null());
+        assert_eq!(checkpoints[0]["expected_balance"], "100.00");
+        assert!(checkpoints[0]["restore_balance"].is_null());
     }
 }

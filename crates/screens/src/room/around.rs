@@ -71,7 +71,7 @@ fn has_around(kind: &str) -> bool {
 }
 
 /// A civil day's start and end in the vault's zone, in milliseconds.
-fn day_bounds(b: &Build<'_>, day: &str) -> Option<(i64, i64)> {
+pub(super) fn day_bounds(b: &Build<'_>, day: &str) -> Option<(i64, i64)> {
     use centraid_vault::time::zone::parse_wall_iso;
     let zone = b
         .door
@@ -626,6 +626,9 @@ impl RoomScreen for LinkedPhotos {
         );
         match answer {
             Ok(photos) => {
+                // The photo read can return a larger first page than ordinary links.
+                // Advance from the number already drawn on the next More request.
+                b.ui.linked_loaded = b.ui.linked_loaded.max(photos.rows.len());
                 let title = fill(
                     &shared::around_photos(EN),
                     &[(
@@ -776,12 +779,12 @@ pub(super) mod tests {
         let made = |name: &str, input: serde_json::Value| made(&handle, name, input);
         let ana = made("person.add", json!({ "title": "Ana" }));
         let here = made(
-            "event.propose",
+            "event.add",
             json!({ "title": "Board review", "starts": "2026-11-26T10:00",
                     "ends": "2026-11-26T10:30", "timing": "floating", "guests": [{ "person_id": ana }] }),
         );
         let note = made(
-            "note.create",
+            "note.add",
             json!({ "title": "Plans", "body": "After Board review we eat." }),
         );
         let door = Reading {
@@ -801,11 +804,11 @@ pub(super) mod tests {
         for index in 0..150 {
             let at = format!("2026-11-26T{:02}:{:02}", index % 24, index % 60);
             made(
-                "touch.log",
+                "touch.add",
                 json!({ "people": [ana], "kind": "call", "starts": format!("{at}:00.000Z") }),
             );
             made(
-                "event.propose",
+                "event.add",
                 json!({ "title": format!("Event {index}"), "starts": at, "ends": "2026-11-27T01:00",
                         "timing": "floating", "guests": [{ "person_id": ana }] }),
             );

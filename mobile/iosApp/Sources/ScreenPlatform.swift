@@ -3,6 +3,7 @@ import LocalAuthentication
 
 #if os(iOS)
 import AVFoundation
+import CryptoKit
 import ImageIO
 import PDFKit
 import UIKit
@@ -138,7 +139,7 @@ enum FilePerformer {
                 do {
                     var items: [Centraid_Core_V1_ShellPickedItem] = []
                     for result in results {
-                        guard let item = try await copyPhoto(result.itemProvider) else { throw CocoaError(.fileReadUnknown) }
+                        guard let item = try await copyPhoto(result.itemProvider, temporary: pick.temporary) else { throw CocoaError(.fileReadUnknown) }
                         items.append(item)
                     }
                     await MainActor.run { done(pickerResult(items)) }
@@ -173,17 +174,20 @@ enum FilePerformer {
     }
 
     /// One photo from the camera, with what the camera wrote about it, kept out of the phone's own library.
-    static func takePhoto(_ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) {
+    static func takePhoto(
+        temporary: Bool,
+        _ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void
+    ) {
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
             done(.failure(.reason(EffectReason.unavailable)))
             return
         }
-        guard mayUseCamera(done, then: { takePhoto(done) }) else { return }
+        guard mayUseCamera(done, then: { takePhoto(temporary: temporary, done) }) else { return }
         let camera = UIImagePickerController()
         camera.sourceType = .camera
         let holder = CameraHolder { info in
             guard let info else { return done(.failure(.reason(EffectReason.cancelled))) }
-            do { done(.success([try takenPhoto(info)])) }
+            do { done(.success([try takenPhoto(info, temporary: temporary)])) }
             catch {
                 done(.failure(.reason(EffectReason.ofWrite(error, otherwise: EffectReason.unwritable))))
             }
@@ -194,11 +198,13 @@ enum FilePerformer {
         FrontPage.present(camera) { if !$0 { holder.finish(nil) } }
     }
 
-    static func takenPhoto(_ info: [UIImagePickerController.InfoKey: Any]) throws -> Centraid_Core_V1_ShellPickedItem {
+    static func takenPhoto(
+        _ info: [UIImagePickerController.InfoKey: Any],
+        temporary: Bool = false
+    ) throws -> Centraid_Core_V1_ShellPickedItem {
         guard let image = (info[.originalImage] as? UIImage)?.cgImage else { throw CocoaError(.fileReadCorruptFile) }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appendingPathComponent("\(UUID().uuidString).jpg")
+        let place = try Place(in: "room-picks", ext: "jpg", temporary: temporary)
+        let file = place.url
         var about = info[.mediaMetadata] as? [CFString: Any] ?? [:]
         about[kCGImageDestinationLossyCompressionQuality] = 0.95
         let data = NSMutableData()
@@ -207,7 +213,8 @@ enum FilePerformer {
         }
         CGImageDestinationAddImage(writer, image, about as CFDictionary)
         guard CGImageDestinationFinalize(writer) else { throw CocoaError(.fileWriteUnknown) }
-        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try data.write(to: file, options: .atomic)
+        try place.protect()
         var item = Centraid_Core_V1_ShellPickedItem()
         item.path = file.path
         item.name = file.lastPathComponent
@@ -216,29 +223,31 @@ enum FilePerformer {
         return item
     }
 
-    static func scanDocument(_ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) {
+    static func scanDocument(
+        temporary: Bool,
+        _ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void
+    ) {
         guard VNDocumentCameraViewController.isSupported else { done(.failure(.reason(EffectReason.unavailable))); return }
-        guard mayUseCamera(done, then: { scanDocument(done) }) else { return }
+        guard mayUseCamera(done, then: { scanDocument(temporary: temporary, done) }) else { return }
         let scanner = VNDocumentCameraViewController()
-        let holder = DocumentScannerHolder { result in done(result) }
+        let holder = DocumentScannerHolder(temporary: temporary) { result in done(result) }
         scanner.delegate = holder
         scannerHolders.append(holder)
         present(scanner, holder)
     }
 
-    private static func copyPhoto(_ provider: NSItemProvider) async throws -> Centraid_Core_V1_ShellPickedItem? {
+    private static func copyPhoto(_ provider: NSItemProvider, temporary: Bool) async throws -> Centraid_Core_V1_ShellPickedItem? {
         guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true || UTType($0)?.conforms(to: .movie) == true }) else { throw CocoaError(.fileReadUnknown) }
         return try await withCheckedThrowingContinuation { continuation in
             provider.loadFileRepresentation(forTypeIdentifier: type) { source, error in
                 if let error { continuation.resume(throwing: error); return }
                 guard let source else { continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown)); return }
                 do {
-                    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
-                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                     let ext = source.pathExtension.isEmpty ? (UTType(type)?.preferredFilenameExtension ?? "bin") : source.pathExtension
-                    let destination = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+                    let place = try Place(in: "room-picks", ext: ext, temporary: temporary)
+                    let destination = place.url
                     try FileManager.default.copyItem(at: source, to: destination)
-                    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
+                    try place.protect()
                     var item = Centraid_Core_V1_ShellPickedItem()
                     item.path = destination.path
                     item.name = source.lastPathComponent
@@ -286,11 +295,22 @@ enum FilePerformer {
     static func contentTypes(_ accept: [String]) -> [UTType] {
         var types: [UTType] = []
         for entry in accept {
-            let named = entry.trimmingCharacters(in: .whitespaces)
-            if named.isEmpty { continue }
-            let type = named.contains("/")
-                ? UTType(mimeType: named)
-                : UTType(filenameExtension: named.hasPrefix(".") ? String(named.dropFirst()) : named)
+            let named = entry.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            // UTType(mimeType:) resolves specific types only. A family such as image/* would
+            // otherwise fall through to .item and make a movie selectable in an image picker.
+            let type: UTType?
+            switch named {
+            case "": continue
+            case "*/*": return [.item]
+            case "image/*": type = .image
+            case "video/*": type = .movie
+            case "audio/*": type = .audio
+            case "text/*": type = .text
+            default:
+                type = named.contains("/")
+                    ? UTType(mimeType: named)
+                    : UTType(filenameExtension: named.hasPrefix(".") ? String(named.dropFirst()) : named)
+            }
             guard let type, !type.isDynamic else { return [.item] }
             types.append(type)
         }
@@ -298,7 +318,15 @@ enum FilePerformer {
     }
 
     private static let exportPrefix = "centraid-export-"
-    private static let importPrefix = "centraid-import-"
+    private nonisolated static let importPrefix = "centraid-import-"
+
+    static func shareDirectory(fileManager: FileManager = .default) -> URL {
+        fileManager.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+    }
+
+    static func previewDirectory(fileManager: FileManager = .default) -> URL {
+        fileManager.temporaryDirectory.appendingPathComponent("Preview", isDirectory: true)
+    }
 
     static func temporaryExportURL(name: String, fileManager: FileManager = .default) throws -> URL {
         let directory = fileManager.temporaryDirectory
@@ -316,10 +344,18 @@ enum FilePerformer {
     /// An app killed while the save sheet is up, or before the core has read a chosen file, leaves
     /// its copy behind, and that copy may hold the recovery key or a Locker's passwords.
     static func removeAbandonedCopies(fileManager: FileManager = .default) {
+        try? fileManager.removeItem(at: shareDirectory(fileManager: fileManager))
+        try? fileManager.removeItem(at: previewDirectory(fileManager: fileManager))
         let temporary = fileManager.temporaryDirectory
         let names = (try? fileManager.contentsOfDirectory(atPath: temporary.path)) ?? []
-        for name in names where name.hasPrefix(exportPrefix) || name.hasPrefix(importPrefix) {
-            try? fileManager.removeItem(at: temporary.appendingPathComponent(name))
+        for name in names {
+            let file = temporary.appendingPathComponent(name)
+            if name.hasPrefix(exportPrefix) || name.hasPrefix(importPrefix) {
+                try? fileManager.removeItem(at: file)
+            } else if PhoneLibrary.isTemporaryExport(name),
+                      (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                try? fileManager.removeItem(at: file)
+            }
         }
     }
 
@@ -389,6 +425,30 @@ enum FilePerformer {
             ? directory.appendingPathComponent(UUID().uuidString)
             : directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
         return try copyPicked(source, to: destination, protection: .completeUntilFirstUserAuthentication)
+    }
+
+    /// Where a picked file goes. The core deletes a temporary one as soon as it has read it.
+    struct Place: Sendable {
+        let url: URL
+        let protection: FileProtectionType
+
+        init(in folder: String, ext: String, temporary: Bool) throws {
+            let root = FileManager.default.temporaryDirectory
+            let name = UUID().uuidString
+            if temporary {
+                url = root.appendingPathComponent("\(importPrefix)\(name)")
+                protection = .complete
+            } else {
+                let directory = root.appendingPathComponent(folder, isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                url = directory.appendingPathComponent(name).appendingPathExtension(ext)
+                protection = .completeUntilFirstUserAuthentication
+            }
+        }
+
+        func protect() throws {
+            try FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: url.path)
+        }
     }
 
     /// For `ShellPickFile.temporary`: the core deletes this copy as soon as it has read it.
@@ -507,8 +567,12 @@ enum FilePerformer {
     @MainActor
     private final class DocumentScannerHolder: NSObject, @MainActor VNDocumentCameraViewControllerDelegate {
         let done: (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void
+        let temporary: Bool
         var onFinish: () -> Void = {}
-        init(done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) { self.done = done }
+        init(temporary: Bool, done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) {
+            self.temporary = temporary
+            self.done = done
+        }
         func finish(_ result: Result<[Centraid_Core_V1_ShellPickedItem], Failure>) { done(result); onFinish() }
         func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
             controller.dismiss(animated: true) { self.finish(.failure(.reason(EffectReason.cancelled))) }
@@ -524,11 +588,10 @@ enum FilePerformer {
             do {
                 let images = (0..<scan.pageCount).map { scan.imageOfPage(at: $0) }
                 guard let data = FilePerformer.combinedScanPDF(images: images) else { throw CocoaError(.fileWriteUnknown) }
-                let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-scans", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let destination = directory.appendingPathComponent("\(UUID().uuidString).pdf")
+                let place = try Place(in: "room-scans", ext: "pdf", temporary: temporary)
+                let destination = place.url
                 try data.write(to: destination, options: .atomic)
-                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
+                try place.protect()
                 var item = Centraid_Core_V1_ShellPickedItem()
                 item.path = destination.path
                 item.name = KitWords.DOC_SCAN_DEFAULT_FILENAME
@@ -542,18 +605,67 @@ enum FilePerformer {
 
 @MainActor
 enum FileGrantStore {
+    /// A folder's identity outlives one grant. Neither this key nor its stored UUID
+    /// can reopen it. The volume, inode and birth time distinguish renames from
+    /// replacements at the same path. Without all three, decline to identify it.
+    static func rootKey(_ url: URL) -> String? {
+        guard url.isFileURL,
+              let volume = try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,
+              let uuid = UUID(uuidString: volume),
+              let metadata = try? FileManager.default.attributesOfItem(atPath: url.path),
+              metadata[.type] as? FileAttributeType == .typeDirectory,
+              let inode = metadata[.systemFileNumber] as? NSNumber, inode.uint64Value != 0,
+              let birth = metadata[.creationDate] as? Date else { return nil }
+        let identity = "\(uuid.uuidString):\(inode.uint64Value):\(birth.timeIntervalSinceReferenceDate.bitPattern)"
+        let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        return "grant.ios.root.v1.\(digest)"
+    }
+
+    struct Selection {
+        private var roots: Set<String> = []
+        private var references: Set<String>
+
+        init(active: [String]) {
+            references = Set(active)
+        }
+
+        /// The picker supports multiple folders. An active or repeated root is
+        /// already covered. A retired one gets a new, independently revocable grant.
+        @MainActor
+        mutating func pick(_ url: URL, lookup: (String) async -> String?) async throws -> Grant? {
+            var previous: String?
+            if let key = FileGrantStore.rootKey(url) {
+                guard roots.insert(key).inserted else { return nil }
+                if let ref = await lookup(key), UUID(uuidString: ref)?.uuidString.lowercased() == ref {
+                    guard references.insert(ref).inserted else { return nil }
+                    previous = ref
+                }
+            }
+            return try FileGrantStore.make(url: url, previousRef: previous)
+        }
+    }
+
     struct Grant {
         let ref: String
         let label: String
         let bookmark: Data
+        /// Sent only in the initial picker snapshot. Never part of a saved credential.
+        var previousRef: String?
+
+        func pickedOrigin(cursor: String) -> [String: String] {
+            var origin = ["ref": ref, "label": label, "cursor": cursor]
+            origin["previous_ref"] = previousRef
+            return origin
+        }
     }
     private struct Persisted: Codable {
         let v: Int
         let label: String
         let bookmark: String
     }
-    static func make(url: URL) throws -> Grant {
-        Grant(ref: UUID().uuidString.lowercased(), label: url.lastPathComponent, bookmark: try url.bookmarkData())
+    static func make(url: URL, previousRef: String? = nil) throws -> Grant {
+        Grant(ref: UUID().uuidString.lowercased(), label: url.lastPathComponent,
+              bookmark: try url.bookmarkData(), previousRef: previousRef)
     }
     static func encode(_ grant: Grant) -> String? {
         let persisted = Persisted(v: 1, label: grant.label, bookmark: grant.bookmark.base64EncodedString())

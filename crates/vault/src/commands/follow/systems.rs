@@ -220,7 +220,7 @@ pub const SYSTEMS: &[SystemMap] = &[
                 // Judged whole: a day is not an item the screens name one at a time.
                 items: None,
                 take: event::overrides_take,
-                stamp: None,
+                stamp: Some(event::overrides_stamp),
             },
             // The alerts, minutes before, judged whole (`event::shape` states them as an array).
             Child {

@@ -421,7 +421,10 @@ fn ordered(tiles: Vec<reads::PhotoTile>) -> reads::Ordered {
 }
 
 /// The tiles of the photos named, in the order they are named.
-pub(super) fn tiles(b: &mut Build<'_>, ids: &[String]) -> Result<Vec<reads::PhotoTile>, Refused> {
+pub(in crate::room) fn tiles(
+    b: &mut Build<'_>,
+    ids: &[String],
+) -> Result<Vec<reads::PhotoTile>, Refused> {
     let mut tiles = Vec::with_capacity(ids.len());
     for page in ids.chunks(reads::TILES_AT_ONCE) {
         let mut rows = b.run(&reads::TILES, &reads::tiles_of(page))?.rows;
@@ -431,16 +434,27 @@ pub(super) fn tiles(b: &mut Build<'_>, ids: &[String]) -> Result<Vec<reads::Phot
     Ok(tiles)
 }
 
-/// "13 photos, 1 video".
-pub(super) fn counted(total: usize, videos: usize) -> String {
-    let photos = total.saturating_sub(videos);
-    match (photos, videos) {
-        (_, 0) => words::photos_count(EN, photos as u64),
-        (0, _) => words::videos_count(EN, videos as u64),
-        _ => format!(
-            "{}, {}",
-            words::photos_count(EN, photos as u64),
-            words::videos_count(EN, videos as u64)
-        ),
+pub(in crate::room) fn counted(total: usize, videos: usize) -> String {
+    let photos = total.saturating_sub(videos) as u64;
+    let videos = videos as u64;
+    if videos == 0 {
+        return words::photos_count(EN, photos);
     }
+    let clips = words::videos_count(EN, videos);
+    if photos == 0 {
+        clips
+    } else {
+        format!("{}, {clips}", words::photos_count(EN, photos))
+    }
+}
+
+#[test]
+fn finished_counts_keep_the_import_grouping_and_the_right_plural() {
+    assert_eq!(counted(0, 0), "0 photos");
+    assert_eq!(counted(2, 1), "1 photo, 1 video");
+    assert_eq!(counted(999, 0), "999 photos");
+    assert_eq!(counted(1_000, 0), "1,000 photos");
+    assert_eq!(counted(4_167, 457), "3,710 photos, 457 videos");
+    assert_eq!(counted(10_002, 10_001), "1 photo, 10,001 videos");
+    assert_eq!(counted(1_000_000, 1_000_000), "1,000,000 videos");
 }

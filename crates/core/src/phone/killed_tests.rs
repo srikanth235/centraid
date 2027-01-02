@@ -99,7 +99,7 @@ fn back_up(handle: &Handle) -> Result<wire::DrainResponse> {
 fn write(handle: &Handle, title: &str) -> Result<()> {
     handle
         .command(
-            "note.create",
+            "note.add",
             &json!({ "title": title, "body": "a note", "format": "plain" }),
             &format!("note:{title}"),
         )

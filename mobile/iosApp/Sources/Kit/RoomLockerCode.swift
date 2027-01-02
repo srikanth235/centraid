@@ -26,7 +26,7 @@ struct RoomLockerCodeBlock: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+        .kitCard()
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .onChange(of: remaining == 0) { _, expired in
             if expired { onTap(code.refreshSelectorID) }

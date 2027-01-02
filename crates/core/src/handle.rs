@@ -381,6 +381,9 @@ pub struct HandleState {
     /// library writes no key down).
     pub(crate) keys: Option<crate::phone::Keyring>,
     pub(crate) locker_session: Arc<Mutex<Option<LockerSession>>>,
+    pub(crate) fill: crate::locker_fill::Slot,
+    /// The copy the iPhone's fill extension fills from.
+    pub(crate) filling: crate::locker_fill::keeper::Keeper,
     pub(crate) locker_epoch: AtomicU64,
     /// THE LAST REUSE COMPARISON, held in memory only: the sealed password cells it was made from
     /// (ciphertext, so a changed, added, trashed or purged password changes them) and the item ids
@@ -486,6 +489,7 @@ impl Core {
             without_vault,
             pkarr_relays,
             fast_test,
+            filling,
         } = config;
         // BEFORE THE FILE IS TOUCHED. A stale core that opened the vault and
         // then refused would have already run whatever migration its own
@@ -543,6 +547,12 @@ impl Core {
         // of a restore that has not landed — and it draws that rather than
         // being handed a failure. Founding an empty one instead would be a
         // silently empty product over the member's own data.
+        // THE VAULT KEYS, IF THE SHELL HAD THEM (#1029 W15). Derived here and
+        // never written down: see `crate::phone`'s header.
+        let keys = match seed {
+            None => None,
+            Some((seed, index)) => Some(crate::phone::Keyring::derive(&seed, index)?),
+        };
         let vault = if without_vault || (!founded && !create) {
             None
         } else {
@@ -552,14 +562,9 @@ impl Core {
                 create,
                 stamp.as_ref(),
                 None,
+                keys.as_ref().and_then(|keys| keys.fill_watch(&filling)),
                 fast_test,
             )?)
-        };
-        // THE VAULT KEYS, IF THE SHELL HAD THEM (#1029 W15). Derived here and
-        // never written down: see `crate::phone`'s header.
-        let keys = match seed {
-            None => None,
-            Some((seed, index)) => Some(crate::phone::Keyring::derive(&seed, index)?),
         };
         let registry = Arc::new(Registry::with_system_commands()?);
         let launched = std::time::SystemTime::now();
@@ -573,6 +578,8 @@ impl Core {
             path,
             keys,
             locker_session: Arc::new(Mutex::new(None)),
+            fill: crate::locker_fill::Slot::default(),
+            filling,
             locker_epoch: AtomicU64::new(next_locker_epoch()),
             locker_shared_cache: Mutex::new(None),
             locker_password_opens: AtomicU64::new(0),
@@ -625,6 +632,7 @@ impl Core {
             #[cfg(test)]
             progress: tests::Progress::default(),
         });
+        handle.tidy_in_background("centraid-money-repeats", Tidy::Repeats);
         handle.start_trash_tidy();
         handle.start_index_drain();
         handle.start_revision_tidy();
@@ -653,8 +661,9 @@ impl Core {
         create: bool,
         stamp: Option<&Stamp>,
         bytes: Option<&centraid_blobs::ContentBytes>,
+        filling: Option<crate::locker_fill::keeper::Watch>,
     ) -> Result<Vault> {
-        Self::open_vault_with_mode(path, founded, create, stamp, bytes, false)
+        Self::open_vault_with_mode(path, founded, create, stamp, bytes, filling, false)
     }
 
     pub(crate) fn open_vault_with_mode(
@@ -663,6 +672,7 @@ impl Core {
         create: bool,
         stamp: Option<&Stamp>,
         bytes: Option<&centraid_blobs::ContentBytes>,
+        filling: Option<crate::locker_fill::keeper::Watch>,
         fast_test: bool,
     ) -> Result<Vault> {
         let path = path.to_path_buf();
@@ -718,6 +728,10 @@ impl Core {
         // with the sentence `pre_inline_bytes_are_storable` gives them, which
         // names the cause.
         let _ = path;
+        let vault = match filling {
+            Some(watch) => vault.with_fill_watch(Box::new(watch)),
+            None => vault,
+        };
         Ok(match bytes {
             Some(store) => vault.with_blobs(Box::new(store.clone())),
             None => vault,
@@ -749,6 +763,7 @@ const REVISION_BATCH: usize = centraid_vault::history::DEFAULT_ENTITY_BATCH;
 /// Which launch pass a batch belongs to.
 #[derive(Clone, Copy)]
 enum Tidy {
+    Repeats,
     Trash,
     Files,
     /// The search rows a commit left owed (a label of thousands, trashed or restored).
@@ -799,6 +814,22 @@ impl HandleState {
         self.tidy_all(Tidy::Trash)
     }
 
+    /// A room can read the system clock without waiting for the vault writer.
+    /// An injected clock still belongs to the mounted vault.
+    pub(crate) fn room_now_ms(&self) -> i64 {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.room_now_ms();
+        }
+        let system_now = || centraid_vault::Clock::now_ms(&centraid_vault::SystemClock);
+        if self.stamp.is_some() {
+            return crate::screens::ScreenCtx::now_ms(self).unwrap_or_else(system_now);
+        }
+        if self.check_open().is_ok() {
+            self.mark_used();
+        }
+        system_now()
+    }
+
     fn mark_used(&self) {
         let ms = u64::try_from(
             std::time::SystemTime::now()
@@ -828,7 +859,7 @@ impl HandleState {
     /// means the vault was busy and nothing ran.
     fn tidy_step(&self, which: Tidy, after: &str) -> Result<Option<(usize, Option<String>)>> {
         self.check_open()?;
-        if !self.idle() {
+        if !matches!(which, Tidy::Repeats) && !self.idle() {
             return Ok(None);
         }
         // Taken without marking: the tidy's own hold is not a request.
@@ -840,6 +871,20 @@ impl HandleState {
             return Err(CoreError::Unpaired);
         };
         Ok(Some(match which {
+            Tidy::Repeats => {
+                self.refuse_if_read_only()?;
+                let batch = centraid_vault::commands::money_repeat::catch_up_batch(
+                    vault,
+                    &self.registry,
+                    &self.owner(),
+                    after,
+                )?;
+                if !batch.tables.is_empty() {
+                    crate::events::ChangeFeed::new(self.events()).committed(&batch.tables);
+                    self.fold_wal_if_oversized(vault);
+                }
+                (batch.added, batch.next)
+            }
             Tidy::Trash => {
                 let collecting = after == COLLECTING;
                 let cursor = (!collecting && !after.is_empty()).then_some(after);
@@ -948,6 +993,12 @@ impl HandleState {
                             break;
                         }
                     }
+                }
+                #[cfg(test)]
+                if matches!(which, Tidy::Repeats)
+                    && let Some(state) = weak.upgrade()
+                {
+                    state.progress.repeats_finished.signal();
                 }
                 #[cfg(test)]
                 if matches!(which, Tidy::Trash)
@@ -1162,6 +1213,7 @@ impl HandleState {
             if no_export_running {
                 let _ = std::fs::remove_file(staging.join("export.zip"));
                 crate::screens::clear_stale_room_exports(&staging);
+                crate::painted::clear(&staging);
             }
         }
         if let Ok(mut held) = self.bytes.lock() {
@@ -1188,6 +1240,11 @@ impl HandleState {
     #[must_use]
     pub fn bytes(&self) -> Option<centraid_blobs::ContentBytes> {
         self.bytes.lock().ok().and_then(|held| held.clone())
+    }
+
+    pub(crate) fn painted_pdf(&self, hash: &str) -> Option<String> {
+        let copy = crate::painted::copy_of(&self.bytes()?, hash)?;
+        copy.into_os_string().into_string().ok()
     }
 
     /// Answer one request.
@@ -1239,6 +1296,10 @@ impl HandleState {
         kind: RequestKind,
     ) -> Result<wire::Response> {
         match self.dispatch(request, request_id, kind) {
+            Err(error @ CoreError::VaultMoved { .. }) => {
+                self.follow_vault_moved();
+                Err(error)
+            }
             Err(error) if self.plane.blames_the_record(&error) => Err(match request.kind {
                 Some(wire::request::Kind::Drain(_)) => CoreError::Unpaired,
                 _ => CoreError::Refused {
@@ -1255,8 +1316,39 @@ impl HandleState {
         // screen reading `backup-status` hears it as a change to
         // [`crate::phone::backup_reads::TABLE`].
         if crate::phone::backup_reads::moves_the_ledger(request) {
+            if let Err(error) = self.filling.backup_moved(self) {
+                tracing::warn!(%error, "what Locker fills does not know the backup moved");
+            }
             self.backup_moved();
         }
+    }
+
+    pub(crate) fn fill_watch(&self) -> Option<crate::locker_fill::keeper::Watch> {
+        self.keys.as_ref()?.fill_watch(&self.filling)
+    }
+
+    pub fn filling(&self) -> crate::locker_fill::keeper::Keeper {
+        self.filling.clone()
+    }
+
+    /// Make the copy the phone's fill extension reads true of this vault, when it is in front.
+    pub fn settle_filling(&self) {
+        if let Err(error) = self.filling.settle(self) {
+            tracing::warn!(%error, "what Locker fills could not be copied");
+        }
+    }
+
+    fn say_filling(&self, said: &wire::LockerFillCopy) -> Result<wire::LockerFillResponse> {
+        let front = self.foreground_if_shelved();
+        let state = match &front {
+            Some(front) => Some(&**front),
+            None if self.vaults().is_none() => Some(self),
+            None => None,
+        };
+        Ok(wire::LockerFillResponse {
+            copied: self.filling.say(state, said)?.into(),
+            ..Default::default()
+        })
     }
 
     pub(crate) fn backup_moved(&self) {
@@ -1433,6 +1525,10 @@ impl HandleState {
         self.vaults.get()
     }
 
+    pub(crate) fn vault_unopened(&self) -> bool {
+        self.vaults.get().is_some_and(|shelf| shelf.unopened())
+    }
+
     /// THE VAULT IN FRONT, when this core is a shelf's door and the phone holds
     /// one. A core that is not a door answers its own requests, and so does a
     /// door with nothing in front: it holds no vault, so a read says
@@ -1449,9 +1545,15 @@ impl HandleState {
         use wire::request::Kind as K;
         self.vaults.get()?;
         match &request.kind {
-            None | Some(K::Hello(_) | K::Screen(_) | K::Room(_) | K::Phrase(_) | K::Restore(_)) => {
-                None
-            }
+            None
+            | Some(
+                K::Hello(_)
+                | K::Screen(_)
+                | K::Room(_)
+                | K::LockerFill(_)
+                | K::Phrase(_)
+                | K::Restore(_),
+            ) => None,
             Some(K::Stage(stage)) if !stage.owner_vault_id.is_empty() => {
                 self.vaults.get()?.core_of(&stage.owner_vault_id)
             }
@@ -1534,6 +1636,11 @@ impl HandleState {
             let (next, tables) = self.events.next_announcing(left);
             match next {
                 Next::Event(event) => {
+                    if let Some(wire::event::Kind::Effect(effect)) = &event.kind
+                        && !self.follow_effect_current(effect)
+                    {
+                        continue;
+                    }
                     let host = self.screens.get();
                     match (&event.kind, host) {
                         // A wake is the runtime's own marker: it is handled
@@ -1620,6 +1727,7 @@ impl HandleState {
             .locker_session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.fill.clear();
         self.events.close();
         // THE VAULTS THE SHELF HOLDS GO WITH THE DOOR TO THEM.
         if let Some(vaults) = self.vaults.get() {
@@ -1816,6 +1924,24 @@ impl HandleState {
         install: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let target = self.core_over(path);
+        if let Some(target) = &target {
+            target.filling.changing(target.vault_hex().as_deref())?;
+        }
+        let answer = self.install_over(target.as_ref(), path, paired, cancellation, install);
+        if let Some(target) = &target {
+            target.settle_filling();
+        }
+        answer
+    }
+
+    fn install_over<T>(
+        &self,
+        target: Option<&Handle>,
+        path: &std::path::Path,
+        paired: &crate::phone::pair::GrantedToken,
+        cancellation: Option<&Cancellation>,
+        install: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         let Some(target) = target else {
             if let Some(stop) = cancellation {
                 stop.check()?;
@@ -1855,13 +1981,23 @@ impl HandleState {
                 false,
                 target.stamp.as_ref(),
                 bytes.as_ref(),
+                target.fill_watch(),
             )?);
             return Err(error.into());
         }
         let ledgers = target.plane.ledgers();
         let retired = ledgers.retire();
         let answer = install();
-        let open = || Core::open_vault(path, true, false, target.stamp.as_ref(), bytes.as_ref());
+        let open = || {
+            Core::open_vault(
+                path,
+                true,
+                false,
+                target.stamp.as_ref(),
+                bytes.as_ref(),
+                target.fill_watch(),
+            )
+        };
         // The journal goes first: a file opened while it stands is undone by the next launch,
         // with whatever the member wrote to it.
         let reopen_old = || crate::phone::swap::recover(path).and_then(|()| open());
@@ -1941,6 +2077,7 @@ impl HandleState {
             .locker_session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        target.fill.clear();
         target
             .locker_epoch
             .store(next_locker_epoch(), Ordering::SeqCst);
@@ -1991,8 +2128,10 @@ impl HandleState {
         let unread = |state: &DeviceState| self.photo_library_unread(state);
         let mut status =
             crate::phone::backup_status(&self.plane, vault, self.keys.as_ref(), &unread)?;
-        if vault.is_some() && self.bytes().is_some() {
-            status.restoring = crate::phone::restore_progress(&self.plane, &unread)?;
+        if vault.is_some()
+            && let Some(bytes) = self.bytes()
+        {
+            status.restoring = crate::phone::restore_progress(&self.plane, bytes.store(), &unread)?;
         }
         status.checking = Some(self.check_progress.read()).filter(|check| check.running);
         Ok(status)
@@ -2043,6 +2182,15 @@ impl HandleState {
         centraid_vault::Principal::owner(OWNER_DEVICE)
     }
 
+    pub(crate) fn pdf_signature_key(&self) -> Result<centraid_vault::pdf::SignatureKey> {
+        let keys = self.keys.as_ref().ok_or_else(|| CoreError::Unavailable {
+            reason: "The signature needs this vault’s key.".to_owned(),
+        })?;
+        Ok(centraid_vault::pdf::SignatureKey::derive(
+            keys.vault.root.as_bytes(),
+        ))
+    }
+
     /// RUN ONE REGISTERED COMMAND BY NAME, IN RUST (#1135).
     ///
     /// Not a door a shell reaches: the FFI carries no command request, and a
@@ -2078,9 +2226,35 @@ impl HandleState {
         invoke_key: &str,
         quiet: bool,
     ) -> Result<centraid_vault::commands::CommandOutcome> {
+        self.command_then(name, input, invoke_key, quiet, |_, outcome| Ok(outcome))
+    }
+
+    pub(crate) fn command_then<T>(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+        quiet: bool,
+        finish: impl FnOnce(&Vault, centraid_vault::commands::CommandOutcome) -> Result<T>,
+    ) -> Result<T> {
+        self.command_keyed_then(name, input, invoke_key, quiet, None, finish)
+    }
+
+    pub(crate) fn command_keyed_then<T>(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+        quiet: bool,
+        key: Option<&centraid_vault::action_key::KeyMark<'_>>,
+        finish: impl FnOnce(&Vault, centraid_vault::commands::CommandOutcome) -> Result<T>,
+    ) -> Result<T> {
         self.check_open()?;
         if let Some(front) = self.foreground_if_shelved() {
-            return front.command_as(name, input, invoke_key, quiet);
+            if key.is_some() {
+                return Err(CoreError::Unpaired);
+            }
+            return front.command_then(name, input, invoke_key, quiet, finish);
         }
         self.refuse_if_read_only()?;
         let call = crate::api::Invocation {
@@ -2093,12 +2267,34 @@ impl HandleState {
             actor: None,
         };
         let changes = crate::events::ChangeFeed::new(self.events());
-        let owner = self.owner();
+        let owner = if name == "document.set_signature" {
+            self.owner().with_signature_key(self.pdf_signature_key()?)
+        } else {
+            self.owner()
+        };
         self.with_vault(|vault| {
-            let outcome =
-                crate::api::command(vault, &self.registry, &owner, &call, &changes, None)?;
+            let outcome = if key.is_some() {
+                crate::api::invoke_if(
+                    vault,
+                    &self.registry,
+                    &owner,
+                    &call,
+                    &changes,
+                    key,
+                    crate::device::inbox::receipt,
+                )?
+            } else {
+                crate::api::command(vault, &self.registry, &owner, &call, &changes, None)?
+            };
             self.fold_wal_if_oversized(vault);
-            Ok(outcome)
+            if outcome.status == centraid_vault::CommandStatus::Executed
+                && !outcome.replayed
+                && (name == "txn.import_repeat"
+                    || (name == "txn.add_repeat" && outcome.output["more"] == true))
+            {
+                self.tidy_in_background("centraid-money-repeats", Tidy::Repeats);
+            }
+            finish(vault, outcome)
         })
     }
 
@@ -2225,6 +2421,17 @@ impl HandleState {
             K::ContentUrls(refs) => Ok(response(wire::response::Kind::ContentUrls(
                 self.with_vault(|vault| crate::api::content_urls(vault, refs))?,
             ))),
+            K::DocumentText(ask) => {
+                let changes = crate::events::ChangeFeed::new(self.events());
+                let answer = self.with_vault(|vault| {
+                    let answer = crate::api::document_text(vault, ask, &changes)?;
+                    if ask.result.is_some() {
+                        self.fold_wal_if_oversized(vault);
+                    }
+                    Ok(answer)
+                })?;
+                Ok(response(wire::response::Kind::DocumentText(answer)))
+            }
             K::Stage(frame) => Ok(response(wire::response::Kind::Stage(self.stage(frame)?))),
             // THE VAULT IS FOUNDED INSIDE THE FILE THIS HANDLE IS OPEN ON
             // (#1029 W5, hand-off 1). `with_vault` is what answers
@@ -2360,7 +2567,7 @@ impl HandleState {
             // events. A core with no runtime attached refuses by name.
             K::Screen(request) => {
                 if let Some(wire::screen_request::Kind::Environment(environment)) = &request.kind {
-                    self.hear_hour_cycle(environment.hour_cycle_12);
+                    self.hear_clock(environment);
                 }
                 let host = self.screens.get().ok_or_else(|| CoreError::Unsupported {
                     type_url: "centraid.core.v1.ScreenRequest".to_owned(),
@@ -2370,6 +2577,12 @@ impl HandleState {
                 ))))
             }
             // THE APP PLANE: a room by key and a room's events, and the notification service.
+            K::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::MemberWidgets(request)),
+            }) => Ok(response(wire::response::Kind::Room(wire::RoomResponse {
+                member_widgets: Some(self.member_widget_request(request)?),
+                ..Default::default()
+            }))),
             K::Room(request) => {
                 let host = self.rooms.get().ok_or_else(|| CoreError::Unsupported {
                     type_url: "centraid.core.v1.RoomRequest".to_owned(),
@@ -2414,8 +2627,32 @@ impl HandleState {
                         });
                     }
                 }
-                Ok(response(wire::response::Kind::Room(
-                    host.call(self, &request)?,
+                let answer = host.call(self, &request)?;
+                if let Some(wire::room_request::Kind::Lifecycle(lifecycle)) = &request.kind {
+                    if lifecycle.phase() == wire::room_lifecycle::Phase::Foreground {
+                        let front = self.foreground_if_shelved();
+                        if front.is_some() || self.vaults().is_none() {
+                            front
+                                .as_deref()
+                                .unwrap_or(self)
+                                .tidy_in_background("centraid-money-repeats", Tidy::Repeats);
+                        }
+                    }
+                    self.follow_lifecycle(lifecycle);
+                }
+                Ok(response(wire::response::Kind::Room(answer)))
+            }
+            K::LockerFill(request) => {
+                if let Some(wire::locker_fill_request::Kind::Copy(said)) = &request.kind {
+                    return Ok(response(wire::response::Kind::LockerFill(
+                        self.say_filling(said)?,
+                    )));
+                }
+                let host = self.rooms.get().ok_or_else(|| CoreError::Unsupported {
+                    type_url: "centraid.core.v1.LockerFillRequest".to_owned(),
+                })?;
+                Ok(response(wire::response::Kind::LockerFill(
+                    host.fill(self, request)?,
                 )))
             }
             K::Device(request) => Ok(response(wire::response::Kind::Device(
@@ -2439,15 +2676,20 @@ impl HandleState {
             // `phone.proto` and `crate::phone`.
             K::FetchOriginal(request) => {
                 let runtime = self.runtime_handle()?;
-                Ok(response(wire::response::Kind::FetchOriginal(
-                    crate::phone::fetch::fetch_original_cancellable(
-                        self,
-                        self.keyring()?,
-                        request,
-                        &runtime,
-                        Some(cancellation),
-                    )?,
-                )))
+                let mut fetched = crate::phone::fetch::fetch_original_cancellable(
+                    self,
+                    self.keyring()?,
+                    request,
+                    &runtime,
+                    Some(cancellation),
+                )?;
+                if request.paint_marks
+                    && !fetched.path.is_empty()
+                    && let Some(copy) = self.painted_pdf(&hex::encode(&request.content_hash))
+                {
+                    fetched.path = copy;
+                }
+                Ok(response(wire::response::Kind::FetchOriginal(fetched)))
             }
             K::Pins(_) => Ok(response(wire::response::Kind::Pins(crate::phone::pins(
                 &self.plane,
@@ -2458,6 +2700,9 @@ impl HandleState {
             K::RestoreState(request) => Ok(response(wire::response::Kind::RestoreState(
                 crate::phone::restore_state(
                     &self.plane,
+                    self.bytes()
+                        .as_ref()
+                        .map(centraid_blobs::ContentBytes::store),
                     &|state| self.photo_library_unread(state),
                     request,
                 )?,
@@ -4180,6 +4425,7 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // A LOCATION LOOKUP IS BOUNDED: it is capped at
             // `api::MAX_CONTENT_URLS` rows of index reads and moves no bytes.
             | K::ContentUrls(_)
+            | K::DocumentText(_)
             // ONE STAGING FRAME IS BOUNDED, whatever the whole object costs:
             // a chunk is at most `stage::MAX_CHUNK_BYTES` and `end` hashes
             // what is already in memory. The UNBOUNDED thing is the shell's
@@ -4225,6 +4471,9 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // A ROOM EVENT IS A HANDFUL OF READS AND ONE ACTION; THE NOTIFICATION SERVICE'S
             // DOORS READ THE ALERT INDEX AND RUN IDEMPOTENT COMMANDS, EACH BOUNDED.
             | K::Room(_)
+            // A FILL ASK KEEPS WHAT THE PHONE SENT AND NAMES A ROOM; what was left for the app before
+            // it is at most `fill_copy::MOST_WAITING` commands.
+            | K::LockerFill(_)
             | K::Device(_)
             | K::Follow(_)
             | K::Notify(_)
@@ -4398,6 +4647,7 @@ mod tests {
     #[derive(Default)]
     pub(super) struct Progress {
         pub(super) trash_finished: Signal,
+        pub(super) repeats_finished: Signal,
         pub(super) route_locked: Signal,
         pub(super) route_registered: Signal,
     }
@@ -4479,6 +4729,118 @@ mod tests {
                 .expect("it founds");
             Self { dir, handle }
         }
+    }
+
+    #[test]
+    fn money_repeat_catches_missed_days_on_open_without_writing_them_again() {
+        use centraid_domain::apps::money::TXN_ACTIVITY;
+        use centraid_domain::read::{Args, Reader};
+        use centraid_vault::clock::{FixedClock, SeededIds};
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().expect("a directory");
+        let file = dir.path().join("vault.db");
+        let clock = Arc::new(FixedClock::frozen());
+        let ids = Arc::new(SeededIds::new("money-repeat-open"));
+        let config = || CoreConfig::new(&file).with_clock(clock.clone(), ids.clone());
+        let handle = Core::open(config()).expect("opens");
+        let id = handle
+            .with_vault(|vault| {
+                vault.found("Test", "Owner")?;
+                Ok(vault.ids().next())
+            })
+            .expect("founds");
+        let account = handle
+            .command(
+                "account.add",
+                &json!({
+                    "title":"Everyday","type":"checking","currency":"USD"
+                }),
+                "repeat-account",
+            )
+            .expect("creates an account");
+        let added = handle
+            .command(
+                "txn.add_repeat",
+                &json!({
+                    "id":id,"account_id":account.output["id"],
+                    "term":{"starts_on":"2026-01-02","mode":"auto","rrule":"FREQ=DAILY;COUNT=3",
+                            "payment":{"title":"Bus","amount":"2.20","flow":"out"}}
+                }),
+                "repeat-plan",
+            )
+            .expect("creates a repeat");
+        assert_eq!(added.output["added"], json!([]));
+        handle.close();
+        clock.advance_days(6);
+        for _ in 0..2 {
+            let opened = Core::open(config()).expect("reopens");
+            opened
+                .progress
+                .repeats_finished
+                .wait("the launch pass never finished");
+            let rows = Reader::open(&file)
+                .expect("read door")
+                .all(&TXN_ACTIVITY, &Args::new())
+                .expect("activity");
+            assert_eq!(
+                rows.iter()
+                    .map(|row| row.posted_on.as_str())
+                    .collect::<Vec<_>>(),
+                ["2026-01-04", "2026-01-03", "2026-01-02"]
+            );
+            assert!(
+                rows.iter()
+                    .all(|row| row.expected && row.amount_minor == -220)
+            );
+            opened.close();
+        }
+    }
+
+    #[test]
+    fn room_system_clock_does_not_need_the_writer() {
+        let scratch = Scratch::founded();
+        let handle = scratch.handle.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        let writer = scratch.handle.vault.lock().expect("the writer is held");
+        scratch.handle.last_used.store(u64::MAX, Ordering::Relaxed);
+        let reader = std::thread::spawn(move || {
+            let _ = send.send(crate::rooms::RoomCtx::now_ms(&*handle));
+        });
+        // Only the order matters. Release the guard even if the reader wrongly waits for it.
+        let tick = receive.recv_timeout(Duration::from_secs(5));
+        drop(writer);
+        tick.expect("the room clock answers while the writer is held");
+        reader.join().expect("the reader finished");
+        assert_ne!(scratch.handle.last_used.load(Ordering::Relaxed), u64::MAX);
+    }
+
+    #[test]
+    fn room_clock_respects_the_mounted_vault_and_handle_state() {
+        use centraid_vault::clock::{FixedClock, SeededIds};
+        let dir = tempfile::tempdir().expect("a directory");
+        let clock = Arc::new(FixedClock::at(1234));
+        let config = || {
+            CoreConfig::new(dir.path().join("vault.db"))
+                .with_clock(clock.clone(), Arc::new(SeededIds::new("room-clock")))
+        };
+        let empty = Core::open(config().without_vault()).expect("unmounted");
+        assert_eq!(crate::screens::ScreenCtx::now_ms(&*empty), None);
+        assert_ne!(crate::rooms::RoomCtx::now_ms(&*empty), 1234);
+        let handle = Core::open(config()).expect("mounted");
+        assert_eq!(crate::rooms::RoomCtx::now_ms(&*handle), 1234);
+        clock.advance_ms(20);
+        assert_eq!(crate::rooms::RoomCtx::now_ms(&*handle), 1254);
+        handle.close();
+        assert_eq!(crate::screens::ScreenCtx::now_ms(&*handle), None);
+        assert_ne!(crate::rooms::RoomCtx::now_ms(&*handle), 1254);
+
+        let scratch = Scratch::founded();
+        let _ = scratch.handle.poison("clock");
+        scratch.handle.last_used.store(u64::MAX, Ordering::Relaxed);
+        assert_eq!(crate::screens::ScreenCtx::now_ms(&*scratch.handle), None);
+        let _ = crate::rooms::RoomCtx::now_ms(&*scratch.handle);
+        assert_eq!(scratch.handle.last_used.load(Ordering::Relaxed), u64::MAX);
     }
 
     #[test]
@@ -5485,6 +5847,65 @@ mod tests {
         );
     }
 
+    #[test]
+    fn document_text_wire_rejects_results_after_switching_vaults() {
+        let scratch = Scratch::founded();
+        let handle = &scratch.handle;
+        handle
+            .open_own_bytes(scratch.dir.join("vault.bytes"))
+            .expect("a byte store");
+        let bytes = b"%PDF-1.7";
+        let blob = centraid_vault::bytes::BlobStore::put(&handle.bytes().expect("a door"), bytes)
+            .expect("a staged PDF");
+        handle.command(
+            "document.add",
+            &serde_json::json!({"title":"Board", "blob":blob, "size":bytes.len(), "media_type":"application/pdf"}),
+            "document-text-test",
+        ).expect("document added");
+        let ask = |owner: &str, text: Option<&str>| {
+            let query = wire::DocumentTextRequest {
+                owner_vault_id: owner.to_owned(),
+                before_row: 0,
+                result: text.map(|words| wire::DocumentTextResult {
+                    content_id: blob.clone(),
+                    text: words.to_owned(),
+                }),
+            };
+            let request = wire::Request {
+                kind: Some(wire::request::Kind::DocumentText(query)),
+            };
+            let Some(wire::response::Kind::DocumentText(page)) =
+                handle.call(&request).expect("answer").kind
+            else {
+                panic!("missing document text page");
+            };
+            page
+        };
+        let page = ask("", None);
+        assert_eq!(page.files.len(), 1);
+        assert_eq!(page.files[0].content_id, blob);
+        assert!(ask("other", None).files.is_empty());
+        assert!(ask("other", Some("foreign")).owner_vault_id.is_empty());
+        assert!(ask("", Some("anonymous")).owner_vault_id.is_empty());
+        assert_eq!(ask("", None).files.len(), 1);
+        let changes = || {
+            let mut tables = Vec::new();
+            while let Ok(Some(event)) = handle.next_event(Duration::from_millis(20)) {
+                if let Some(wire::event::Kind::Change(change)) = event.kind {
+                    tables.push(change.table);
+                }
+            }
+            tables
+        };
+        assert!(changes().iter().any(|name| name == "document"));
+        ask(&page.owner_vault_id, Some("orchard"));
+        assert!(ask("", None).files.is_empty());
+        let updated = changes();
+        assert!(updated.iter().any(|name| name == "derivative"));
+        assert!(updated.iter().any(|name| name.starts_with("search:")));
+        assert!(!updated.iter().any(|name| name == "document"));
+    }
+
     /// A PHOTOGRAPH'S BYTES, LOCATED OVER THE WIRE (#1080 ruling 6): a path for
     /// the store's own file, the library's identifier for an original the
     /// operating system's library holds and the phone never copied, and
@@ -6230,6 +6651,50 @@ mod tests {
         Scratch { dir, handle }
     }
 
+    #[test]
+    fn pdf_signature_requires_the_open_vault_and_uses_one_guarded_undo() {
+        use crate::rooms::RoomCtx;
+        let drawing = centraid_vault::pdf::Drawing {
+            strokes: vec![vec![[0.0, 0.7], [0.5, 0.3], [1.0, 1.0]]],
+        };
+        let unkeyed = Scratch::founded();
+        assert!(unkeyed.handle.seal_pdf_signature(&drawing).is_err());
+        assert!(unkeyed.handle.pdf_signature().is_err());
+        let keyed = unlocked();
+        let handle = &keyed.handle;
+        let sealed = handle.seal_pdf_signature(&drawing).unwrap();
+        let initial = handle.pdf_signature().unwrap();
+        assert_eq!(initial.rev, 0);
+        assert!(initial.drawing.is_none());
+        let input = serde_json::json!({"expected_rev":initial.rev,"sealed":sealed});
+        let save = || {
+            RoomCtx::command(
+                &**handle,
+                "document.set_signature",
+                &input,
+                "save-signature",
+            )
+        };
+        let saved = save().unwrap();
+        assert_eq!(saved.status, centraid_vault::CommandStatus::Executed);
+        assert!(matches!(
+            save(),
+            Err(CoreError::Vault(centraid_vault::VaultError::Refused { .. }))
+        ));
+        let actual = handle.pdf_signature().unwrap();
+        assert_eq!(actual.rev, 1);
+        assert_eq!(actual.drawing.unwrap().strokes, drawing.strokes);
+        let cleared = RoomCtx::command(
+            &**handle,
+            "document.set_signature",
+            &saved.output["replaced"],
+            "undo-signature",
+        )
+        .unwrap();
+        assert_eq!(cleared.status, centraid_vault::CommandStatus::Executed);
+        assert!(handle.pdf_signature().unwrap().drawing.is_none());
+    }
+
     fn ask(scratch: &Scratch, kind: wire::request::Kind) -> Result<wire::response::Kind> {
         scratch
             .handle
@@ -6308,12 +6773,14 @@ mod tests {
             ),
             (
                 wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                    paint_marks: false,
                     content_hash: vec![7; 31],
                 }),
                 wire::ErrorCode::InvalidRequest,
             ),
             (
                 wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                    paint_marks: false,
                     content_hash: vec![7; 32],
                 }),
                 wire::ErrorCode::InvalidRequest,
@@ -6913,6 +7380,70 @@ mod tests {
             "the command ran; reason was `{:?}`",
             outcome.reason
         );
+    }
+
+    #[test]
+    fn camera_roll_status_cannot_count_an_original_as_both_pending_and_imported() {
+        let scratch = Scratch::founded();
+        let handle = &scratch.handle;
+        let state = handle.plane().state().expect("ledger");
+        let candidate = centraid_vault::backup::state::DiscoveryCandidate {
+            origin_id: [8; 16],
+            external_id: "photo-1".to_owned(),
+            version_token: "v1".to_owned(),
+            media_type: "image/jpeg".to_owned(),
+            size_hint: Some(5),
+            paired_roles: "[]".to_owned(),
+            metadata_json: "{}".to_owned(),
+            ..Default::default()
+        };
+        state
+            .put_discovery_candidates(std::slice::from_ref(&candidate))
+            .expect("queued");
+        let counts = || {
+            let status = handle.backup_standing().expect("status");
+            (status.photos_total, status.discovery_pending)
+        };
+        assert_eq!(counts(), (1, 1));
+        let input = serde_json::json!({
+            "origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},
+            "records":[{
+                "external_id":candidate.external_id,"device_id":"this-phone","size":5,
+                "fields":{"blob":"aa".repeat(32),"media_type":"image/jpeg","taken_at":"2025-07-01T10:00:00.000Z"}
+            }],
+            "complete":false
+        });
+        handle
+            .command_then(
+                "follow.camera_roll",
+                &input,
+                "camera-count",
+                false,
+                |vault, outcome| {
+                    assert_eq!(outcome.status, centraid_vault::CommandStatus::Executed);
+                    let midway = state.blob_status().expect("ledger during publication");
+                    assert_eq!(midway.tiers.iter().map(|t| t.photos).sum::<u64>(), 1);
+                    assert_eq!(midway.discovery_pending, 1);
+                    assert!(matches!(
+                        handle.vault.try_lock(),
+                        Err(std::sync::TryLockError::WouldBlock)
+                    ));
+                    let (writes, _) = vault.read(centraid_vault::clock::writes_and_written_at)?;
+                    assert!(
+                        state
+                            .commit_discovery_candidate(
+                                &candidate.origin_id,
+                                &candidate.external_id,
+                                &candidate.version_token,
+                                u64::try_from(writes).expect("nonnegative writes"),
+                            )
+                            .expect("candidate is committed")
+                    );
+                    Ok(())
+                },
+            )
+            .expect("camera import");
+        assert_eq!(counts(), (1, 0));
     }
 
     /// THE KEY IS REQUIRED: it is the caller's correlation key, and a command

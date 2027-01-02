@@ -29,6 +29,21 @@ struct CalendarMonthGroup: Sendable, Identifiable {
 }
 
 enum CalendarGridMath {
+    static let yearSpacing: CGFloat = 10
+
+    /// A two-digit date, including bold Today, must fit seven times inside each month.
+    /// Keep at least one point between dates even before the large-text layout takes over.
+    static func yearMonthColumns(width: CGFloat, digitSize: CGFloat, size: DynamicTypeSize) -> Int {
+        guard size < Theme.reflowSize else { return 1 }
+        let font = UIFont.centraid(digitSize, weight: .bold)
+        let cellWidth = ("88" as NSString).size(withAttributes: [.font: font]).width + 1
+        let cardWidth = 2 * yearSpacing + 7 * cellWidth
+        let available = width - 2 * CentraidGeometry.pageMargin
+        if available >= 3 * cardWidth + 2 * yearSpacing { return 3 }
+        if available >= 2 * cardWidth + yearSpacing { return 2 }
+        return 1
+    }
+
     /// A Month cell names its events while their lines fit, and falls back to one dot at the largest
     /// text sizes, where seven columns leave no room for a word (owner, 2026-12-04).
     static func monthCellNamesEvents(_ size: DynamicTypeSize) -> Bool {
@@ -37,10 +52,32 @@ enum CalendarGridMath {
 
     static let hourHeight: CGFloat = 60
     static let totalGridHeight: CGFloat = hourHeight * 24
+    // Align the first rule with the center of the gutter’s first hour, and leave
+    // the same room at the bottom for a full clock badge at 23:59.
+    static let gridEdge: CGFloat = hourHeight / 2
     static let hourGutterWidth: CGFloat = 46
 
-    static func hourGutterWidth(for size: DynamicTypeSize) -> CGFloat {
-        size >= Theme.reflowSize ? 66 : hourGutterWidth
+    static func hourGutterWidth(for size: DynamicTypeSize, view: Centraid_Core_V1_RoomCalendarView = .week) -> CGFloat {
+        if view == .day || view == .threeDays { return stripWidth(for: size) - eventInset }
+        return size >= Theme.reflowSize ? 66 : hourGutterWidth
+    }
+
+    static let eventInset: CGFloat = 2
+    static let labelGap: CGFloat = 6
+    static let badgeInset: CGFloat = 6
+
+    /// From the edge of the screen to where events start, in Day and Three days. The now badge is
+    /// the widest thing in it, so larger text widens it by what the badge needs.
+    static func stripWidth(for size: DynamicTypeSize) -> CGFloat {
+        let font: UIFont = Theme.uiFont(KitType.badge.role, .light, min(size, Theme.reflowSize))
+        let clock: CGFloat = ("00:00" as NSString).size(withAttributes: [.font: font]).width
+        let badge: CGFloat = clock + 2 * badgeInset
+        return max(52, badge.rounded(.up) + labelGap)
+    }
+
+    static func showsHourMark(_ hour: Int, now: UInt32?) -> Bool {
+        guard let now, now < 1440 else { return true }
+        return abs(Int(now) - hour * 60) > 24
     }
 
     /// A title and the same without its last word, and so on down to its first.
@@ -106,14 +143,42 @@ enum CalendarGridMath {
         }
     }
 
-    /// The now line's clock: "13:36" on a 24-hour phone, "1:36 PM" on a 12-hour one, so the pill says its half of the day.
+    /// The now line's clock: "13:36" on a 24-hour phone, "1:36" on a 12-hour one, where the hours
+    /// beside it say which half of the day it is.
     static func nowLabel(minute: UInt32, twelveHour: Bool) -> String {
         let hour = Int(minute) / 60 % 24
-        let clock = twelveHour ? (hour % 12 == 0 ? 12 : hour % 12) : hour
-        let time = String(format: twelveHour ? "%d:%02d" : "%02d:%02d", clock, Int(minute) % 60)
-        guard twelveHour else { return time }
+        let clock = twelveHour ? (hour + 11) % 12 + 1 : hour
+        return String(format: twelveHour ? "%d:%02d" : "%02d:%02d", clock, Int(minute) % 60)
+    }
+
+    /// A whole clock time, with its half of the day on a 12-hour phone.
+    static func clockLabel(minute: UInt32, locale: Locale = .current) -> String {
+        let clock = nowLabel(minute: minute, twelveHour: keepsTwelveHour(locale))
+        guard keepsTwelveHour(locale) else { return clock }
         let formatter = DateFormatter()
-        return "\(time) \(hour < 12 ? formatter.amSymbol! : formatter.pmSymbol!)"
+        formatter.locale = locale
+        return "\(clock) \(minute % 1440 < 720 ? formatter.amSymbol ?? "" : formatter.pmSymbol ?? "")"
+    }
+
+    /// An event as it reads at another start.
+    static func retimed(_ item: Centraid_Core_V1_RoomCalendarItem, minute: UInt32) -> Centraid_Core_V1_RoomCalendarItem {
+        var moved = item
+        moved.startMinute = minute
+        moved.timeLabel = "\(clockLabel(minute: minute)) – \(clockLabel(minute: minute + item.lengthMinutes))"
+        moved.detail = ""
+        return moved
+    }
+
+    /// Where an event stands in its column.
+    static func frame(of placement: CalendarTimedPlacement, laneSpace: CGFloat, leastHeight: CGFloat) -> CGRect {
+        let laneWidth: CGFloat = laneSpace / CGFloat(max(placement.laneCount, 1))
+        let top = minuteOffset(placement.startMinute)
+        return CGRect(
+            x: CGFloat(placement.lane) * laneWidth + eventInset,
+            y: top,
+            width: max(laneWidth - 4, 8),
+            height: max(minuteOffset(placement.endMinute) - top, leastHeight)
+        )
     }
 
     static func keepsTwelveHour(_ locale: Locale = .current) -> Bool {
@@ -309,7 +374,9 @@ struct CalendarGridCanvasView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.pagePlace) private var pagePlace
 
-    private var gutterWidth: CGFloat { CalendarGridMath.hourGutterWidth(for: dynamicTypeSize) }
+    private var gutterWidth: CGFloat {
+        CalendarGridMath.hourGutterWidth(for: dynamicTypeSize, view: grid.view)
+    }
 
     init(
         grid: Centraid_Core_V1_RoomCalendarGrid,
@@ -331,8 +398,8 @@ struct CalendarGridCanvasView: View {
             switch grid.view {
             case .day:
                 dayView
-            case .week:
-                weekView
+            case .week, .threeDays:
+                columnsView
             case .month:
                 monthView
             case .year:
@@ -344,8 +411,32 @@ struct CalendarGridCanvasView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottom) { CalendarLiftLine(lift: lift, days: shownDays) }
+        .onChange(of: grid) { lift.redrawn(grid.days) }
         .modifier(StepSwipe(grid: grid, onTap: onTap))
         .modifier(OptionalIdentifier(identifier: grid.createSelectorID))
+    }
+
+    @State private var lift = CalendarLift()
+
+    private var shownDays: [Centraid_Core_V1_RoomCalendarDay] {
+        grid.view == .day ? focusedDayLayout.map { [$0.day] } ?? [] : grid.days
+    }
+
+    private func lifts(_ layouts: [CalendarDayLayout]) -> CalendarLifts<some View> {
+        let day = grid.view == .day
+        return CalendarLifts(
+            lift: lift,
+            layouts: layouts,
+            leading: gutterWidth,
+            trailing: day ? CentraidGeometry.pageMargin - CalendarGridMath.eventInset : columnsEnd,
+            labelWidth: labelWidth,
+            leastHeight: minimumTimedItemHeight,
+            onTap: onTap,
+            onMoved: emitMove
+        ) { item in
+            timedItemBlock(item: item, compact: !day && !wide)
+        }
     }
 
     private func weekStrip(days: [Centraid_Core_V1_RoomCalendarDay]) -> some View {
@@ -402,18 +493,18 @@ struct CalendarGridCanvasView: View {
     }
 
     private func allDayLane(day: Centraid_Core_V1_RoomCalendarDay, items: [Centraid_Core_V1_RoomCalendarItem], limit: CGFloat) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: 0) {
             Text(grid.allDayLabel.replacingOccurrences(of: "-", with: "\u{2011}"))
                 .kitType(.badge)
                 .kitHeld()
                 .foregroundStyle(Surface.meta)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(width: gutterWidth - 6, height: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .frame(width: labelWidth, height: CentraidGeometry.targetMinCoarse, alignment: .trailing)
+                .padding(.trailing, CalendarGridMath.labelGap)
                 .padding(.top, 6)
             allDayStrip(day: day, items: items, limit: limit)
         }
-        .padding(.leading, CentraidGeometry.pageMargin)
         .overlay(alignment: .bottom) { KitHairline() }
     }
 
@@ -455,9 +546,10 @@ struct CalendarGridCanvasView: View {
                                 ScrollViewReader { proxy in
                                     ScrollView {
                                         HStack(alignment: .top, spacing: 0) {
-                                            hourGutter
+                                            hourGutter(now: dayLayout.day.today ? grid.nowMinute : nil)
                                             dayTimeColumn(dayLayout: dayLayout, compact: false)
                                         }
+                                        .modifier(lifts([dayLayout]))
                                         .keepsPlace(dayLayout.day.day)
                                     }
                                     .pageFades()
@@ -554,9 +646,77 @@ struct CalendarGridCanvasView: View {
         .accessibilityIdentifier(item.selectorID)
     }
 
-    // MARK: - Week view
+    // MARK: - Three days and Week
 
-    private var weekView: some View {
+    private var wide: Bool { grid.view == .threeDays }
+    private var place: String { wide ? "three" : "week" }
+
+    private var allDayBars: some View {
+        let lowest: UInt32 = grid.bars.map(\.row).max() ?? 0
+        let below: Int = Int(lowest) + 1
+        return CalendarColumns(count: grid.days.count, spacing: 3) {
+            ForEach(Array(grid.bars.enumerated()), id: \.offset) { _, bar in
+                allDayBar(item: bar.item)
+                    .layoutValue(key: CalendarColumns.Place.self, value: .init(column: Int(bar.column), span: Int(bar.span), row: Int(bar.row)))
+            }
+            ForEach(Array(grid.days.enumerated()), id: \.offset) { column, day in
+                if !day.moreLabel.isEmpty {
+                    Text(day.moreLabel)
+                        .kitType(.badge)
+                        .kitHeld()
+                        .foregroundStyle(Surface.meta)
+                        .layoutValue(key: CalendarColumns.Place.self, value: .init(column: column, span: 1, row: below))
+                }
+            }
+        }
+        .padding(.top, wide ? 0 : 4)
+        .padding(.bottom, wide ? 8 : 4)
+        .background {
+            HStack(spacing: 0) {
+                ForEach(Array(grid.days.enumerated()), id: \.offset) { _, day in
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onLongPressGesture(minimumDuration: 0.45) {
+                            emitCreate(day: day.day, minute: 0, allDay: true)
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel(KitWords.createCalendarEvent(day: day.label))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { emitCreate(day: day.day, minute: 0, allDay: true) }
+                }
+            }
+        }
+        .padding(.leading, gutterWidth)
+        .padding(.trailing, columnsEnd)
+        .overlay(alignment: .bottom) { KitHairline() }
+    }
+
+    private var columnsEnd: CGFloat { wide ? 8 : 0 }
+
+    private func allDayBar(item: Centraid_Core_V1_RoomCalendarItem) -> some View {
+        let color = CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)
+        let tint: Color = color.opacity(item.done ? 0.08 : 0.18)
+        let corner: CGFloat = wide ? 6 : 4
+        return Button { onTap(item.selectorID) } label: {
+            Text(item.title)
+                .lineLimit(1)
+                .kitType(wide ? .meta : .cell)
+                .kitHeld()
+                .strikethrough(item.done)
+                .foregroundStyle(item.done ? Surface.meta : CanvasHue.text(for: item.hueKey, scheme: scheme, accent: accent))
+                .padding(.horizontal, wide ? 6 : 4)
+                .padding(.vertical, wide ? 5 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(tint, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 2)
+        .accessibilityLabel(item.a11YLabel.isEmpty ? item.title : item.a11YLabel)
+        .accessibilityIdentifier(item.selectorID)
+    }
+
+    private var columnsView: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Color.clear
@@ -579,38 +739,13 @@ struct CalendarGridCanvasView: View {
                     .accessibilityAddTraits(dayLayout.day.selected ? .isSelected : [])
                 }
             }
-            .overlay(alignment: .bottom) { KitHairline() }
-
-            if dayLayouts.contains(where: { !$0.allDayItems.isEmpty }) {
-                HStack(alignment: .top, spacing: 0) {
-                    Color.clear
-                        .frame(width: gutterWidth, height: 1)
-                    ForEach(dayLayouts) { dayLayout in
-                        VStack(spacing: 3) {
-                            ForEach(Array(dayLayout.allDayItems.prefix(2).enumerated()), id: \.offset) { _, item in
-                                compactEventPill(item: item)
-                            }
-                            if !dayLayout.day.moreLabel.isEmpty {
-                                Text(dayLayout.day.moreLabel)
-                                    .kitType(.badge)
-                                    .kitHeld()
-                                    .foregroundStyle(Surface.meta)
-                            }
-                        }
-                        .padding(.horizontal, 2)
-                        .padding(.vertical, 4)
-                        .frame(maxWidth: .infinity, alignment: .top)
-                        .contentShape(Rectangle())
-                        .onLongPressGesture(minimumDuration: 0.45) {
-                            emitCreate(day: dayLayout.day.day, minute: 0, allDay: true)
-                        }
-                        .accessibilityAction(named: Text(KitWords.createCalendarEvent(day: dayLayout.day.day))) {
-                            emitCreate(day: dayLayout.day.day, minute: 0, allDay: true)
-                        }
-                    }
-                }
-                .overlay(alignment: .bottom) { KitHairline() }
+            .padding(.trailing, columnsEnd)
+            .padding(.bottom, wide ? 8 : 0)
+            .overlay(alignment: .bottom) {
+                if !wide || grid.bars.isEmpty { KitHairline() }
             }
+
+            if !grid.bars.isEmpty { allDayBars }
 
             if dynamicTypeSize >= Theme.reflowSize {
                 ScrollView {
@@ -628,16 +763,16 @@ struct CalendarGridCanvasView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .keepsPlace("week")
+                    .keepsPlace(place)
                 }
                 .pageFades()
             } else {
             ScrollViewReader { proxy in
             ScrollView {
                 HStack(alignment: .top, spacing: 0) {
-                    hourGutter
+                    hourGutter(now: wide && dayLayouts.contains(where: \.day.today) ? grid.nowMinute : nil)
                     ForEach(dayLayouts) { dayLayout in
-                        dayTimeColumn(dayLayout: dayLayout, compact: true)
+                        dayTimeColumn(dayLayout: dayLayout, compact: true, wide: wide)
                             .overlay(alignment: .leading) {
                                 Rectangle()
                                     .fill(Surface.line)
@@ -645,10 +780,12 @@ struct CalendarGridCanvasView: View {
                             }
                     }
                 }
-                .keepsPlace("week")
+                .padding(.trailing, columnsEnd)
+                .modifier(lifts(dayLayouts))
+                .keepsPlace(place)
             }
             .pageFades()
-            .onAppear { openAtHour(proxy, unlessKept: "week") }
+            .onAppear { openAtHour(proxy, unlessKept: place) }
             }
             }
         }
@@ -687,31 +824,59 @@ struct CalendarGridCanvasView: View {
 
     private var pageScrolls: Bool { dynamicTypeSize >= Theme.reflowSize }
 
-    private var hourGutter: some View {
-        VStack(spacing: 0) {
+    /// Where the hours end, so that they stand clear of the events.
+    private var labelWidth: CGFloat {
+        guard grid.view == .day || wide else { return gutterWidth - CalendarGridMath.labelGap }
+        return gutterWidth + CalendarGridMath.eventInset - CalendarGridMath.labelGap
+    }
+
+    private func hourGutter(now: UInt32?) -> some View {
+        let marks = CalendarGridMath.hourMarks
+        return VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { hour in
-                CalendarHourMarkView(mark: CalendarGridMath.hourMarks[hour])
+                CalendarHourMarkView(mark: marks[hour])
                     .kitHeld()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .frame(width: gutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .topTrailing)
-                    .padding(.trailing, 6)
+                    .frame(width: labelWidth, height: CalendarGridMath.hourHeight, alignment: .trailing)
+                    .frame(width: gutterWidth, alignment: .leading)
+                    .opacity(CalendarGridMath.showsHourMark(hour, now: now) ? 1 : 0)
                     .id("hour-\(hour)")
             }
         }
         .frame(width: gutterWidth)
+        .overlay(alignment: .topLeading) {
+            if let now, now < 1440 {
+                Text(CalendarGridMath.nowLabel(minute: now, twelveHour: CalendarGridMath.keepsTwelveHour()))
+                    .kitType(.badge)
+                    .kitHeld()
+                    .kitStrong()
+                    .monospacedDigit()
+                    .foregroundStyle(accent.onFill)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, CalendarGridMath.badgeInset)
+                    .padding(.vertical, 2)
+                    .background(accent.fill, in: Capsule())
+                    .frame(width: labelWidth, height: CalendarGridMath.hourHeight, alignment: .trailing)
+                    .offset(y: CalendarGridMath.minuteOffset(now))
+            }
+        }
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func dayTimeColumn(dayLayout: CalendarDayLayout, compact: Bool) -> some View {
+    private func dayTimeColumn(dayLayout: CalendarDayLayout, compact: Bool, wide: Bool = false) -> some View {
         GeometryReader { proxy in
             let colWidth = max(proxy.size.width, 1)
+            let hourLabels = CalendarGridMath.hourLabels
+            let laneSpace: CGFloat = compact ? colWidth : colWidth - CentraidGeometry.pageMargin + CalendarGridMath.eventInset
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     ForEach(0..<24, id: \.self) { hour in
                         let createLabel = KitWords.createCalendarEventAt(
                             day: dayLayout.day.label,
-                            time: CalendarGridMath.hourLabels[hour]
+                            time: hourLabels[hour]
                         )
                         Rectangle()
                             .fill(Color.clear)
@@ -720,6 +885,7 @@ struct CalendarGridCanvasView: View {
                                 Rectangle()
                                     .fill(Surface.line)
                                     .frame(height: CentraidGeometry.hairline)
+                                    .offset(y: -CentraidGeometry.hairline / 2)
                             }
                             .contentShape(Rectangle())
                             .onLongPressGesture(minimumDuration: 0.45) {
@@ -732,20 +898,10 @@ struct CalendarGridCanvasView: View {
                     }
                 }
 
-                ForEach(dayLayout.timedPlacements) { placement in
-                    let laneWidth = (compact ? colWidth : colWidth - CentraidGeometry.pageMargin + 4) / CGFloat(max(placement.laneCount, 1))
-                    let top = CalendarGridMath.minuteOffset(placement.startMinute)
-                    let bottom = CalendarGridMath.minuteOffset(placement.endMinute)
-                    let blockHeight = max(bottom - top, minimumTimedItemHeight)
-
-                    timedItemBlock(item: placement.item, compact: compact, shared: placement.laneCount > 1)
-                        .frame(width: max(laneWidth - 4, 8), height: blockHeight)
-                        .offset(x: CGFloat(placement.lane) * laneWidth + 2, y: top)
-                }
-
                 if dayLayout.day.today, grid.nowMinute < 1440 {
                     let nowY = CalendarGridMath.minuteOffset(grid.nowMinute)
                     if compact {
+                        let dotLeft: CGFloat = wide ? 0 : -3.5
                         HStack(spacing: 0) {
                             Circle()
                                 .fill(accent.fill)
@@ -754,36 +910,34 @@ struct CalendarGridCanvasView: View {
                                 .fill(accent.fill)
                                 .frame(height: 1.5)
                         }
-                        .offset(x: -3.5, y: nowY - 3.5)
+                        .offset(x: dotLeft, y: nowY - 3.5)
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
                     } else {
-                        ZStack(alignment: .topLeading) {
-                            Rectangle()
-                                .fill(accent.fill)
-                                .frame(width: colWidth, height: 2)
-                                .offset(y: nowY - 1)
-                            Text(CalendarGridMath.nowLabel(minute: grid.nowMinute, twelveHour: CalendarGridMath.keepsTwelveHour()))
-                                .kitType(.badge)
-                                .kitHeld()
-                                .kitStrong()
-                                .monospacedDigit()
-                                .foregroundStyle(accent.onFill)
-                                .lineLimit(1)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(accent.fill, in: Capsule())
-                                .alignmentGuide(.top) { $0[VerticalAlignment.center] }
-                                .offset(x: 6 - gutterWidth, y: nowY)
-                        }
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
+                        Rectangle()
+                            .fill(accent.fill)
+                            .frame(width: colWidth, height: 2)
+                            .offset(y: nowY - 1)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
                     }
+                }
+
+                ForEach(dayLayout.timedPlacements) { placement in
+                    let frame = CalendarGridMath.frame(of: placement, laneSpace: laneSpace, leastHeight: minimumTimedItemHeight)
+                    let shared: Bool = placement.laneCount > 1
+                    let short: Bool = compact && (shared || !wide)
+
+                    timedItemBlock(item: placement.item, compact: short, shared: shared)
+                        .modifier(CalendarLiftShade(lift: lift, selector: placement.item.selectorID))
+                        .frame(width: frame.width, height: frame.height)
+                        .offset(x: frame.minX, y: frame.minY)
                 }
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: CalendarGridMath.totalGridHeight)
+        .padding(.vertical, CalendarGridMath.gridEdge)
     }
 
     /// An event is a tinted block with its calendar's bar. A reminder, and a tentative event, is a
@@ -837,6 +991,7 @@ struct CalendarGridCanvasView: View {
                 dashed ? Surface.page.opacity(0.9) : color.opacity(item.done ? 0.06 : 0.14),
                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
             )
+            .background(Surface.page, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(
@@ -849,6 +1004,7 @@ struct CalendarGridCanvasView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(item.a11YLabel.isEmpty ? item.title : item.a11YLabel)
         .accessibilityIdentifier(item.selectorID)
+        .modifier(CalendarItemActions(menu: item.hasMenu ? item.menu : nil, onTap: onTap))
     }
 
     @ViewBuilder private func blockTitle(_ title: String, compact: Bool, shared: Bool = false) -> some View {
@@ -969,19 +1125,6 @@ struct CalendarGridCanvasView: View {
         .contentShape(Rectangle())
     }
 
-    private func compactEventPill(item: Centraid_Core_V1_RoomCalendarItem) -> some View {
-        let color = CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)
-        return CalendarShortTitle(title: item.title)
-            .kitType(.cell)
-            .kitHeld()
-            .strikethrough(item.done)
-            .foregroundStyle(item.done ? Surface.meta : CanvasHue.text(for: item.hueKey, scheme: scheme, accent: accent))
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(color.opacity(item.done ? 0.08 : 0.18), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-    }
-
     @ViewBuilder
     private func itemLeadingMark(item: Centraid_Core_V1_RoomCalendarItem, color: Color, size: CGFloat) -> some View {
         switch item.kind {
@@ -1014,12 +1157,19 @@ struct CalendarGridCanvasView: View {
     /// Twelve month cards on the board's rhythm: the month in sentence case, a weekday row, then
     /// six weeks of numbers in fixed cells, so every card is the same height and no two numbers touch.
     private var yearView: some View {
-        let monthColumnCount = dynamicTypeSize >= Theme.reflowSize ? 1 : 3
-        let monthColumns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: monthColumnCount)
+        GeometryReader { bounds in
+            yearBoard(width: bounds.size.width)
+        }
+    }
+
+    private func yearBoard(width: CGFloat) -> some View {
+        let spacing = CalendarGridMath.yearSpacing
+        let count = CalendarGridMath.yearMonthColumns(width: width, digitSize: yearDigitSize, size: dynamicTypeSize)
+        let monthColumns = Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: count)
         let miniColumns = Array(repeating: GridItem(.flexible(minimum: 8), spacing: 0), count: 7)
 
         return ScrollView {
-            LazyVGrid(columns: monthColumns, alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: monthColumns, alignment: .leading, spacing: spacing) {
                 ForEach(monthGroups) { group in
                     Button {
                         if let firstDay = CalendarGridMath.monthTargetDay(group) { emitPickDay(firstDay) }
@@ -1050,7 +1200,7 @@ struct CalendarGridCanvasView: View {
                                 }
                             }
                         }
-                        .padding(10)
+                        .padding(spacing)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
@@ -1091,6 +1241,19 @@ struct CalendarGridCanvasView: View {
         onCanvas(event)
     }
 
+    private func emitMove(_ item: Centraid_Core_V1_RoomCalendarItem, to spot: CalendarSpot) {
+        guard shownDays.indices.contains(spot.column) else { return }
+        var move = Centraid_Core_V1_RoomCalendarMoved()
+        move.item = item.selectorID
+        move.day = shownDays[spot.column].day
+        move.minute = spot.minute
+        move.fromMinute = item.startMinute
+        var event = Centraid_Core_V1_RoomCanvasEvent()
+        event.selectorID = canvasSelectorID
+        event.kind = .calendarMove(move)
+        onCanvas(event)
+    }
+
     private func emitCreate(day: String, minute: UInt32, allDay: Bool) {
         guard !day.isEmpty else { return }
         var create = Centraid_Core_V1_RoomCalendarCreateAt()
@@ -1101,6 +1264,103 @@ struct CalendarGridCanvasView: View {
         event.selectorID = canvasSelectorID
         event.kind = .calendarCreate(create)
         onCanvas(event)
+    }
+}
+
+/// Lets the timed events of a grid be held: the ones that may move lift and follow the finger, and a
+/// hold that ends where it began opens the event's menu.
+private struct CalendarLifts<Block: View>: ViewModifier {
+    let lift: CalendarLift
+    let layouts: [CalendarDayLayout]
+    let leading: CGFloat
+    let trailing: CGFloat
+    let labelWidth: CGFloat
+    let leastHeight: CGFloat
+    let onTap: (String) -> Void
+    let onMoved: (Centraid_Core_V1_RoomCalendarItem, CalendarSpot) -> Void
+    @ViewBuilder let block: (Centraid_Core_V1_RoomCalendarItem) -> Block
+
+    @State private var width: CGFloat = 0
+    @State private var grab: CGFloat = 0
+    @State private var landed = 0
+
+    private var plan: CalendarColumnsPlan {
+        let count = max(layouts.count, 1)
+        let across: CGFloat = max(width - leading - trailing, 1) / CGFloat(count)
+        return CalendarColumnsPlan(leading: leading, across: across, count: count)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .background(CalendarHold(onHold: hold, onMove: follow, onEnd: finish, answers: { under($0) != nil }))
+            .overlay(alignment: .topLeading) {
+                CalendarLiftLayer(
+                    lift: lift, days: layouts.map(\.day), leading: leading, trailing: trailing,
+                    labelWidth: labelWidth, leastHeight: leastHeight, onTap: onTap, block: block
+                )
+            }
+            .task(id: landed) {
+                guard landed > 0, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                lift.clear()
+            }
+    }
+
+    private func under(_ point: CGPoint) -> (item: Centraid_Core_V1_RoomCalendarItem, column: Int, top: CGFloat)? {
+        let plan = plan
+        let column = Int(((point.x - leading) / plan.across).rounded(.down))
+        guard point.x >= leading, layouts.indices.contains(column) else { return nil }
+        let at = CGPoint(x: point.x - leading - plan.across * CGFloat(column), y: point.y - CalendarGridMath.gridEdge)
+        for placement in layouts[column].timedPlacements where placement.item.hasMenu {
+            let frame = CalendarGridMath.frame(of: placement, laneSpace: plan.across, leastHeight: leastHeight)
+            if frame.contains(at) { return (placement.item, column, frame.minY) }
+        }
+        return nil
+    }
+
+    private func hold(at point: CGPoint) -> Bool? {
+        guard let held = under(point) else { return nil }
+        guard held.item.movable else {
+            lift.menuItem = held.item
+            return false
+        }
+        grab = point.y - CalendarGridMath.gridEdge - held.top
+        lift.hold(held.item, column: held.column)
+        return true
+    }
+
+    private func follow(to point: CGPoint) {
+        _ = lift.move(to: plan.spot(at: point, grab: grab))
+    }
+
+    private func finish(lifted: Bool) {
+        guard lifted else { return lift.clear() }
+        let held = lift.item
+        guard let moved = lift.land() else {
+            lift.menuItem = held
+            return
+        }
+        landed += 1
+        onMoved(moved.item, moved.spot)
+    }
+}
+
+/// An event's menu as a screen reader's actions.
+private struct CalendarItemActions: ViewModifier {
+    let menu: Centraid_Core_V1_RoomMenu?
+    let onTap: (String) -> Void
+
+    func body(content: Content) -> some View {
+        if let menu {
+            let items = menu.sections.flatMap(\.items).flatMap { $0.submenu.isEmpty ? [$0] : $0.submenu }
+            content.accessibilityActions {
+                ForEach(items, id: \.selectorID) { item in
+                    Button(item.label) { onTap(item.selectorID) }
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -1172,6 +1432,62 @@ private struct CalendarShortTitle: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Rows of bars over equal columns, each bar at its column and as wide as the columns it runs over.
+private struct CalendarColumns: Layout {
+    struct Place: LayoutValueKey {
+        var column = 0
+        var span = 1
+        var row = 0
+        static let defaultValue = Place()
+    }
+
+    let count: Int
+    let spacing: CGFloat
+
+    private func rows(width: CGFloat, subviews: Subviews) -> [CGFloat] {
+        var heights: [CGFloat] = []
+        for subview in subviews {
+            let place = subview[Place.self]
+            while heights.count <= place.row { heights.append(0) }
+            heights[place.row] = max(heights[place.row], subview.sizeThatFits(proposal(place, width: width)).height)
+        }
+        return heights
+    }
+
+    private func column(of width: CGFloat) -> CGFloat {
+        width / CGFloat(max(count, 1))
+    }
+
+    private func proposal(_ place: Place, width: CGFloat) -> ProposedViewSize {
+        let run: CGFloat = column(of: width) * CGFloat(place.span)
+        return ProposedViewSize(width: run, height: nil)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        let heights = rows(width: width, subviews: subviews)
+        let gaps: CGFloat = spacing * CGFloat(max(heights.count - 1, 0))
+        let filled: CGFloat = heights.reduce(0, +)
+        return CGSize(width: width, height: filled + gaps)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let heights = rows(width: bounds.width, subviews: subviews)
+        let column: CGFloat = column(of: bounds.width)
+        for subview in subviews {
+            let place = subview[Place.self]
+            let middle: CGFloat = CGFloat(place.column) + CGFloat(place.span) / 2
+            let filled: CGFloat = heights.prefix(place.row).reduce(0, +)
+            let gaps: CGFloat = spacing * CGFloat(place.row)
+            subview.place(
+                at: CGPoint(x: bounds.minX + column * middle, y: bounds.minY + filled + gaps),
+                anchor: .top,
+                proposal: self.proposal(place, width: bounds.width)
+            )
+        }
     }
 }
 

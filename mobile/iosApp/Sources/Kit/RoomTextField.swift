@@ -104,6 +104,108 @@ extension EnvironmentValues {
     }
 }
 
+extension Centraid_Core_V1_RoomInlineText {
+    var canEdit: Bool {
+        guard case .text? = field.input else { return false }
+        return !field.selectorID.isEmpty && !finishSelectorID.isEmpty
+    }
+}
+
+struct RoomInlineEditor<Label: View>: View {
+    let edit: Centraid_Core_V1_RoomInlineText
+    let type: KitType
+    var inset: CGFloat = 0
+    let onTap: (String) -> Void
+    let onChange: RoomValueChange
+    @ViewBuilder let label: () -> Label
+
+    @State private var editing = false
+    @State private var pending: UInt64?
+    @State private var statusHeight: CGFloat = 0
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.roomReveal) private var reveal
+    @Environment(\.roomPageHeight) private var pageHeight
+
+    var body: some View {
+        let field = edit.field
+        let statusID = "\(field.selectorID)-autosave"
+        let showsStatus = editing && !edit.autosave.label.isEmpty
+        VStack(alignment: .leading, spacing: 4) {
+            if editing {
+                RoomTextField(
+                    selectorID: field.selectorID, label: field.label, hint: field.hint,
+                    error: field.error, focusedOnAppear: true, text: field.text,
+                    onEdit: { seq, text in
+                        onChange(field.selectorID, seq, .text(text))
+                        if !edit.autosaveSelectorID.isEmpty { pending = seq }
+                    },
+                    bare: true, onTap: onTap, onSend: { _ in },
+                    inlineType: type, onFinish: finish
+                )
+                .environment(\.roomLabelHidden, true)
+                .padding(.horizontal, inset)
+                .id(field.selectorID)
+            } else {
+                Button { editing = true } label: {
+                    label()
+                        .padding(.horizontal, inset)
+                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(KitRowPress())
+                .accessibilityIdentifier(field.selectorID)
+                if !field.error.isEmpty {
+                    Text(field.error).kitType(.meta).foregroundStyle(StateColor.red.text)
+                        .padding(.horizontal, inset)
+                }
+            }
+            if edit.hasAutosave {
+                RoomAutosaveRow(autosave: edit.autosave, onTap: onTap, inset: inset)
+                    .id(statusID)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            showsStatus ? proxy.size.height.rounded(.up) : 0
+        } action: { height in
+            defer { statusHeight = height }
+            // Once the editor exceeds the viewport, let the text control follow the caret.
+            guard height > statusHeight, pageHeight == 0 || height <= pageHeight else { return }
+            reveal?.show(statusID)
+        }
+        .background {
+            if editing {
+                DismissOnTapOutside(armed: true) {
+                    // Let a tapped Back button commit the field and carry its Undo to the list.
+                    DispatchQueue.main.async { finish() }
+                }
+            }
+        }
+        .onChange(of: field.text.rev) { _, _ in
+            // Picking a mention changes the text in the core without another keystroke.
+            if editing, pending == nil, edit.autosave.phase == .dirty, !edit.autosaveSelectorID.isEmpty {
+                pending = field.text.acceptedSeq
+            }
+        }
+        .task(id: pending) {
+            guard let seq = pending else { return }
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            guard editing, seq == pending, !edit.autosaveSelectorID.isEmpty else { return }
+            pending = nil
+            onTap(edit.autosaveSelectorID)
+        }
+        .onChange(of: phase) { _, now in
+            if now == .background { finish() }
+        }
+    }
+
+    private func finish() {
+        guard editing else { return }
+        pending = nil
+        editing = false
+        onTap(edit.finishSelectorID)
+    }
+}
+
 struct RoomTextField: View {
     let selectorID: String
     let label: String
@@ -119,10 +221,13 @@ struct RoomTextField: View {
     var preview: Centraid_Core_V1_RoomGlyph?
     var prominent = false
     var bare = false
+    var centred = false
     var quiet = false
     var drawsSuggestions = true
     let onTap: (String) -> Void
     let onSend: (UInt64) -> Void
+    var inlineType: KitType?
+    var onFinish: (() -> Void)?
 
     @State private var typed = ""
     @State private var sync = RoomTextSync()
@@ -135,6 +240,7 @@ struct RoomTextField: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.roomTyping) private var typing
     @Environment(\.roomReveal) private var reveal
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     private var wrapsLine: Bool {
         guard dynamicTypeSize >= Theme.reflowSize else { return false }
@@ -154,7 +260,13 @@ struct RoomTextField: View {
         return hint.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var rung: KitType { quiet ? .meta : inCard && prominent ? .section : .row }
+    private var rung: KitType { inlineType ?? (quiet ? .meta : inCard && prominent ? .section : .row) }
+
+    private var returnKey: SubmitLabel {
+        if onFinish != nil && text.kind != .paragraph { return .done }
+        if text.kind == .search { return .search }
+        return text.submitSelectorID.isEmpty ? .return : .next
+    }
 
     private var accessiblePrompt: Text {
         let face = Theme.face(for: CentraidTypeStyle(family: "sans", fontSize: rung.size, lineHeight: rung.lineHeight, weight: 400))
@@ -164,21 +276,33 @@ struct RoomTextField: View {
     }
 
     var body: some View {
+        if inlineType != nil || (prominent && inCard && !bare) {
+            // The caption and padding belong to the title. Keep the native field's
+            // selection gestures, VoiceOver actions and any separate controls intact.
+            let plainTitle = infoSelectorID.isEmpty && text.chips.isEmpty && !text.hasSuggest
+            fieldBody
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .id(selectorID)
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    TapGesture().onEnded { if !isFocused { isFocused = true } },
+                    including: plainTitle && !voiceOver ? .all : .subviews
+                )
+                .onChange(of: error) { _, message in
+                    if !message.isEmpty { reveal?.show(selectorID) }
+                }
+        } else {
+            fieldBody
+        }
+    }
+
+    private var fieldBody: some View {
         VStack(alignment: .leading, spacing: inCard || !infoSelectorID.isEmpty ? 2 : 6) {
             if !label.isEmpty, !text.row, !unitOnOneLine, !labelHidden, !(inCard && preview != nil && infoSelectorID.isEmpty) {
                 Text(label)
                     .kitType(.meta)
                     .foregroundStyle(inCard ? Surface.meta : Surface.body)
                     .accessibilityHidden(true)
-            }
-            if !text.chips.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(text.chips.enumerated()), id: \.offset) { _, chip in
-                            RoomChipView(chip: chip, onTap: onTap)
-                        }
-                    }
-                }
             }
             HStack(spacing: infoSelectorID.isEmpty ? 8 : 12) {
             if let preview {
@@ -215,13 +339,20 @@ struct RoomTextField: View {
                     Text(label).kitType(.row).foregroundStyle(Surface.ink).fixedSize()
                 }
                 inputControl
-                    .multilineTextAlignment(text.row ? .trailing : hasUnit ? .center : .leading)
+                    .background(alignment: .leading) {
+                        if !text.readWords.isEmpty {
+                            RoomReadWords(line: typed, words: text.readWords, tint: accent.tint ?? accent.wash(dark: colorScheme == .dark))
+                                .kitType(rung)
+                        }
+                    }
+                    .multilineTextAlignment(text.row ? .trailing : hasUnit || centred ? .center : .leading)
                     .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
                     .accessibilityHint(error)
                     .focused($isFocused)
-                    .submitLabel(text.kind == .search ? .search : text.submitSelectorID.isEmpty ? .return : .next)
+                    .submitLabel(returnKey)
                     .onSubmit(submit)
+                    .frame(minHeight: inlineType == nil ? nil : CentraidGeometry.targetMinCoarse)
                 if !infoSelectorID.isEmpty {
                     Button {
                         onTap(infoSelectorID)
@@ -239,7 +370,7 @@ struct RoomTextField: View {
                 .kitType(rung)
                 .foregroundStyle(quiet ? Surface.meta : Surface.ink)
                 .padding(.horizontal, hasUnit ? 8 : inCard || bare ? 0 : 12)
-                .padding(.vertical, text.row ? 4 : inCard || bare ? 2 : 10)
+                .padding(.vertical, inlineType != nil ? 0 : text.row ? 4 : inCard || bare ? 2 : 10)
                 .frame(minHeight: text.row ? CentraidGeometry.targetMinCoarse : hasUnit ? 36 : inCard || quiet || !infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .background {
                     if hasUnit {
@@ -263,6 +394,14 @@ struct RoomTextField: View {
             }
             }
             .padding(.top, infoSelectorID.isEmpty ? 0 : 10)
+            if !text.chips.isEmpty {
+                KitWrapLayout(spacing: 0, lineSpacing: 0, constrainToWidth: true) {
+                    ForEach(text.chips, id: \.removeSelectorID) { chip in
+                        RoomTagChip(chip: chip, onTap: onTap)
+                    }
+                }
+                .padding(.leading, infoSelectorID.isEmpty ? 0 : 32 + 12)
+            }
             if drawsSuggestions, text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
                 KitSuggestionList(suggest: text.suggest, onTap: onTap)
                     .id("\(selectorID)-suggest")
@@ -280,6 +419,7 @@ struct RoomTextField: View {
                     .accessibilityIdentifier("\(selectorID)-note")
             }
         }
+        .frame(maxWidth: hasUnit && !unitOnOneLine ? .infinity : nil, alignment: .leading)
         .onAppear {
             if let held = typing?.fields[selectorID] { sync = held }
             let shown = sync.appear(remoteValue: text.value, acceptedSeq: text.acceptedSeq)
@@ -297,6 +437,10 @@ struct RoomTextField: View {
         }
         .onChange(of: text.value) { _, remote in take(remote) }
         .onChange(of: text.acceptedSeq) { _, _ in take(text.value) }
+        .onChange(of: isFocused) { _, focused in
+            guard let onFinish else { return }
+            if focused { reveal?.show(selectorID) } else { onFinish() }
+        }
         .onChange(of: focusedOnAppear) { _, now in
             if now {
                 initialFocusConsumed = true
@@ -305,8 +449,12 @@ struct RoomTextField: View {
         }
     }
 
-    /// Return adds what was typed and keeps the keyboard up for the next one.
     private func submit() {
+        if let onFinish, text.kind != .paragraph {
+            isFocused = false
+            onFinish()
+            return
+        }
         guard !text.submitSelectorID.isEmpty else { return }
         let seq = sync.send("")
         typing?.fields[selectorID] = sync
@@ -317,7 +465,7 @@ struct RoomTextField: View {
 
     private func edited(_ next: String) {
         let kept = kept(next)
-        if kept != sync.sent {
+        if sync.sent?.utf8.elementsEqual(kept.utf8) != true {
             let seq = sync.send(kept)
             typing?.fields[selectorID] = sync
             onEdit(seq, kept)
@@ -337,7 +485,7 @@ struct RoomTextField: View {
         switch text.kind {
         case .paragraph:
             TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
-                .lineLimit(text.lines > 0 ? Int(text.lines)...Int(text.lines) : text.row || quiet || text.compact ? 1...Int.max : 3...Int.max)
+                .lineLimit(text.lines > 0 ? Int(text.lines)...Int(text.lines) : text.row || quiet || text.compact || inlineType != nil ? 1...Int.max : 3...Int.max)
         case .source:
             TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(6...)
@@ -376,7 +524,40 @@ struct RoomTextField: View {
 
     private func kept(_ typed: String) -> String {
         let line = wrapsLine ? typed.replacingOccurrences(of: "\n", with: "") : typed
-        return text.maxChars > 0 ? String(line.prefix(Int(text.maxChars))) : line
+        return Self.limited(line, to: text.maxChars)
+    }
+
+    static func limited(_ value: String, to maxChars: UInt32) -> String {
+        guard maxChars > 0 else { return value }
+        return String(value.unicodeScalars.prefix(Int(maxChars)))
+    }
+}
+
+/// The tint behind the words the core read from a line, laid out as the field lays out its text. A line
+/// longer than the field scrolls inside it, out of step with this, so it goes untinted.
+private struct RoomReadWords: View {
+    let line: String
+    let words: [String]
+    let tint: Color
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(marked).lineLimit(1).fixedSize()
+            Color.clear.frame(width: 0, height: 0)
+        }
+        .foregroundStyle(.clear)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    private var marked: AttributedString {
+        var marked = AttributedString(line)
+        for word in words {
+            if let range = marked.range(of: word, options: .backwards) {
+                marked[range].backgroundColor = tint
+            }
+        }
+        return marked
     }
 }
 

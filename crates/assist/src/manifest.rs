@@ -1,9 +1,10 @@
-use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use centraid_domain::action::SemanticType;
+use centraid_domain::chat::ColType;
 use serde::{Deserialize, Serialize};
 
-pub use crate::hashes::{CATALOG_HASH, PROTOCOL_HASH};
+pub const PROTOCOL_HASH: &str = env!("CENTRAID_ASSIST_PROTOCOL");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FieldType {
@@ -17,7 +18,49 @@ pub enum FieldType {
     Bool,
     EntityRef,
     Set,
+    TextList(usize),
+    RefList(usize),
+    Splits(usize),
     Enum(Vec<String>),
+}
+
+impl From<SemanticType> for FieldType {
+    fn from(ty: SemanticType) -> Self {
+        match ty {
+            SemanticType::Text => Self::Text,
+            SemanticType::Bool => Self::Bool,
+            SemanticType::Money => Self::Money,
+            SemanticType::Number => Self::Number,
+            SemanticType::Date | SemanticType::DateTime => Self::Date,
+            SemanticType::Phone => Self::Phone,
+            SemanticType::Email => Self::Email,
+            SemanticType::ContactValue => Self::ContactValue,
+            SemanticType::EntityRef => Self::EntityRef,
+            SemanticType::SetRef => Self::Set,
+            SemanticType::TextList(n) => Self::TextList(n),
+            SemanticType::RefList(n) => Self::RefList(n),
+            SemanticType::Splits(n) => Self::Splits(n),
+            SemanticType::Enum(values) => {
+                Self::Enum(values.iter().copied().map(str::to_owned).collect())
+            }
+        }
+    }
+}
+
+impl From<ColType> for FieldType {
+    fn from(ty: ColType) -> Self {
+        match ty {
+            ColType::Text => Self::Text,
+            ColType::Bool => Self::Bool,
+            ColType::Money => Self::Money,
+            ColType::Number => Self::Number,
+            ColType::Date => Self::Date,
+            ColType::Id | ColType::LinkRef(_) => Self::EntityRef,
+            ColType::Enum(values) => {
+                Self::Enum(values.iter().copied().map(str::to_owned).collect())
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +86,9 @@ impl FieldCard {
             FieldType::Bool => "bool".to_owned(),
             FieldType::EntityRef => "ref".to_owned(),
             FieldType::Set => "set".to_owned(),
+            FieldType::TextList(_) => "list".to_owned(),
+            FieldType::RefList(_) => "[ref]".to_owned(),
+            FieldType::Splits(_) => "[{category_id:ref,amount:money,flow:in|out,?memo}]".to_owned(),
             FieldType::Enum(values) => {
                 if let Some(cue) = &self.cue {
                     format!("enum[{cue}]")
@@ -87,23 +133,6 @@ pub struct ReadCard {
     pub fields: Vec<FieldCard>,
 }
 
-impl ReadCard {
-    #[must_use]
-    pub fn render_micro_card(&self) -> String {
-        let slots: Vec<String> = self.fields.iter().map(FieldCard::render_slot).collect();
-        if slots.is_empty() {
-            format!("find({}) // {}", self.kind, self.gloss)
-        } else {
-            format!(
-                "find({}, {}) // {}",
-                self.kind,
-                slots.join(", "),
-                self.gloss
-            )
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuideCard {
     pub id: String,
@@ -111,13 +140,6 @@ pub struct GuideCard {
     pub title: String,
     pub route: String,
     pub gloss: String,
-}
-
-impl GuideCard {
-    #[must_use]
-    pub fn render_micro_card(&self) -> String {
-        format!("open(\"{}\") // {}", self.id, self.gloss)
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,24 +153,23 @@ pub struct CatalogManifest {
 
 impl CatalogManifest {
     #[must_use]
-    pub fn empty() -> Self {
-        Self {
-            protocol_hash: PROTOCOL_HASH.to_owned(),
-            catalog_hash: CATALOG_HASH.to_owned(),
-            actions: Vec::new(),
-            reads: Vec::new(),
-            guides: Vec::new(),
-        }
-    }
-
-    #[must_use]
     pub fn compiled() -> Self {
         compiled_manifest().clone()
     }
 
     #[must_use]
     pub fn compute_catalog_hash(&self) -> String {
-        let public_schema = (&self.actions, &self.reads, &self.guides);
+        let static_prefix =
+            crate::schema::AssistSchema::from_catalog_unchecked(self).render_static_prefix();
+        let dynamic_frame =
+            crate::prompt::render_dynamic_prompt(&crate::prompt::PromptContext::default());
+        let public_schema = (
+            &self.actions,
+            &self.reads,
+            &self.guides,
+            &static_prefix,
+            &dynamic_frame,
+        );
         let bytes = serde_json::to_vec(&public_schema)
             .expect("a manifest contains only serializable words, lists and flags");
         blake3::hash(&bytes).to_hex().to_string()
@@ -156,7 +177,7 @@ impl CatalogManifest {
 
     #[must_use]
     pub fn action(&self, op: &str) -> Option<&ActionCard> {
-        self.actions.iter().find(|a| a.op == op || a.command == op)
+        self.actions.iter().find(|a| a.op == op)
     }
 
     #[must_use]
@@ -168,194 +189,12 @@ impl CatalogManifest {
     pub fn guide(&self, id: &str) -> Option<&GuideCard> {
         self.guides.iter().find(|g| g.id == id)
     }
-
-    #[must_use]
-    pub fn render_static_catalog(&self) -> String {
-        const COMMON_READ: [&str; 6] = ["id", "query", "updated", "tag", "within", "exclude"];
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        let mut order: Vec<String> = Vec::new();
-        for field in self
-            .actions
-            .iter()
-            .flat_map(|a| a.fields.iter())
-            .chain(self.reads.iter().flat_map(|r| r.fields.iter()))
-        {
-            if let Some(spec) = enum_spec(field) {
-                if !counts.contains_key(&spec) {
-                    order.push(spec.clone());
-                }
-                *counts.entry(spec).or_insert(0) += 1;
-            }
-        }
-
-        let mut shared: HashMap<String, String> = HashMap::new();
-        let mut enum_defs = Vec::new();
-        for spec in order {
-            if counts.get(&spec).copied().unwrap_or(0) >= 2 {
-                let tag = format!("E{}", enum_defs.len() + 1);
-                enum_defs.push(format!("{tag}=enum[{spec}]"));
-                shared.insert(spec, tag);
-            }
-        }
-
-        let mut lines =
-            Vec::with_capacity(self.actions.len() + self.reads.len() + self.guides.len() + 3);
-        lines.push("LEGEND: *=required, untyped=text d=date m=money n=num r=ref b=bool s=set p=phone e=email c=phone|email|text".to_owned());
-        lines.push(
-            "FIND_COMMON: id:r,query,updated:d(edited,modified),tag,within:s,exclude:r".to_owned(),
-        );
-        if !enum_defs.is_empty() {
-            lines.push(format!("ENUMS: {}", enum_defs.join("; ")));
-        }
-        for action in &self.actions {
-            let slots: Vec<String> = action
-                .fields
-                .iter()
-                .map(|f| render_compact_slot(f, &shared))
-                .collect();
-            let base = format!("{}({})", action.op, slots.join(","));
-            if is_tautological_action_gloss(&action.op, &action.gloss) {
-                lines.push(base);
-            } else {
-                lines.push(format!("{base} // {}", action.gloss));
-            }
-        }
-        for read in &self.reads {
-            let has_all_common = COMMON_READ
-                .iter()
-                .all(|c| read.fields.iter().any(|f| f.name == *c));
-            let slots: Vec<String> = read
-                .fields
-                .iter()
-                .filter(|f| {
-                    !has_all_common
-                        || !COMMON_READ.contains(&f.name.as_str())
-                        || (f.name == "tag" && f.cue.is_some())
-                })
-                .map(|f| render_compact_slot(f, &shared))
-                .collect();
-            let base = if slots.is_empty() {
-                format!("find({})", read.kind)
-            } else {
-                format!("find({},{})", read.kind, slots.join(","))
-            };
-            if read.gloss.is_empty() || read.gloss.starts_with("find or filter ") {
-                lines.push(base);
-            } else {
-                lines.push(format!("{base} // {}", read.gloss));
-            }
-        }
-        for guide in &self.guides {
-            lines.push(guide.render_micro_card());
-        }
-        lines.join("\n")
-    }
-
-    #[must_use]
-    pub fn render_extra_tools_delta(&self, base: &Self) -> String {
-        let mut extra = Vec::new();
-        for action in &self.actions {
-            if base.action(&action.op) != Some(action) {
-                extra.push(action.render_micro_card());
-            }
-        }
-        for read in &self.reads {
-            if base.read(&read.kind) != Some(read) {
-                extra.push(read.render_micro_card());
-            }
-        }
-        for guide in &self.guides {
-            if base.guide(&guide.id) != Some(guide) {
-                extra.push(guide.render_micro_card());
-            }
-        }
-        if extra.is_empty() {
-            String::new()
-        } else {
-            format!("EXTRA_TOOLS:\n{}", extra.join("\n"))
-        }
-    }
-}
-
-fn enum_spec(field: &FieldCard) -> Option<String> {
-    if let FieldType::Enum(values) = &field.field_type {
-        Some(field.cue.clone().unwrap_or_else(|| values.join("|")))
-    } else {
-        None
-    }
-}
-
-fn render_compact_slot(field: &FieldCard, shared: &HashMap<String, String>) -> String {
-    let req = if field.required { "*" } else { "" };
-    if let Some(spec) = enum_spec(field) {
-        return if let Some(tag) = shared.get(&spec) {
-            format!("{req}{}:{tag}", field.name)
-        } else {
-            format!("{req}{}:enum[{spec}]", field.name)
-        };
-    }
-    let cue = match field.cue.as_deref() {
-        Some("before" | "after") | None => None,
-        Some(c) => Some(c),
-    };
-    if matches!(field.field_type, FieldType::Text) {
-        return if let Some(c) = cue {
-            format!("{req}{}({c})", field.name)
-        } else {
-            format!("{req}{}", field.name)
-        };
-    }
-    let ty = match &field.field_type {
-        FieldType::Date => "d",
-        FieldType::Money => "m",
-        FieldType::Number => "n",
-        FieldType::Phone => "p",
-        FieldType::Email => "e",
-        FieldType::ContactValue => "c",
-        FieldType::Bool => "b",
-        FieldType::EntityRef => "r",
-        FieldType::Set => "s",
-        FieldType::Text | FieldType::Enum(_) => unreachable!(),
-    };
-    if let Some(c) = cue {
-        format!("{req}{}:{ty}({c})", field.name)
-    } else {
-        format!("{req}{}:{ty}", field.name)
-    }
-}
-
-fn word_tokens(s: &str) -> HashSet<String> {
-    s.split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect()
-}
-
-fn is_tautological_action_gloss(op: &str, gloss: &str) -> bool {
-    let mut op_toks = word_tokens(op);
-    if op_toks.contains("txn") {
-        op_toks.insert("transaction".to_owned());
-    }
-    if op_toks.contains("transaction") {
-        op_toks.insert("txn".to_owned());
-    }
-    let stopwords = [
-        "a", "an", "the", "of", "for", "to", "in", "on", "by", "with", "or", "and",
-    ];
-    let g_toks = word_tokens(gloss);
-    g_toks
-        .iter()
-        .filter(|w| !stopwords.contains(&w.as_str()))
-        .all(|w| op_toks.contains(w))
 }
 
 #[must_use]
 pub fn compiled_manifest() -> &'static CatalogManifest {
     static MANIFEST: OnceLock<CatalogManifest> = OnceLock::new();
-    MANIFEST.get_or_init(|| {
-        serde_json::from_slice(crate::hashes::CATALOG_JSON)
-            .expect("build-time catalog JSON must decode")
-    })
+    MANIFEST.get_or_init(crate::catalogue::from_domain)
 }
 
 #[cfg(test)]
@@ -365,44 +204,105 @@ mod tests {
     #[test]
     fn compiled_manifest_renders_full_static_catalog_and_delta() {
         let catalog = compiled_manifest();
-        assert_eq!(catalog.actions.len(), 86);
+        assert_eq!(catalog.actions.len(), 62);
         assert_eq!(catalog.reads.len(), 17);
         assert_eq!(catalog.guides.len(), 8);
+        for excluded in [
+            "goal.add",
+            "medicine.add",
+            "document.add/pdf",
+            "document.add/file",
+            "txn.restore_repeat/add",
+            "widget.add",
+            "widget.edit",
+        ] {
+            assert!(
+                catalog.action(excluded).is_none(),
+                "expected {excluded} to stay excluded as screen handoff"
+            );
+        }
+        for retained in [
+            "txn.link_transfer",
+            "person.add_date",
+            "place.add",
+            "touch.edit",
+        ] {
+            assert!(
+                catalog.action(retained).is_some(),
+                "expected active in-chat op {retained} to remain included"
+            );
+        }
         assert!(catalog.read("locker_item").is_none());
         assert!(catalog.guide("locker.wall").is_some());
         assert!(catalog.guide("gateway.setup").is_some());
+        let edit = catalog.action("task.edit").expect("task.edit action");
+        assert!(edit.fields.iter().all(|field| !matches!(
+            field.name.as_str(),
+            "parent_id" | "starred" | "expected_starred_at"
+        )));
 
-        let touch = catalog.action("touch.log").expect("touch.log action");
+        let touch = catalog.action("touch.add").expect("touch.add action");
         let rendered = touch.render_micro_card();
         assert!(
-            rendered.contains("in_person(coffee,lunch,dinner,met)"),
-            "expected enum cue in micro-card: {rendered}"
+            rendered.contains("met-up(coffee,lunch,dinner,met)"),
+            "expected touch cue in micro-card: {rendered}"
         );
 
-        let full = catalog.render_static_catalog();
-        assert!(full.contains("ENUMS: E1=enum["));
+        let full = crate::prompt::render_static_prefix();
+        assert_eq!(catalog.compute_catalog_hash(), catalog.catalog_hash);
+        let (_, body) = full.split_once("\nKINDS:\n").unwrap();
+        let (kinds_sec, rest) = body.split_once("\nOPS:\n").unwrap();
+        let (ops_sec, rest) = rest.split_once("\nGUIDES (OPEN(\"<id>\")):\n").unwrap();
+        let (guides_sec, _) = rest.split_once("\nEXAMPLES:\n").unwrap();
         for action in &catalog.actions {
-            assert!(
-                full.contains(&format!("{}(", action.op)),
-                "missing {}",
-                action.op
-            );
+            let capability = centraid_domain::chat::kinds().iter().find_map(|kind| {
+                [('A', kind.add), ('E', kind.edit)]
+                    .into_iter()
+                    .find_map(|(tag, op)| {
+                        op.filter(|op| op.op == action.op).map(|_| (kind.id, tag))
+                    })
+            });
+            if let Some((kind, tag)) = capability {
+                let want = if tag == 'A' { "A" } else { "E" };
+                assert!(
+                    kinds_sec.lines().any(|line| {
+                        let mut parts = line.split_whitespace();
+                        parts.next() == Some(kind)
+                            && parts.next().is_some_and(|caps| {
+                                caps.trim_matches(['[', ']']).split(',').any(|c| c == want)
+                            })
+                    }),
+                    "missing {}",
+                    action.op
+                );
+            } else {
+                assert!(
+                    ops_sec.lines().any(|line| line
+                        .split_once('(')
+                        .is_some_and(|(names, _)| names.split('|').any(|n| n == action.op))),
+                    "missing {}",
+                    action.op
+                );
+            }
         }
         for read in &catalog.reads {
             assert!(
-                full.contains(&format!("find({}", read.kind)),
+                kinds_sec
+                    .lines()
+                    .any(|line| line.split_whitespace().next() == Some(&read.kind)),
                 "missing {}",
                 read.kind
             );
         }
         for guide in &catalog.guides {
             assert!(
-                full.contains(&format!("open(\"{}\")", guide.id)),
+                guides_sec.contains(&format!("{} //", guide.id)),
                 "missing {}",
                 guide.id
             );
         }
-        assert!(catalog.render_extra_tools_delta(catalog).is_empty());
+        use crate::prompt::{PromptContext, render_dynamic_prompt};
+        assert!(!render_dynamic_prompt(&PromptContext::default()).contains("EXTRA_ACTIONS:"));
 
         let mut extended = catalog.clone();
         extended.actions.push(ActionCard {
@@ -418,8 +318,28 @@ mod tests {
                 cue: None,
             }],
         });
-        let delta = extended.render_extra_tools_delta(catalog);
-        assert!(delta.starts_with("EXTRA_TOOLS:\n"));
+        let delta = render_dynamic_prompt(&PromptContext {
+            extra_actions: &extended.actions[catalog.actions.len()..],
+            ..PromptContext::default()
+        });
+        assert!(delta.starts_with("<|im_start|>user\nEXTRA_ACTIONS:\n"));
         assert!(delta.contains("habit.check_in(habit:text)"));
+    }
+
+    #[test]
+    fn catalog_hash_tracks_rendered_prompt_changes() {
+        let base = CatalogManifest::compiled();
+        assert_eq!(
+            base.compute_catalog_hash(),
+            compiled_manifest().catalog_hash
+        );
+
+        let mut guide_changed = base.clone();
+        guide_changed.guides[0].gloss.push('!');
+        assert_ne!(guide_changed.compute_catalog_hash(), base.catalog_hash);
+
+        let mut field_changed = base.clone();
+        field_changed.actions[0].fields[0].name.push_str("_x");
+        assert_ne!(field_changed.compute_catalog_hash(), base.catalog_hash);
     }
 }

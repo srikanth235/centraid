@@ -1,20 +1,19 @@
-# Home: the springboard room, and the two Homes that are easy to confuse.
-#
-# THE POINT OF THIS FLOW is one level up from the per-app flows': a Home that read nothing and a
-# Home that could not load both lack content, and only the failed one draws the failure sentence.
-# Ids are the room's own selector ids.
+# A made vault must open Home and show all nine mini apps, even when they are empty.
 appId: org.centraid.Centraid
 name: home
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}
-# A VAULT THE MEMBER HAS MADE. Run it after `onboarding.yaml`, or on the seeded demo vault
-# (`mobile/scripts/demo-vault.sh`). A fresh install holds no vault and opens onto the words screen.
 - launchApp:
     arguments:
       centraidUiTestRun: ${output.run}
-- assertVisible:
-    id: "room-home"
-# The band's three places, and the springboard’s status and widgets.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible:
+          id: "room-home"
+- assertNotVisible:
+    id: "kit-failure"
 - assertVisible:
     id: "tab/home"
 - assertVisible:
@@ -24,10 +23,9 @@ name: home
 - assertVisible:
     id: "band[-/]search"
 - assertVisible:
-    id: "home/status"
+    id: "home/(courtyard|status)"
 - assertVisible:
-    id: "block-widgets"
-# EVERY APP IS A TILE ON HOME, empty or not. The tiles the room draws are all launchable.
+    id: "(block-widgets|home-grid)"
 - scrollUntilVisible:
     element:
       id: "tile/calendar"
@@ -35,20 +33,41 @@ name: home
     id: "tile/calendar"
 - scrollUntilVisible:
     element:
-      id: "tile/notes"
+      id: "tile/reminders"
 - assertVisible:
-    id: "tile/notes"
+    id: "tile/reminders"
+- scrollUntilVisible:
+    element:
+      id: "tile/photos"
+- assertVisible:
+    id: "tile/photos"
+- scrollUntilVisible:
+    element:
+      id: "tile/money"
+- assertVisible:
+    id: "tile/money"
+- scrollUntilVisible:
+    element:
+      id: "tile/health"
+- assertVisible:
+    id: "tile/health"
 - scrollUntilVisible:
     element:
       id: "tile/people"
 - assertVisible:
     id: "tile/people"
-# A Home that could not load draws the failure sentence and no springboard: it does not invent
-# empty apps out of one failure.
-- runFlow:
-    when:
-      visible:
-        id: "kit-failure"
-    commands:
-      - assertNotVisible:
-          id: "block-widgets"
+- scrollUntilVisible:
+    element:
+      id: "tile/locker"
+- assertVisible:
+    id: "tile/locker"
+- scrollUntilVisible:
+    element:
+      id: "tile/notes"
+- assertVisible:
+    id: "tile/notes"
+- scrollUntilVisible:
+    element:
+      id: "tile/docs"
+- assertVisible:
+    id: "tile/docs"

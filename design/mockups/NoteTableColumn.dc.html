@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A table, the Column menu</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: var(--font-sans); color: var(--text-ink);">
+<!-- part:Form variant="autosave-writing" t0="‹ Notes" t1="Saved" -->
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 56px 20px 8px;">
+  <a data-slot="t0" href="NotesHome.dc.html" aria-label="Back to Notes" style="height: 44px; padding: 0 18px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; text-decoration: none; color: var(--text-ink); font-size: 16px; font-weight: 600;">‹ Notes</a>
+  <span data-slot="t1" style="margin-inline-start: 12px; font-size: 13px; color: var(--text-meta);">Saved</span>
+  <div role="group" aria-label="Undo and redo" style="display: flex; margin-inline-start: auto; margin-inline-end: 8px; height: 44px; box-sizing: border-box; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); align-items: center;">
+    <button aria-label="Undo" style="width: 44px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center; color: var(--text-ink);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg></button>
+    <button aria-label="Redo" disabled style="opacity: 0.35; width: 44px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center; color: var(--text-ink);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg></button>
+  </div>
+  <button aria-label="Note actions" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="var(--text-ink)" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
+  </button>
+</div>
+<!-- /part -->
+<div style="height: 8px;"></div><div style="padding: 0 20px; font-size: 16px; line-height: 1.5; color: var(--text-ink);">
+<p style="margin: 0 0 12px;">What it cost:</p>
+<!-- part:CanvasNoteEditor variant="table-writing" -->
+<div style="background: var(--surface-card); border: 1px solid var(--surface-border); border-radius: 12px; overflow: hidden;">
+<table style="width: 100%; border-collapse: separate; border-spacing: 0;">
+<tr><th scope="col" style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: start; border-bottom: 1px solid var(--stroke-soft); font-weight: 600;">Cost</th><th scope="col" style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: start; border-inline-start: 1px solid var(--surface-line); border-bottom: 1px solid var(--stroke-soft); font-weight: 600;">Paid by</th><th scope="col" style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: end; border-inline-start: 1px solid var(--surface-line); border-bottom: 1px solid var(--stroke-soft); font-weight: 600;">Amount</th></tr>
+<tr><td style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: start; border-bottom: 1px solid var(--surface-line);">Flights</td><td style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: start; border-inline-start: 1px solid var(--surface-line); border-bottom: 1px solid var(--surface-line);">Ana</td><td style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: end; border-inline-start: 1px solid var(--surface-line); border-bottom: 1px solid var(--surface-line);">€212.40</td></tr>
+<tr><td style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: start; border-bottom: 1px solid var(--surface-line);">Flat in Alfama, 6 nights</td><td style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: start; border-inline-start: 1px solid var(--surface-line); border-bottom: 1px solid var(--surface-line);">Me</td><td style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: end; border-inline-start: 1px solid var(--surface-line); border-bottom: 1px solid var(--surface-line);">€684.00</td></tr>
+<tr><td style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: start;">Tram passes</td><td style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: start; border-inline-start: 1px solid var(--surface-line);">Me</td><td style="padding: 10px 12px; font-size: 15px; line-height: 20px; vertical-align: top; text-align: end; border-inline-start: 1px solid var(--surface-line); box-shadow: inset 0 0 0 2px var(--app-notes-fill); border-end-end-radius: 11px;">€38.50<span style="display: inline-block; width: 2px; height: 17px; background: var(--app-notes-fill); vertical-align: -3px; margin-left: 1px;"></span></td></tr>
+</table>
+</div>
+<!-- /part -->
+<div style="height: 12px;"></div>
+<p style="margin: 0 0 12px;">Ana owes €255.05.</p>
+</div>
+<div role="toolbar" aria-label="Note formatting" style="position: absolute; left: 16px; right: 16px; bottom: 308px; height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: space-around;">
+<!-- part:CanvasNoteEditor variant="keys-table" -->
+<a href="NoteTextMarks.dc.html" aria-label="Text style" style="width: 44px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 600; color: var(--text-ink); text-decoration: none;">Aa</a>
+<a href="NoteTableRow.dc.html" aria-haspopup="menu" style="height: 44px; padding: 0 10px; display: flex; align-items: center; gap: 4px; text-decoration: none; font-size: 16px; font-weight: 600; color: var(--text-ink);">Row<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg></a>
+<a href="NoteTableColumn.dc.html" aria-haspopup="menu" style="height: 44px; padding: 0 10px; display: flex; align-items: center; gap: 4px; text-decoration: none; font-size: 16px; font-weight: 600; color: var(--text-ink);">Column<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg></a>
+<!-- /part -->
+<!-- part:CanvasNoteEditor variant="key-hide" -->
+<button aria-label="Hide keyboard" style="width: 44px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center;"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="11" rx="2"></rect><path d="M7 8h.01M11 8h.01M15 8h.01M8 11.5h8M9 19l3 2 3-2"></path></svg></button>
+<!-- /part -->
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 300px; background: var(--chip-sand); display: flex; align-items: center; justify-content: center; color: var(--text-meta); font-size: 13px;">Keyboard</div><div role="menu" aria-label="Column" style="position: absolute; left: 40px; bottom: 372px; width: 236px; border-radius: 18px; background: var(--surface-card); box-shadow: 0 10px 30px var(--shadow-lift); overflow: hidden;"><div role="group" style="display: flex; border-bottom: 1px solid var(--surface-line);"><div role="menuitemcheckbox" aria-checked="false" aria-label="Align left" style="flex: 1; height: 48px; display: flex; align-items: center; justify-content: center; background: none;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"></path></svg></div><div role="menuitemcheckbox" aria-checked="false" aria-label="Align centre" style="flex: 1; height: 48px; display: flex; align-items: center; justify-content: center; background: none; border-inline-start: 1px solid var(--surface-line);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M7 12h10M5.500 18h13"></path></svg></div><div role="menuitemcheckbox" aria-checked="true" aria-label="Align right" style="flex: 1; height: 48px; display: flex; align-items: center; justify-content: center; background: var(--surface-fill); box-shadow: inset 0 -2px 0 var(--text-ink); border-inline-start: 1px solid var(--surface-line);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M10 12h10M7 18h13"></path></svg></div></div><div role="menuitem" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; font-size: 16px; color: var(--text-ink); border-bottom: 1px solid var(--surface-line);"><span style="flex: 1;">Add column before</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="13" y="4" width="7" height="16" rx="1.500"></rect><path d="M6 9v6M3 12h6"></path></svg></div><div role="menuitem" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; font-size: 16px; color: var(--text-ink);"><span style="flex: 1;">Add column after</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="16" rx="1.500"></rect><path d="M18 9v6M15 12h6"></path></svg></div><div aria-hidden="true" style="height: 6px; background: var(--surface-fill);"></div><div role="menuitem" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; font-size: 16px; color: var(--state-red); border-bottom: 1px solid var(--surface-line);"><span style="flex: 1;">Delete column</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></div><div role="menuitem" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; font-size: 16px; color: var(--state-red);"><span style="flex: 1;">Delete table</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14M10 11v6M14 11v6"></path></svg></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

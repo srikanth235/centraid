@@ -100,8 +100,8 @@ fn move_to_is_not_offered_to_a_record_that_has_nowhere_to_go() {
     let handle = promise_phone(dir.path(), "no-home");
     promise_command(
         &handle,
-        "workout.log",
-        json!({ "title": "Run", "starts": "2026-11-25T07:00", "type": "running" }),
+        "workout.add",
+        json!({ "title": "Run", "starts": "2026-11-25T07:00", "kind": "running" }),
         "run",
     );
     let account = promise_command(
@@ -114,7 +114,7 @@ fn move_to_is_not_offered_to_a_record_that_has_nowhere_to_go() {
     let txn = promise_command(
         &handle,
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
         "txn",
     )["id"]
         .as_str()
@@ -124,8 +124,11 @@ fn move_to_is_not_offered_to_a_record_that_has_nowhere_to_go() {
     assert!(workouts.contains("/menu/tag"), "{workouts}");
     assert!(!workouts.contains("/menu/move"), "{workouts}");
     let activity = promise_open(&handle, "money");
-    let selecting = last(send(&handle, &activity, tap_event("menu/select")));
-    let picked = last(send(&handle, &selecting, tap_event(&format!("row/{txn}"))));
+    let picked = last(send(
+        &handle,
+        &activity,
+        tap_event(&format!("row/{txn}/menu/select")),
+    ));
     let drawn = rendered(&picked);
     assert!(drawn.contains("#selection/organize"), "{drawn}");
     assert!(!drawn.contains("#selection/move"), "{drawn}");

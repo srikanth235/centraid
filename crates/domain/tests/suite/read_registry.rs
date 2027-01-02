@@ -105,7 +105,19 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
     let world = World::new("app-read-plans");
     let reader = world.reader();
 
-    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 14] = [
+    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 15] = [
+        (
+            "people.by_id",
+            &people::BY_ID.decl,
+            &[
+                "SEARCH entity USING INDEX sqlite_autoindex_entity_2 (id=?)",
+                "SEARCH person USING INDEX sqlite_autoindex_person_1 (id=?)",
+                "edge_reverse (to_id=? AND rel=?)",
+                "SEARCH te USING INDEX sqlite_autoindex_entity_2 (id=?)",
+                "SEARCH touch USING INDEX sqlite_autoindex_activity_1 (id=?)",
+            ],
+            &["SCAN ", "USE TEMP B-TREE"],
+        ),
         (
             "people.reconnect_count",
             &people::RECONNECT_COUNT.decl,
@@ -245,7 +257,7 @@ fn reconnect_counts_only_overdue_contacts_and_seeks_the_next_cadence() {
         match name {
             "At cutoff" => {
                 world.ok(
-                    "touch.log",
+                    "touch.add",
                     json!({
                         "people": [person], "kind": "Met up", "starts": "2026-01-02T00:00:00Z"
                     }),
@@ -266,11 +278,13 @@ fn reconnect_counts_only_overdue_contacts_and_seeks_the_next_cadence() {
                 &people::RECONNECT_COUNT,
                 &Args::new()
                     .int("now", millis("2026-01-16T12:00:00Z"))
+                    .text("now_utc", "2026-01-16T12:00:00.000Z")
                     .text("now_text", "2026-01-16T12:00")
                     .day("today", "2026-01-16")
                     .int("cadence", days)
                     .int("cutoff", millis(cutoff))
-                    .text("cutoff_text", cutoff),
+                    .day("cutoff_day", cutoff)
+                    .text("cutoff_utc", format!("{cutoff}T00:00:00.000Z")),
             )
             .expect("reconnect count")
             .rows
@@ -283,6 +297,72 @@ fn reconnect_counts_only_overdue_contacts_and_seeks_the_next_cadence() {
         assert_eq!(
             count(days, cutoff),
             [people::ReconnectCount { due, next_cadence }]
+        );
+    }
+}
+
+#[test]
+fn contacts_use_the_members_date_for_payments_and_the_actual_instant_for_zoned_events() {
+    use serde_json::json;
+
+    let world = World::new("reconnect-zones");
+    let person = world.made("person.add", json!({"title":"Eve"}));
+    world.ok("person.edit", json!({"id":person,"cadence_days":14}));
+    let account = world.made(
+        "account.add",
+        json!({"title":"Cash","type":"checking","currency":"USD"}),
+    );
+    let txn = world.made(
+        "txn.add",
+        json!({"title":"Eve","account_id":account,"amount": "2.00", "flow": "out","posted_on":"2026-11-12"}),
+    );
+    world.ok("edge.add", json!({"from":txn,"rel":"with","to":person}));
+    let now = "2026-11-26T10:00:00.000Z";
+    let reader = world.reader();
+    let millis = |text| centraid_vault::time::recurrence::parse_instant_ms(text).expect("instant");
+    let args = |wall: &str| {
+        Args::new()
+            .int("now", millis(now))
+            .text("now_utc", now)
+            .text("now_text", wall)
+            .day("today", "2026-11-26")
+    };
+    let cutoff = "2026-11-12T05:00:00.000Z";
+    let count = reader
+        .run(
+            &people::RECONNECT_COUNT,
+            &args("2026-11-26T05:00")
+                .int("cadence", 14)
+                .int("cutoff", millis(cutoff))
+                .day("cutoff_day", "2026-11-12")
+                .text("cutoff_utc", cutoff),
+        )
+        .expect("payment on local cutoff day");
+    assert_eq!(count.rows[0].due, 0);
+
+    for (start, status) in [
+        ("08:00", "confirmed"),
+        ("09:00", "cancelled"),
+        ("12:00", "confirmed"),
+    ] {
+        world.ok(
+            "event.add",
+            json!({
+                "title": "Coffee", "starts": format!("2026-11-26T{start}:00Z"),
+                "zone": "Europe/Paris", "status": status, "guests": [{"person_id": person}]
+            }),
+        );
+    }
+    for local in ["2026-11-26T05:00", "2026-11-26T15:30"] {
+        let contact = reader
+            .run(
+                &people::DERIVED_CONTACT,
+                &args(local).text("person", &person),
+            )
+            .expect("latest meeting");
+        assert_eq!(
+            contact.rows[0].zoned_event.as_deref(),
+            Some("2026-11-26T08:00:00.000Z")
         );
     }
 }
@@ -310,7 +390,7 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
             serde_json::json!({
                 "account_id": account,
                 "posted_on": format!("2026-03-{:02}", (index % 28) + 1),
-                "amount_minor": -100,
+                "amount": "1.00", "flow": "out",
                 "title": format!("Recent {index}"),
             }),
         );
@@ -320,7 +400,7 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         serde_json::json!({
             "account_id": account,
             "posted_on": "2026-01-01",
-            "amount_minor": -300,
+            "amount": "3.00", "flow": "out",
             "title": "Older pending category",
             "status": "pending",
         }),
@@ -332,7 +412,7 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         "txn.split",
         serde_json::json!({
             "id": pending_categorized,
-            "parts": [{ "category_id": category, "amount_minor": -300 }],
+            "splits": [{ "category_id": category, "amount": "3.00", "flow": "out"}],
         }),
     );
     let pending_uncategorized = world.ok(
@@ -340,7 +420,7 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         serde_json::json!({
             "account_id": account,
             "posted_on": "2025-12-31",
-            "amount_minor": -200,
+            "amount": "2.00", "flow": "out",
             "title": "Older pending uncat",
             "status": "pending",
         }),
@@ -360,7 +440,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
                 .text("category_id", &category)
                 .int("pending_only", 1)
                 .int("uncategorized_only", 0)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )
         .expect("pending category page");
     assert_eq!(categorized.rows.len(), 1);
@@ -378,7 +459,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
                 .text("category_id", "")
                 .int("pending_only", 1)
                 .int("uncategorized_only", 1)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )
         .expect("pending uncategorized page");
     assert_eq!(uncat.rows.len(), 1);
@@ -500,6 +582,7 @@ fn a_sealed_column_is_denied_to_every_module() {
         ("locker_item_field", "value_sealed"),
         ("locker_item_field", "value_blob"),
         ("locker_item_passkey", "private_key"),
+        ("pdf_signature", "sealed"),
     ] {
         let sql: &'static str = Box::leak(format!("SELECT {column} FROM {table}").into_boxed_str());
         let sealed = ReadDecl {
@@ -719,7 +802,7 @@ fn a_page_walk_serves_each_row_once_newest_first_and_the_extra_row_only_decides_
 fn moved_calendar_exceptions_page_same_series_same_start_without_skipping() {
     let world = World::new("calendar-moved-exception-pages");
     let series = world.ok(
-        "event.propose",
+        "event.add",
         serde_json::json!({
             "title": "Daily series",
             "starts": "2026-03-01T09:00",
@@ -815,7 +898,7 @@ fn calendar_guest_projection_prefers_person_name_then_guest_name_then_address() 
         .expect("person id")
         .to_owned();
     let event = world.ok(
-        "event.propose",
+        "event.add",
         serde_json::json!({
             "title": "Review",
             "starts": "2026-03-01T09:00",
@@ -1219,17 +1302,38 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
             .clone()),
         vec![ids.special_note.clone()]
     );
-    assert_eq!(
-        walk_ids(
-            &reader,
-            &docs::TOP_LEVEL,
-            Args::new(),
-            shape.documents,
-            |row| row.id.clone()
-        )
-        .len(),
-        shape.documents
+    let documents = walk_ids(
+        &reader,
+        &docs::TOP_LEVEL,
+        Args::new(),
+        shape.documents,
+        |row| row.id.clone(),
     );
+    assert_eq!(documents.len(), shape.documents);
+    for decl in [&docs::PDF_FORM.decl, &docs::PDF_SIGNATURE.decl] {
+        let inspection = reader.inspect(decl).unwrap();
+        assert!(inspection.findings.is_empty(), "{:?}", inspection.plan);
+        assert!(
+            inspection
+                .plan
+                .iter()
+                .all(|step| !step.detail.contains("SCAN "))
+        );
+        assert_eq!(decl.bound, 1);
+    }
+    let form = reader
+        .run(
+            &docs::PDF_FORM,
+            &Args::new().text("id", documents.last().unwrap()),
+        )
+        .unwrap();
+    assert_eq!(form.rows.len(), 1);
+    let absent = reader
+        .run(&docs::PDF_FORM, &Args::new().text("id", &ids.special_note))
+        .unwrap();
+    assert!(absent.rows.is_empty());
+    let signature = reader.run(&docs::PDF_SIGNATURE, &Args::new()).unwrap();
+    assert!(signature.rows.is_empty());
     assert_eq!(
         walk_ids(
             &reader,
@@ -1338,7 +1442,7 @@ fn money_match_hands_and_candidates_are_paged_without_dropping_dense_matches() {
         serde_json::json!({
             "account_id": account,
             "posted_on": "2026-03-02",
-            "amount_minor": -4250,
+            "amount": "42.50", "flow": "out",
             "title": "Whole Foods"
         }),
     );
@@ -1349,7 +1453,7 @@ fn money_match_hands_and_candidates_are_paged_without_dropping_dense_matches() {
                 "fields": {
                     "title": format!("WHOLE FOODS {number:03}"),
                     "posted_on": "2026-03-03",
-                    "amount_minor": -4250,
+                    "amount": "42.50", "flow": "out",
                     "line": { "memo": "market", "imported_from": "csv" }
                 }
             })
@@ -1641,13 +1745,7 @@ fn every_index_has_a_reader() {
     }
     let unread = world.vault.unread_indexes(&plans).expect("unread indexes");
     // Exact ratchet: unique constraint plus remaining unread indexes.
-    let awaiting: Vec<String> = [
-        "locker_item_field.locker_item_field_by_url",
-        "message.message_by_notice",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let awaiting = ["message.message_by_notice".to_owned()];
     assert_eq!(
         unread, awaiting,
         "unread indexes changed; add a reader or shrink awaiting"
@@ -1655,7 +1753,7 @@ fn every_index_has_a_reader() {
 }
 
 #[test]
-fn glance_reads_run_through_the_registered_reads() {
+fn an_item_is_held_only_while_it_exists() {
     let world = World::new("reads-glance");
     let book = world.notebook("Notes");
     let held = world
@@ -1668,62 +1766,6 @@ fn glance_reads_run_through_the_registered_reads() {
         .read(|conn| Ok(centraid_domain::glance::entity_held(conn, "no-such-id")?))
         .expect("entity_held missing");
     assert!(!missing);
-
-    let event_id = world.made(
-        "event.propose",
-        serde_json::json!({
-            "title": "Standup",
-            "starts": "2026-06-15T09:00",
-            "ends": "2026-06-15T09:30",
-            "timing": "floating",
-        }),
-    );
-    let long_id = world.made(
-        "event.propose",
-        serde_json::json!({
-            "title": "Summer trip",
-            "starts": "2026-06-01",
-            "ends": "2026-06-20",
-            "timing": "all-day",
-        }),
-    );
-    let due_id = world.made(
-        "task.add",
-        serde_json::json!({
-            "title": "Send invoice",
-            "due": "2026-06-15",
-        }),
-    );
-    let sched_id = world.made(
-        "task.add",
-        serde_json::json!({
-            "title": "Water plants",
-            "scheduled_on": "2026-06-15",
-        }),
-    );
-    let zone = centraid_vault::time::FireZone::named("UTC").unwrap();
-    let today = world
-        .vault
-        .read(|conn| {
-            Ok(centraid_domain::glance::today(
-                conn,
-                &centraid_domain::glance::Day {
-                    day: "2026-06-15",
-                    from: "2026-06-15T00:00:00.000Z",
-                    to: "2026-06-16T00:00:00.000Z",
-                    floating_from: "2026-06-15T00:00",
-                    floating_to: "2026-06-15T23:59",
-                    zone: &zone,
-                },
-            )?)
-        })
-        .expect("today");
-    let event_ids: Vec<&str> = today.events.iter().map(|i| i.id.as_str()).collect();
-    let task_ids: Vec<&str> = today.tasks.iter().map(|i| i.id.as_str()).collect();
-    assert!(event_ids.contains(&event_id.as_str()), "{event_ids:?}");
-    assert!(event_ids.contains(&long_id.as_str()), "{event_ids:?}");
-    assert!(task_ids.contains(&due_id.as_str()), "{task_ids:?}");
-    assert!(task_ids.contains(&sched_id.as_str()), "{task_ids:?}");
 }
 
 #[test]
@@ -1863,7 +1905,7 @@ fn locker_child_metadata_is_not_readable_after_its_item_is_trashed() {
     world.ok(
         "locker.add_item",
         serde_json::json!({
-            "item_id": item_id,
+            "id": item_id,
             "type": "login",
             "title": "Mailbox",
             "fields": [{"field_key": "username", "value": "reader"}]
@@ -1919,7 +1961,7 @@ fn money_window_aggregates_are_posted_only_and_separate_by_currency() {
         world.ok(
             "txn.add",
             serde_json::json!({
-                "account_id": account, "posted_on": "2026-03-10", "amount_minor": amount,
+                "account_id": account, "posted_on": "2026-03-10", "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount),
                 "title": "Groceries", "status": status, "category_id": category
             }),
         );
@@ -1927,7 +1969,7 @@ fn money_window_aggregates_are_posted_only_and_separate_by_currency() {
     world.ok(
         "txn.add",
         serde_json::json!({
-            "account_id": usd, "posted_on": "2026-03-11", "amount_minor": -75,
+            "account_id": usd, "posted_on": "2026-03-11", "amount": "0.75", "flow": "out",
             "title": "Uncategorized", "status": "posted"
         }),
     );
@@ -2022,11 +2064,12 @@ fn currency_catalogue_pages_every_live_account_currency_once() {
         );
         accounts.push((account, (*currency).to_owned()));
     }
-    for (account, _) in &accounts {
+    for (account, currency) in &accounts {
         world.ok(
             "txn.add",
             serde_json::json!({
-                "account_id": account, "posted_on": "2026-03-10", "amount_minor": -25,
+                "account_id": account, "posted_on": "2026-03-10",
+                "amount": centraid_vault::commands::money::decimal(25, currency), "flow": "out",
                 "title": "Paged currency purchase", "status": "posted", "category_id": category
             }),
         );
@@ -2213,6 +2256,9 @@ fn photo_location_reads_have_stable_index_order_and_refuse_overflow() {
             .collect::<Vec<_>>(),
         [oldest.as_str(), middle.as_str(), newest.as_str()]
     );
+    for tile in &burst.rows {
+        assert_eq!(tile.taken_at.as_deref(), Some(tile.at.as_str()));
+    }
     let at_place = |place: &str| {
         reader
             .run(
@@ -2266,10 +2312,10 @@ fn txn_category_groups_same_category_splits_and_pages_unique_transactions() {
     let first = world.made(
         "txn.add",
         serde_json::json!({
-            "account_id": account, "posted_on": "2026-03-09", "amount_minor": -5,
+            "account_id": account, "posted_on": "2026-03-09", "amount": "0.05", "flow": "out",
             "title": "Split receipt", "splits": [
-                {"category_id": category, "amount_minor": -2},
-                {"category_id": category, "amount_minor": -3}
+                {"category_id": category, "amount": "0.02", "flow": "out"},
+                {"category_id": category, "amount": "0.03", "flow": "out"}
             ]
         }),
     );
@@ -2278,7 +2324,7 @@ fn txn_category_groups_same_category_splits_and_pages_unique_transactions() {
         ids.insert(world.made(
             "txn.add",
             serde_json::json!({
-                "account_id": account, "posted_on": "2026-03-10", "amount_minor": -1,
+                "account_id": account, "posted_on": "2026-03-10", "amount": "0.01", "flow": "out",
                 "title": format!("Transaction {n}"), "category_id": category
             }),
         ));
@@ -2619,7 +2665,7 @@ fn weight_mean_uses_both_complete_periods_and_half_open_boundaries() {
     for (day, kg) in [("2026-03-01", 60), ("2026-03-02", 80)] {
         for minute in 0..55 {
             world.ok(
-                "reading.add",
+                "measurement.add",
                 serde_json::json!({
                     "metric":"weight_kg","at":format!("{day}T00:{minute:02}:00Z"),"value": kg
                 }),

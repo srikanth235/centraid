@@ -1,0 +1,1376 @@
+{"family": "read_person_profile", "group": "A", "register": "terse", "text": "{p} info"}
+{"family": "read_person_profile", "group": "A", "register": "terse", "text": "profile {p}"}
+{"family": "read_person_profile", "group": "A", "register": "terse", "text": "{p} contact card"}
+{"family": "read_person_profile", "group": "A", "register": "terse", "text": "look up {p}"}
+{"family": "read_person_profile", "group": "A", "register": "terse", "text": "details for {p}"}
+{"family": "read_person_profile", "group": "A", "register": "plain", "text": "Show me {p}'s profile."}
+{"family": "read_person_profile", "group": "A", "register": "plain", "text": "Open the contact entry for {p}."}
+{"family": "read_person_profile", "group": "A", "register": "plain", "text": "Pull up everything saved for {p}."}
+{"family": "read_person_profile", "group": "A", "register": "plain", "text": "Display {p}'s contact details."}
+{"family": "read_person_profile", "group": "A", "register": "plain", "text": "Find the record I have for {p}."}
+{"family": "read_person_profile", "group": "A", "register": "plain", "text": "What do I have on file for {p}?"}
+{"family": "read_person_profile", "group": "A", "register": "plain", "text": "Give me a quick view of {p}'s card."}
+{"family": "read_person_profile", "group": "A", "register": "plain", "text": "Bring up {p} from my contacts."}
+{"family": "read_person_profile", "group": "A", "register": "conversational", "text": "My memory is completely blank today, so pull up {p}'s profile and save me the embarrassment."}
+{"family": "read_person_profile", "group": "A", "register": "conversational", "text": "Need to double-check a detail before hitting send, show me whatever info I saved for {p}."}
+{"family": "read_person_profile", "group": "A", "register": "conversational", "text": "I'm cleaning out old phone records this afternoon, go ahead and open {p}'s full card."}
+{"family": "read_person_profile", "group": "A", "register": "conversational", "text": "{p} just came up at dinner earlier, and now I want to glance at their profile."}
+{"family": "read_person_profile", "group": "A", "register": "conversational", "text": "Hold on, let me inspect {p}'s details first so I reply with the right context."}
+{"family": "read_person_profile", "group": "A", "register": "conversational", "text": "It's been months since I opened their entry, display everything stored under {p} right now."}
+{"family": "read_person_profile", "group": "A", "register": "conversational", "text": "Wait a second, make sure I have the right person by showing {p}'s full contact card."}
+{"family": "read_person_profile", "group": "A", "register": "conversational", "text": "Quick favor while I'm walking to the station, pull up the notes and info for {p}."}
+{"family": "read_person_profile", "group": "A", "register": "indirect", "text": "Wonder what I still have stored under {p}?"}
+{"family": "read_person_profile", "group": "A", "register": "indirect", "text": "Do you happen to have {p}'s contact card handy?"}
+{"family": "read_person_profile", "group": "A", "register": "indirect", "text": "Any chance you could pull up {p}'s details for a second?"}
+{"family": "read_person_profile", "group": "A", "register": "indirect", "text": "I'd love to take a look at {p}'s profile if you can find it."}
+{"family": "read_person_profile", "group": "A", "register": "indirect", "text": "Is there a way to view everything saved for {p}?"}
+{"family": "read_person_profile", "group": "A", "register": "indirect", "text": "Let me peek at whatever info I kept about {p}."}
+{"family": "read_person_profile", "group": "A", "register": "implicit", "text": "I need to get hold of {p} and can't remember their details"}
+{"family": "read_person_profile", "group": "A", "register": "implicit", "text": "blanking on {p}'s contact information right now"}
+{"family": "read_person_profile", "group": "A", "register": "implicit", "text": "trying to recall everything I jotted down about {p}"}
+{"family": "read_person_profile", "group": "A", "register": "regional", "text": "Dig out {p}'s mobile card for me, would you?"}
+{"family": "read_person_profile", "group": "A", "register": "regional", "text": "Pull up {p}'s cell and details so I can give them a buzz."}
+{"family": "read_person_profile", "group": "B1", "register": "terse", "text": "{p} dossier"}
+{"family": "read_person_profile", "group": "B1", "register": "plain", "text": "Read out {p}'s contact record."}
+{"family": "read_person_profile", "group": "B1", "register": "plain", "text": "Locate {p} in my address book."}
+{"family": "read_person_profile", "group": "B1", "register": "conversational", "text": "I've got a minute between meetings right now, so let's inspect whatever sits on {p}'s card."}
+{"family": "read_person_profile", "group": "B1", "register": "indirect", "text": "Care to surface the sheet for {p}?"}
+{"family": "read_person_profile", "group": "B1", "register": "implicit", "text": "need to check up on how to reach {p} before noon"}
+{"family": "read_person_profile", "group": "B1", "register": "regional", "text": "Bring up {p}'s page in my book so I can have a gander."}
+{"family": "read_person_profile", "group": "B2", "register": "terse", "text": "card: {p}"}
+{"family": "read_person_profile", "group": "B2", "register": "plain", "text": "Retrieve the entry belonging to {p}."}
+{"family": "read_person_profile", "group": "B2", "register": "plain", "text": "Let me inspect {p}'s full summary."}
+{"family": "read_person_profile", "group": "B2", "register": "conversational", "text": "My head is all over the place today, honestly, so walk me through everything listed under {p}."}
+{"family": "read_person_profile", "group": "B2", "register": "indirect", "text": "Would it be possible to peek at {p}'s profile right now?"}
+{"family": "read_person_profile", "group": "B2", "register": "implicit", "text": "no clue what number or address belongs to {p} anymore"}
+{"family": "read_person_profile", "group": "B2", "register": "regional", "text": "Give us a look at {p}'s details, cheers."}
+{"family": "read_person_org", "group": "A", "register": "terse", "text": "people at {org}"}
+{"family": "read_person_org", "group": "A", "register": "terse", "text": "{org} contacts"}
+{"family": "read_person_org", "group": "A", "register": "terse", "text": "who works at {org}"}
+{"family": "read_person_org", "group": "A", "register": "terse", "text": "list {org}"}
+{"family": "read_person_org", "group": "A", "register": "terse", "text": "{org} staff"}
+{"family": "read_person_org", "group": "A", "register": "plain", "text": "Show me everyone at {org}."}
+{"family": "read_person_org", "group": "A", "register": "plain", "text": "List all my contacts who work for {org}."}
+{"family": "read_person_org", "group": "A", "register": "plain", "text": "Find people associated with {org}."}
+{"family": "read_person_org", "group": "A", "register": "plain", "text": "Who do I know at {org}?"}
+{"family": "read_person_org", "group": "A", "register": "plain", "text": "Filter my contacts by company {org}."}
+{"family": "read_person_org", "group": "A", "register": "plain", "text": "Pull up every person tied to {org}."}
+{"family": "read_person_org", "group": "A", "register": "plain", "text": "Search my address book for {org}."}
+{"family": "read_person_org", "group": "A", "register": "plain", "text": "Give me the names listed under {org}."}
+{"family": "read_person_org", "group": "A", "register": "conversational", "text": "I'm heading near the {org} office next week, so show me everyone saved there."}
+{"family": "read_person_org", "group": "A", "register": "conversational", "text": "Drafting an intro email right now, remind me which of my contacts currently sit at {org}."}
+{"family": "read_person_org", "group": "A", "register": "conversational", "text": "Funny enough, I keep forgetting who joined {org}, list every person linked to them."}
+{"family": "read_person_org", "group": "A", "register": "conversational", "text": "Wait, do I still know anybody over at {org} besides the folks from last conference?"}
+{"family": "read_person_org", "group": "A", "register": "conversational", "text": "Prepping notes for a vendor call with {org}, pull up all contacts attached to that team."}
+{"family": "read_person_org", "group": "A", "register": "conversational", "text": "Out of pure curiosity, which people in my phone have {org} down as their workplace?"}
+{"family": "read_person_org", "group": "A", "register": "conversational", "text": "A friend asked for a referral inside {org}, so let me browse who I know there."}
+{"family": "read_person_org", "group": "A", "register": "conversational", "text": "Someone brought up {org} over coffee today, and I wondered who else works over there."}
+{"family": "read_person_org", "group": "A", "register": "indirect", "text": "Any idea who is still over at {org}?"}
+{"family": "read_person_org", "group": "A", "register": "indirect", "text": "Do I have anyone saved under {org}?"}
+{"family": "read_person_org", "group": "A", "register": "indirect", "text": "Think you could check which contacts belong to {org}?"}
+{"family": "read_person_org", "group": "A", "register": "indirect", "text": "I'm wondering who in my list works for {org}."}
+{"family": "read_person_org", "group": "A", "register": "indirect", "text": "Should probably check if I know anybody at {org}."}
+{"family": "read_person_org", "group": "A", "register": "indirect", "text": "Help me see everyone connected to {org}."}
+{"family": "read_person_org", "group": "A", "register": "implicit", "text": "trying to figure out who my connections are at {org}"}
+{"family": "read_person_org", "group": "A", "register": "implicit", "text": "need an insider contact over at {org}"}
+{"family": "read_person_org", "group": "A", "register": "implicit", "text": "forgot which of my friends joined {org}"}
+{"family": "read_person_org", "group": "A", "register": "regional", "text": "Show me the folks from my mobile who shifted to {org}."}
+{"family": "read_person_org", "group": "A", "register": "regional", "text": "Which of my buddies work over at {org} these days?"}
+{"family": "read_person_org", "group": "B1", "register": "terse", "text": "org: {org}"}
+{"family": "read_person_org", "group": "B1", "register": "plain", "text": "Display contacts employed by {org}."}
+{"family": "read_person_org", "group": "B1", "register": "plain", "text": "Who is registered under {org}?"}
+{"family": "read_person_org", "group": "B1", "register": "conversational", "text": "We're planning a quick trip near the {org} office, so check which acquaintances are stationed there."}
+{"family": "read_person_org", "group": "B1", "register": "indirect", "text": "Could I get a rundown of anyone affiliated with {org}?"}
+{"family": "read_person_org", "group": "B1", "register": "implicit", "text": "hoping to drop a line to someone inside {org}"}
+{"family": "read_person_org", "group": "B1", "register": "regional", "text": "Any of my lot over at {org}?"}
+{"family": "read_person_org", "group": "B2", "register": "terse", "text": "team {org}"}
+{"family": "read_person_org", "group": "B2", "register": "plain", "text": "Bring up people linked to {org}."}
+{"family": "read_person_org", "group": "B2", "register": "plain", "text": "Which contacts represent {org}?"}
+{"family": "read_person_org", "group": "B2", "register": "conversational", "text": "I heard a rumor about layoffs around {org}, and I want to check which contacts are still there."}
+{"family": "read_person_org", "group": "B2", "register": "indirect", "text": "Is there anybody in my directory tied to {org}?"}
+{"family": "read_person_org", "group": "B2", "register": "implicit", "text": "drawing a blank on who sits at {org}"}
+{"family": "read_person_org", "group": "B2", "register": "regional", "text": "Who's working out of {org} in my contacts, then?"}
+{"family": "read_person_role", "group": "A", "register": "terse", "text": "role: {role}"}
+{"family": "read_person_role", "group": "A", "register": "terse", "text": "who's {role}"}
+{"family": "read_person_role", "group": "A", "register": "terse", "text": "find {role}"}
+{"family": "read_person_role", "group": "A", "register": "terse", "text": "contacts titled {role}"}
+{"family": "read_person_role", "group": "A", "register": "terse", "text": "list {role}"}
+{"family": "read_person_role", "group": "A", "register": "plain", "text": "Show me everyone whose role is {role}."}
+{"family": "read_person_role", "group": "A", "register": "plain", "text": "Who do I know that works as {role}?"}
+{"family": "read_person_role", "group": "A", "register": "plain", "text": "List all contacts tagged with the role {role}."}
+{"family": "read_person_role", "group": "A", "register": "plain", "text": "Find my contact listed under {role}."}
+{"family": "read_person_role", "group": "A", "register": "plain", "text": "Which people hold the title {role}?"}
+{"family": "read_person_role", "group": "A", "register": "plain", "text": "Pull up contacts whose job is {role}."}
+{"family": "read_person_role", "group": "A", "register": "plain", "text": "Search my people for role {role}."}
+{"family": "read_person_role", "group": "A", "register": "plain", "text": "Give me every name saved as {role}."}
+{"family": "read_person_role", "group": "A", "register": "conversational", "text": "My cousin needs specialized help soon, check who in my contacts works as {role}."}
+{"family": "read_person_role", "group": "A", "register": "conversational", "text": "Months ago I saved somebody's title as {role}, and now I badly need their name."}
+{"family": "read_person_role", "group": "A", "register": "conversational", "text": "Not asking strangers on forums yet, first let me check if any contact is {role}."}
+{"family": "read_person_role", "group": "A", "register": "conversational", "text": "Putting together a quick shortlist today, pull up everyone in my phone titled {role}."}
+{"family": "read_person_role", "group": "A", "register": "conversational", "text": "Completely drew a blank on who my go-to contact is for {role}, surface those matches."}
+{"family": "read_person_role", "group": "A", "register": "conversational", "text": "Hold on, didn't I save somebody whose occupation reads {role} in my people list?"}
+{"family": "read_person_role", "group": "A", "register": "conversational", "text": "Might need an expert opinion next week, show all folks whose job title says {role}."}
+{"family": "read_person_role", "group": "A", "register": "conversational", "text": "Promised to introduce a coworker to someone working as {role}, so show who I know."}
+{"family": "read_person_role", "group": "A", "register": "indirect", "text": "Do I happen to know somebody with the role {role}?"}
+{"family": "read_person_role", "group": "A", "register": "indirect", "text": "Wonder if anyone in my contacts works as {role}?"}
+{"family": "read_person_role", "group": "A", "register": "indirect", "text": "Care to check who is listed down as {role}?"}
+{"family": "read_person_role", "group": "A", "register": "indirect", "text": "I'm curious which of my contacts are labeled {role}."}
+{"family": "read_person_role", "group": "A", "register": "indirect", "text": "Any chance someone holds the {role} role in my book?"}
+{"family": "read_person_role", "group": "A", "register": "indirect", "text": "Is there anybody saved under the job title {role}?"}
+{"family": "read_person_role", "group": "A", "register": "implicit", "text": "need to speak with someone who does {role}"}
+{"family": "read_person_role", "group": "A", "register": "implicit", "text": "blanking on which contact is my {role}"}
+{"family": "read_person_role", "group": "A", "register": "implicit", "text": "trying to remember who handles {role} in my network"}
+{"family": "read_person_role", "group": "A", "register": "regional", "text": "Which contact on my mobile is down as {role}?"}
+{"family": "read_person_role", "group": "A", "register": "regional", "text": "Have I got any mate or neighbor working as {role}?"}
+{"family": "read_person_role", "group": "B1", "register": "terse", "text": "job {role}"}
+{"family": "read_person_role", "group": "B1", "register": "plain", "text": "Filter contacts by job title {role}."}
+{"family": "read_person_role", "group": "B1", "register": "plain", "text": "Which entries carry the {role} designation?"}
+{"family": "read_person_role", "group": "B1", "register": "conversational", "text": "My flatmate keeps asking for a recommendation, so help me spot every person tagged {role}."}
+{"family": "read_person_role", "group": "B1", "register": "indirect", "text": "Could somebody in my phone serve as {role}?"}
+{"family": "read_person_role", "group": "B1", "register": "implicit", "text": "could really use advice from someone in {role} right now"}
+{"family": "read_person_role", "group": "B1", "register": "regional", "text": "Find me the chap or lady listed as {role}, would you?"}
+{"family": "read_person_role", "group": "B2", "register": "terse", "text": "people: {role}"}
+{"family": "read_person_role", "group": "B2", "register": "plain", "text": "Display everyone carrying the role {role}."}
+{"family": "read_person_role", "group": "B2", "register": "plain", "text": "Who is categorized under {role}?"}
+{"family": "read_person_role", "group": "B2", "register": "conversational", "text": "I know we worked with someone filling the {role} spot last year, so pull up matching people."}
+{"family": "read_person_role", "group": "B2", "register": "indirect", "text": "Might there be a contact recorded with role {role}?"}
+{"family": "read_person_role", "group": "B2", "register": "implicit", "text": "forgot which person serves as {role} around here"}
+{"family": "read_person_role", "group": "B2", "register": "regional", "text": "Who've I got saved under {role} on this phone?"}
+{"family": "read_birthdays_month", "group": "A", "register": "terse", "text": "{month} birthdays"}
+{"family": "read_birthdays_month", "group": "A", "register": "terse", "text": "birthdays in {month}"}
+{"family": "read_birthdays_month", "group": "A", "register": "terse", "text": "who turns older {month}"}
+{"family": "read_birthdays_month", "group": "A", "register": "terse", "text": "bdays {month}"}
+{"family": "read_birthdays_month", "group": "A", "register": "terse", "text": "{month} bdays"}
+{"family": "read_birthdays_month", "group": "A", "register": "plain", "text": "Show me all birthdays in {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "plain", "text": "Whose birthday falls in {month}?"}
+{"family": "read_birthdays_month", "group": "A", "register": "plain", "text": "List people with birthdays during {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "plain", "text": "Check birthdays coming up in {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "plain", "text": "Find every contact born in {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "plain", "text": "Give me the {month} birthday list."}
+{"family": "read_birthdays_month", "group": "A", "register": "plain", "text": "Who celebrates a birthday in {month}?"}
+{"family": "read_birthdays_month", "group": "A", "register": "plain", "text": "Pull up contacts whose birthday is in {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "conversational", "text": "Budgeting for gifts well ahead of time, so show me every birthday falling in {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "conversational", "text": "Hate getting blindsided by dates, let me see whose birthdays land during {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "conversational", "text": "Every single year I forget someone in {month}, list all of those birthdays now."}
+{"family": "read_birthdays_month", "group": "A", "register": "conversational", "text": "Are we stacked with family birthdays in {month}, or is it just one or two?"}
+{"family": "read_birthdays_month", "group": "A", "register": "conversational", "text": "Filling out the kitchen wall calendar tonight, tell me everyone with a {month} birthday."}
+{"family": "read_birthdays_month", "group": "A", "register": "conversational", "text": "Still got time to order nice cards, pull up who is celebrating in {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "conversational", "text": "Rather not scramble for presents at the last minute, remind me of {month} birthdays."}
+{"family": "read_birthdays_month", "group": "A", "register": "conversational", "text": "Planning weekend dinners for {month} right now, and I should check for overlapping birthdays."}
+{"family": "read_birthdays_month", "group": "A", "register": "indirect", "text": "Any idea whose birthdays fall in {month}?"}
+{"family": "read_birthdays_month", "group": "A", "register": "indirect", "text": "Do I have many birthdays coming in {month}?"}
+{"family": "read_birthdays_month", "group": "A", "register": "indirect", "text": "Think you could scan my contacts for {month} birthdays?"}
+{"family": "read_birthdays_month", "group": "A", "register": "indirect", "text": "I'd like to know who was born in {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "indirect", "text": "Let me double-check whether anyone celebrates during {month}."}
+{"family": "read_birthdays_month", "group": "A", "register": "indirect", "text": "Is anyone's birthday happening in {month}?"}
+{"family": "read_birthdays_month", "group": "A", "register": "implicit", "text": "need to buy presents for anyone celebrating in {month}"}
+{"family": "read_birthdays_month", "group": "A", "register": "implicit", "text": "don't want to forget a {month} birthday this year"}
+{"family": "read_birthdays_month", "group": "A", "register": "implicit", "text": "planning ahead for {month} cards and wishes"}
+{"family": "read_birthdays_month", "group": "A", "register": "regional", "text": "Who's celebrating in {month} so I remember to give them a ring?"}
+{"family": "read_birthdays_month", "group": "A", "register": "regional", "text": "Check which folks have {month} birthdays lined up, kindly."}
+{"family": "read_birthdays_month", "group": "B1", "register": "terse", "text": "born in {month}"}
+{"family": "read_birthdays_month", "group": "B1", "register": "plain", "text": "Display birthdays scheduled in {month}."}
+{"family": "read_birthdays_month", "group": "B1", "register": "plain", "text": "Which contacts have dates in {month}?"}
+{"family": "read_birthdays_month", "group": "B1", "register": "conversational", "text": "My budget gets tight whenever gifts pile up, so show who has a birthday across {month}."}
+{"family": "read_birthdays_month", "group": "B1", "register": "indirect", "text": "Wondering how many birthdays hit during {month}?"}
+{"family": "read_birthdays_month", "group": "B1", "register": "implicit", "text": "hoping I haven't missed a {month} birthday reminder"}
+{"family": "read_birthdays_month", "group": "B1", "register": "regional", "text": "Who's turning a year older in {month}, then?"}
+{"family": "read_birthdays_month", "group": "B2", "register": "terse", "text": "list {month} bdays"}
+{"family": "read_birthdays_month", "group": "B2", "register": "plain", "text": "Retrieve all birthday entries for {month}."}
+{"family": "read_birthdays_month", "group": "B2", "register": "plain", "text": "Let me see {month} birthdays."}
+{"family": "read_birthdays_month", "group": "B2", "register": "conversational", "text": "We're locking in weekend plans for {month}, so double-check whether any close friends celebrate then."}
+{"family": "read_birthdays_month", "group": "B2", "register": "indirect", "text": "Can you verify if I saved any birthdays inside {month}?"}
+{"family": "read_birthdays_month", "group": "B2", "register": "implicit", "text": "curious whether cards are needed for {month}"}
+{"family": "read_birthdays_month", "group": "B2", "register": "regional", "text": "Check the {month} birthdays for me, cheers."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "terse", "text": "upcoming birthdays"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "terse", "text": "next birthdays"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "terse", "text": "bdays soon"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "terse", "text": "birthdays coming up"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "terse", "text": "soonest birthdays"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "plain", "text": "Show me upcoming birthdays."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "plain", "text": "Whose birthday is coming up next?"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "plain", "text": "List the next few birthdays on my calendar."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "plain", "text": "Check which birthdays are right around the corner."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "plain", "text": "Tell me whose birthday is soon."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "plain", "text": "Pull up birthdays arriving shortly."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "plain", "text": "Who has a birthday coming up?"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "plain", "text": "Give me the nearest birthdays from my contacts."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "conversational", "text": "Terrified of forgetting someone's big day again, show me which birthdays are coming up soon."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "conversational", "text": "Standing near the card shop on my errand run, tell me whose birthdays are next."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "conversational", "text": "Lost track of the date all week long, remind me about any upcoming birthdays."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "conversational", "text": "Feels like somebody's birthday is always sneaking up, check what is next on the list."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "conversational", "text": "While I've got a quiet minute right now, let me glance at upcoming birthdays."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "conversational", "text": "Trying to stay ahead of gift shopping for once, list the nearest birthdays coming up."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "conversational", "text": "Wait a second, did I almost miss a birthday landing over the next few days?"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "conversational", "text": "Payday just cleared this morning, so check which birthdays are coming up soon."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "indirect", "text": "Are there any birthdays I should know about soon?"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "indirect", "text": "Wonder if anyone's birthday is creeping up on me?"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "indirect", "text": "Do I need to pick up a birthday card for anyone soon?"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "indirect", "text": "Any chance somebody has a birthday coming right up?"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "indirect", "text": "Help me peek at whichever birthdays are up next."}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "indirect", "text": "Care to check if any birthdays are close?"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "implicit", "text": "hoping I haven't overlooked a birthday coming up"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "implicit", "text": "need to know if anyone's birthday is close"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "implicit", "text": "checking who deserves a birthday wish soon"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "regional", "text": "Whose birthday's coming up next so I can ring them?"}
+{"family": "read_birthdays_upcoming", "group": "A", "register": "regional", "text": "Got any mates or cousins with birthdays around the corner?"}
+{"family": "read_birthdays_upcoming", "group": "B1", "register": "terse", "text": "next bday"}
+{"family": "read_birthdays_upcoming", "group": "B1", "register": "plain", "text": "Display birthdays happening soon."}
+{"family": "read_birthdays_upcoming", "group": "B1", "register": "plain", "text": "Who celebrates next among my contacts?"}
+{"family": "read_birthdays_upcoming", "group": "B1", "register": "conversational", "text": "I'm terrible with dates once work gets hectic, so surface the closest upcoming birthdays right now."}
+{"family": "read_birthdays_upcoming", "group": "B1", "register": "indirect", "text": "Should I be preparing wishes for anyone shortly?"}
+{"family": "read_birthdays_upcoming", "group": "B1", "register": "implicit", "text": "feels like a family birthday might be right around the bend"}
+{"family": "read_birthdays_upcoming", "group": "B1", "register": "regional", "text": "Give us a shout on the nearest birthdays, please."}
+{"family": "read_birthdays_upcoming", "group": "B2", "register": "terse", "text": "soon birthdays"}
+{"family": "read_birthdays_upcoming", "group": "B2", "register": "plain", "text": "Read out my upcoming birthday list."}
+{"family": "read_birthdays_upcoming", "group": "B2", "register": "plain", "text": "Which birthdays appear earliest from today?"}
+{"family": "read_birthdays_upcoming", "group": "B2", "register": "conversational", "text": "Before this weekend rolls in, double-check whether any of my close contacts celebrate a birthday shortly."}
+{"family": "read_birthdays_upcoming", "group": "B2", "register": "indirect", "text": "Could I peek at whichever birthdays arrive first?"}
+{"family": "read_birthdays_upcoming", "group": "B2", "register": "implicit", "text": "wondering if it's time to grab a present for anybody"}
+{"family": "read_birthdays_upcoming", "group": "B2", "register": "regional", "text": "What birthdays are due up soon on my mobile?"}
+{"family": "read_person_last_contact", "group": "A", "register": "terse", "text": "last contact {p}"}
+{"family": "read_person_last_contact", "group": "A", "register": "terse", "text": "last spoke {p}"}
+{"family": "read_person_last_contact", "group": "A", "register": "terse", "text": "when last {p}"}
+{"family": "read_person_last_contact", "group": "A", "register": "terse", "text": "{p} last touch"}
+{"family": "read_person_last_contact", "group": "A", "register": "terse", "text": "last talked {p}"}
+{"family": "read_person_last_contact", "group": "A", "register": "plain", "text": "When did I last contact {p}?"}
+{"family": "read_person_last_contact", "group": "A", "register": "plain", "text": "Show me my last interaction with {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "plain", "text": "When was the last time I spoke to {p}?"}
+{"family": "read_person_last_contact", "group": "A", "register": "plain", "text": "Check when I last heard from {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "plain", "text": "Tell me the date I last reached out to {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "plain", "text": "Look up my most recent touch with {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "plain", "text": "How long since I last connected with {p}?"}
+{"family": "read_person_last_contact", "group": "A", "register": "plain", "text": "Pull up my latest catch-up with {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "conversational", "text": "Feels like ages since we last chatted, check when I actually contacted {p} last."}
+{"family": "read_person_last_contact", "group": "A", "register": "conversational", "text": "Don't want to awkwardly apologize for vanishing, tell me when I last spoke with {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "conversational", "text": "Was it last week or last month already, look up my last touch with {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "conversational", "text": "{p} randomly crossed my mind on the train, now I'm curious when we last talked."}
+{"family": "read_person_last_contact", "group": "A", "register": "conversational", "text": "Trying to stay better about keeping in touch, show my latest interaction with {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "conversational", "text": "Pretty sure it hasn't been that long, remind me when I last messaged {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "conversational", "text": "Thinking about dropping them a note later, check when {p} and I last caught up."}
+{"family": "read_person_last_contact", "group": "A", "register": "conversational", "text": "Honestly, every month blurs together lately, pull up the last contact date for {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "indirect", "text": "Do you know how long it's been since I talked to {p}?"}
+{"family": "read_person_last_contact", "group": "A", "register": "indirect", "text": "I've lost track of when I last checked in with {p}."}
+{"family": "read_person_last_contact", "group": "A", "register": "indirect", "text": "Any idea when I last spoke with {p}?"}
+{"family": "read_person_last_contact", "group": "A", "register": "indirect", "text": "Is it in my log when I last reached {p}?"}
+{"family": "read_person_last_contact", "group": "A", "register": "indirect", "text": "Let me verify when {p} and I last connected."}
+{"family": "read_person_last_contact", "group": "A", "register": "indirect", "text": "Wonder how long ago my last touch with {p} was?"}
+{"family": "read_person_last_contact", "group": "A", "register": "implicit", "text": "can't remember if it's been weeks since talking to {p}"}
+{"family": "read_person_last_contact", "group": "A", "register": "implicit", "text": "losing track of my history with {p}"}
+{"family": "read_person_last_contact", "group": "A", "register": "implicit", "text": "trying to figure out how overdue I am with {p}"}
+{"family": "read_person_last_contact", "group": "A", "register": "regional", "text": "When did I last catch up with {p}?"}
+{"family": "read_person_last_contact", "group": "A", "register": "regional", "text": "How long ago did I ring {p} on the mobile?"}
+{"family": "read_person_last_contact", "group": "B1", "register": "terse", "text": "{p} latest log"}
+{"family": "read_person_last_contact", "group": "B1", "register": "plain", "text": "Find the newest touch recorded for {p}."}
+{"family": "read_person_last_contact", "group": "B1", "register": "plain", "text": "Give me the date of my last chat with {p}."}
+{"family": "read_person_last_contact", "group": "B1", "register": "conversational", "text": "Every time someone texts out of the blue, I check first, so show my last recorded exchange with {p}."}
+{"family": "read_person_last_contact", "group": "B1", "register": "indirect", "text": "Any record of when I most recently saw or rang {p}?"}
+{"family": "read_person_last_contact", "group": "B1", "register": "implicit", "text": "no clue whether I've kept in touch with {p} lately"}
+{"family": "read_person_last_contact", "group": "B1", "register": "regional", "text": "When was it that I last had a word with {p}?"}
+{"family": "read_person_last_contact", "group": "B2", "register": "terse", "text": "last saw {p}"}
+{"family": "read_person_last_contact", "group": "B2", "register": "plain", "text": "Display my most recent contact date for {p}."}
+{"family": "read_person_last_contact", "group": "B2", "register": "plain", "text": "Check how recently I connected with {p}."}
+{"family": "read_person_last_contact", "group": "B2", "register": "conversational", "text": "My sense of time has completely gone out the window, so tell me the last time I touched base with {p}."}
+{"family": "read_person_last_contact", "group": "B2", "register": "indirect", "text": "Can you verify when my latest call or message to {p} happened?"}
+{"family": "read_person_last_contact", "group": "B2", "register": "implicit", "text": "wondering if I let too much time slip by with {p}"}
+{"family": "read_person_last_contact", "group": "B2", "register": "regional", "text": "Did I speak to {p} recently or has it been yonks?"}
+{"family": "read_person_reconnect", "group": "A", "register": "terse", "text": "who to reconnect"}
+{"family": "read_person_reconnect", "group": "A", "register": "terse", "text": "overdue contacts"}
+{"family": "read_person_reconnect", "group": "A", "register": "terse", "text": "reconnect list"}
+{"family": "read_person_reconnect", "group": "A", "register": "terse", "text": "catch up queue"}
+{"family": "read_person_reconnect", "group": "A", "register": "terse", "text": "due for touch"}
+{"family": "read_person_reconnect", "group": "A", "register": "plain", "text": "Who should I reconnect with?"}
+{"family": "read_person_reconnect", "group": "A", "register": "plain", "text": "Show me people I'm overdue to contact."}
+{"family": "read_person_reconnect", "group": "A", "register": "plain", "text": "List everyone I haven't talked to in a while."}
+{"family": "read_person_reconnect", "group": "A", "register": "plain", "text": "Which contacts need a check-in?"}
+{"family": "read_person_reconnect", "group": "A", "register": "plain", "text": "Pull up my reconnect suggestions."}
+{"family": "read_person_reconnect", "group": "A", "register": "plain", "text": "Who am I falling behind on reaching out to?"}
+{"family": "read_person_reconnect", "group": "A", "register": "plain", "text": "Find people due for a catch-up."}
+{"family": "read_person_reconnect", "group": "A", "register": "plain", "text": "Tell me which friends I should reach out to."}
+{"family": "read_person_reconnect", "group": "A", "register": "conversational", "text": "Got a quiet half hour this evening, show me who I'm overdue to reconnect with."}
+{"family": "read_person_reconnect", "group": "A", "register": "conversational", "text": "Another month is about to vanish on me, list which contacts need a check-in."}
+{"family": "read_person_reconnect", "group": "A", "register": "conversational", "text": "Hate to admit I've been neglecting folks lately, pull up my reconnect queue right now."}
+{"family": "read_person_reconnect", "group": "A", "register": "conversational", "text": "My calendar finally opened up a bit, who should I call or message to catch up?"}
+{"family": "read_person_reconnect", "group": "A", "register": "conversational", "text": "Been terrible about staying in touch this quarter, show everyone waiting on a nudge."}
+{"family": "read_person_reconnect", "group": "A", "register": "conversational", "text": "Heading out for a long walk in a bit, suggest people I'm due to talk to."}
+{"family": "read_person_reconnect", "group": "A", "register": "conversational", "text": "Want to keep my closest friendships warm, remind me who's gone past schedule."}
+{"family": "read_person_reconnect", "group": "A", "register": "conversational", "text": "Quick check while waiting for the kettle, has anyone's keep-in-touch window slipped past?"}
+{"family": "read_person_reconnect", "group": "A", "register": "indirect", "text": "Any suggestions on who I ought to get back in touch with?"}
+{"family": "read_person_reconnect", "group": "A", "register": "indirect", "text": "Do I have anyone I'm overdue to call?"}
+{"family": "read_person_reconnect", "group": "A", "register": "indirect", "text": "Wonder which contacts are past their check-in interval?"}
+{"family": "read_person_reconnect", "group": "A", "register": "indirect", "text": "Is there anybody I haven't spoken to soon enough?"}
+{"family": "read_person_reconnect", "group": "A", "register": "indirect", "text": "Help me see who could use a message from me."}
+{"family": "read_person_reconnect", "group": "A", "register": "indirect", "text": "Let's check who I've accidentally neglected lately."}
+{"family": "read_person_reconnect", "group": "A", "register": "implicit", "text": "feel like I've drifted out of touch with a few people"}
+{"family": "read_person_reconnect", "group": "A", "register": "implicit", "text": "have some free time to catch up with old contacts"}
+{"family": "read_person_reconnect", "group": "A", "register": "implicit", "text": "don't want any close friends falling off my radar"}
+{"family": "read_person_reconnect", "group": "A", "register": "regional", "text": "Who am I overdue to give a ring this week?"}
+{"family": "read_person_reconnect", "group": "A", "register": "regional", "text": "Which buddies should I hit up and catch up with?"}
+{"family": "read_person_reconnect", "group": "B1", "register": "terse", "text": "stale contacts"}
+{"family": "read_person_reconnect", "group": "B1", "register": "plain", "text": "Display people past their touch cadence."}
+{"family": "read_person_reconnect", "group": "B1", "register": "plain", "text": "Which relationships need attention right now?"}
+{"family": "read_person_reconnect", "group": "B1", "register": "conversational", "text": "I'm sitting on the train with nothing to do, so tell me which friends are overdue for a hello."}
+{"family": "read_person_reconnect", "group": "B1", "register": "indirect", "text": "Anyone in my address book waiting way too long for a call?"}
+{"family": "read_person_reconnect", "group": "B1", "register": "implicit", "text": "probably letting important friendships collect dust right now"}
+{"family": "read_person_reconnect", "group": "B1", "register": "regional", "text": "Who haven't I dropped a line to in ages?"}
+{"family": "read_person_reconnect", "group": "B2", "register": "terse", "text": "check-ins due"}
+{"family": "read_person_reconnect", "group": "B2", "register": "plain", "text": "List contacts overdue for contact."}
+{"family": "read_person_reconnect", "group": "B2", "register": "plain", "text": "Show me who is up for a catch-up."}
+{"family": "read_person_reconnect", "group": "B2", "register": "conversational", "text": "Sunday afternoons are usually peaceful here, so surface whichever people I should check back in on."}
+{"family": "read_person_reconnect", "group": "B2", "register": "indirect", "text": "Care to highlight who has slipped past their reminder cadence?"}
+{"family": "read_person_reconnect", "group": "B2", "register": "implicit", "text": "ought to say hi to someone I've been ignoring"}
+{"family": "read_person_reconnect", "group": "B2", "register": "regional", "text": "Any folk I really need to ring back soon?"}
+{"family": "read_people_starred", "group": "A", "register": "terse", "text": "starred people"}
+{"family": "read_people_starred", "group": "A", "register": "terse", "text": "favorites"}
+{"family": "read_people_starred", "group": "A", "register": "terse", "text": "pinned contacts"}
+{"family": "read_people_starred", "group": "A", "register": "terse", "text": "starred list"}
+{"family": "read_people_starred", "group": "A", "register": "terse", "text": "my faves"}
+{"family": "read_people_starred", "group": "A", "register": "plain", "text": "Show me my starred contacts."}
+{"family": "read_people_starred", "group": "A", "register": "plain", "text": "List everyone I've starred."}
+{"family": "read_people_starred", "group": "A", "register": "plain", "text": "Pull up my favorite people."}
+{"family": "read_people_starred", "group": "A", "register": "plain", "text": "Who is pinned in my contacts?"}
+{"family": "read_people_starred", "group": "A", "register": "plain", "text": "Display all starred entries."}
+{"family": "read_people_starred", "group": "A", "register": "plain", "text": "Give me my shortlist of favorite contacts."}
+{"family": "read_people_starred", "group": "A", "register": "plain", "text": "Filter my people to starred only."}
+{"family": "read_people_starred", "group": "A", "register": "plain", "text": "Bring up the contacts I marked as important."}
+{"family": "read_people_starred", "group": "A", "register": "conversational", "text": "Only care about scanning my inner circle today, show me just my starred people."}
+{"family": "read_people_starred", "group": "A", "register": "conversational", "text": "Not scrolling through three hundred entries right now, pull up whoever I bothered to star."}
+{"family": "read_people_starred", "group": "A", "register": "conversational", "text": "Refreshing my emergency shortlist this afternoon, let me see who sits in starred contacts."}
+{"family": "read_people_starred", "group": "A", "register": "conversational", "text": "Lost track of who made the cut last year, display every favorite person I pinned."}
+{"family": "read_people_starred", "group": "A", "register": "conversational", "text": "Keeping things simple while on the road, filter straight down to my starred list."}
+{"family": "read_people_starred", "group": "A", "register": "conversational", "text": "Too many old delivery numbers clutter my book, show only the starred folks."}
+{"family": "read_people_starred", "group": "A", "register": "conversational", "text": "Throwing together a casual dinner plan, remind me who is on my favorites list."}
+{"family": "read_people_starred", "group": "A", "register": "conversational", "text": "Wait, did I keep everybody important starred, or am I missing someone from that group?"}
+{"family": "read_people_starred", "group": "A", "register": "indirect", "text": "Do you mind pulling up whoever I marked as favorite?"}
+{"family": "read_people_starred", "group": "A", "register": "indirect", "text": "I'd like to review the contacts I pinned."}
+{"family": "read_people_starred", "group": "A", "register": "indirect", "text": "Can I see just the VIP folks I starred?"}
+{"family": "read_people_starred", "group": "A", "register": "indirect", "text": "Wonder who currently sits on my starred list?"}
+{"family": "read_people_starred", "group": "A", "register": "indirect", "text": "Let me filter this down to my starred entries."}
+{"family": "read_people_starred", "group": "A", "register": "indirect", "text": "Any chance I can browse my favorites only?"}
+{"family": "read_people_starred", "group": "A", "register": "implicit", "text": "only care about seeing my closest pinned people right now"}
+{"family": "read_people_starred", "group": "A", "register": "implicit", "text": "trying to recall who I marked as favorite"}
+{"family": "read_people_starred", "group": "A", "register": "implicit", "text": "want a quick peek at my top contacts"}
+{"family": "read_people_starred", "group": "A", "register": "regional", "text": "Show us my starred lot, please."}
+{"family": "read_people_starred", "group": "A", "register": "regional", "text": "Bring up the folks I've got favourited on my mobile."}
+{"family": "read_people_starred", "group": "B1", "register": "terse", "text": "top contacts"}
+{"family": "read_people_starred", "group": "B1", "register": "plain", "text": "Show only favorited people."}
+{"family": "read_people_starred", "group": "B1", "register": "plain", "text": "Which contacts carry a star?"}
+{"family": "read_people_starred", "group": "B1", "register": "conversational", "text": "Half this directory is random delivery numbers, honestly, so pull up only the people I starred."}
+{"family": "read_people_starred", "group": "B1", "register": "indirect", "text": "Any chance I can glance at my pinned contacts alone?"}
+{"family": "read_people_starred", "group": "B1", "register": "implicit", "text": "need my go-to shortlist without all the clutter"}
+{"family": "read_people_starred", "group": "B1", "register": "regional", "text": "Give me the people I've starred, cheers."}
+{"family": "read_people_starred", "group": "B2", "register": "terse", "text": "faves only"}
+{"family": "read_people_starred", "group": "B2", "register": "plain", "text": "Retrieve my starred contact roster."}
+{"family": "read_people_starred", "group": "B2", "register": "plain", "text": "Read out my pinned list of people."}
+{"family": "read_people_starred", "group": "B2", "register": "conversational", "text": "Whenever I'm in a hurry I skip the long directory, so surface the starred group instead."}
+{"family": "read_people_starred", "group": "B2", "register": "indirect", "text": "Could I view whichever contacts have stars next to them?"}
+{"family": "read_people_starred", "group": "B2", "register": "implicit", "text": "curious who sits inside my favourites circle"}
+{"family": "read_people_starred", "group": "B2", "register": "regional", "text": "Let's have a look at my inner circle on mobile."}
+{"family": "person_add", "group": "A", "register": "terse", "text": "add {p}"}
+{"family": "person_add", "group": "A", "register": "terse", "text": "new contact {p}"}
+{"family": "person_add", "group": "A", "register": "terse", "text": "save {p}"}
+{"family": "person_add", "group": "A", "register": "terse", "text": "create person {p}"}
+{"family": "person_add", "group": "A", "register": "terse", "text": "add person {p}"}
+{"family": "person_add", "group": "A", "register": "plain", "text": "Add {p} to my contacts."}
+{"family": "person_add", "group": "A", "register": "plain", "text": "Create a new contact for {p}."}
+{"family": "person_add", "group": "A", "register": "plain", "text": "Save {p} in my people list."}
+{"family": "person_add", "group": "A", "register": "plain", "text": "Put {p} into my address book."}
+{"family": "person_add", "group": "A", "register": "plain", "text": "Add a person entry named {p}."}
+{"family": "person_add", "group": "A", "register": "plain", "text": "Make a contact card for {p}."}
+{"family": "person_add", "group": "A", "register": "plain", "text": "Record {p} as a new contact."}
+{"family": "person_add", "group": "A", "register": "plain", "text": "Start a profile for {p}."}
+{"family": "person_add", "group": "A", "register": "conversational", "text": "Got introduced to somebody friendly at dinner, add {p} to my contacts right away."}
+{"family": "person_add", "group": "A", "register": "conversational", "text": "Their name is about to slip right out of my head, create a card for {p}."}
+{"family": "person_add", "group": "A", "register": "conversational", "text": "Haven't got their phone number yet, still, save {p} so I can fill details later."}
+{"family": "person_add", "group": "A", "register": "conversational", "text": "Ran into {p} earlier today, and I'd love a blank entry started for them."}
+{"family": "person_add", "group": "A", "register": "conversational", "text": "Pretty sure we'll cross paths again next week, put {p} in my people directory."}
+{"family": "person_add", "group": "A", "register": "conversational", "text": "Promised myself I'd stop forgetting new faces, go ahead and add {p} right now."}
+{"family": "person_add", "group": "A", "register": "conversational", "text": "Tossing this in while it's fresh in my mind, create a basic record for {p}."}
+{"family": "person_add", "group": "A", "register": "conversational", "text": "Don't want to lose that name in the shuffle, store {p} under my contacts."}
+{"family": "person_add", "group": "A", "register": "indirect", "text": "Any chance we could add {p} to my people?"}
+{"family": "person_add", "group": "A", "register": "indirect", "text": "Is it okay if we save {p} as a contact?"}
+{"family": "person_add", "group": "A", "register": "indirect", "text": "Better get a fresh contact card started for {p}."}
+{"family": "person_add", "group": "A", "register": "indirect", "text": "I'd like to start keeping track of {p} in contacts."}
+{"family": "person_add", "group": "A", "register": "indirect", "text": "Think you could put {p} into my address book?"}
+{"family": "person_add", "group": "A", "register": "indirect", "text": "How about creating a blank entry for {p}?"}
+{"family": "person_add", "group": "A", "register": "implicit", "text": "just met someone named {p} and don't want to forget them"}
+{"family": "person_add", "group": "A", "register": "implicit", "text": "new neighbor moved in, name is {p}"}
+{"family": "person_add", "group": "A", "register": "implicit", "text": "want to remember {p} for later even without their number"}
+{"family": "person_add", "group": "A", "register": "regional", "text": "Pop {p} into my mobile contacts, kindly."}
+{"family": "person_add", "group": "A", "register": "regional", "text": "My new flatmate is {p}, get them added in."}
+{"family": "person_add", "group": "B1", "register": "terse", "text": "contact: {p}"}
+{"family": "person_add", "group": "B1", "register": "plain", "text": "Insert {p} into my contacts directory."}
+{"family": "person_add", "group": "B1", "register": "plain", "text": "Set up a fresh profile named {p}."}
+{"family": "person_add", "group": "B1", "register": "conversational", "text": "Whenever I skip saving a name I lose it forever, so jot {p} into my contacts right away."}
+{"family": "person_add", "group": "B1", "register": "indirect", "text": "Care to spin up a record for {p}?"}
+{"family": "person_add", "group": "B1", "register": "implicit", "text": "bumped into {p} at the chemist and want the name saved"}
+{"family": "person_add", "group": "B1", "register": "regional", "text": "Stick {p} down in my book, please."}
+{"family": "person_add", "group": "B2", "register": "terse", "text": "new person: {p}"}
+{"family": "person_add", "group": "B2", "register": "plain", "text": "Register {p} as a contact."}
+{"family": "person_add", "group": "B2", "register": "plain", "text": "Open a new entry for {p}."}
+{"family": "person_add", "group": "B2", "register": "conversational", "text": "Don't have an email or phone for them quite yet, still, save {p} so I have a placeholder."}
+{"family": "person_add", "group": "B2", "register": "indirect", "text": "Would it be alright to note {p} in my people list?"}
+{"family": "person_add", "group": "B2", "register": "implicit", "text": "there's a new landlord named {p} I need on record"}
+{"family": "person_add", "group": "B2", "register": "regional", "text": "Get {p} saved on this phone, cheers."}
+{"family": "person_add_with_phone", "group": "A", "register": "terse", "text": "add {p} {phone}"}
+{"family": "person_add_with_phone", "group": "A", "register": "terse", "text": "new {p}: {phone}"}
+{"family": "person_add_with_phone", "group": "A", "register": "terse", "text": "save {p}, {phone}"}
+{"family": "person_add_with_phone", "group": "A", "register": "terse", "text": "new card {p} {phone}"}
+{"family": "person_add_with_phone", "group": "A", "register": "terse", "text": "contact {p} {phone}"}
+{"family": "person_add_with_phone", "group": "A", "register": "plain", "text": "Add {p} with phone number {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "plain", "text": "Create a contact for {p} using {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "plain", "text": "Save {p} and their number {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "plain", "text": "Put {p} into my contacts at {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "plain", "text": "Add {p} to my address book, phone {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "plain", "text": "Make a new entry for {p} with {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "plain", "text": "Record new person {p} with number {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "plain", "text": "Store {p} in my phone under {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "conversational", "text": "Finished a quick intro with {p} just now, add them with phone number {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "conversational", "text": "This scrap of paper will end up in the bin, save {p} with number {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "conversational", "text": "{p} read their digits out in the hallway, create a new contact with {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "conversational", "text": "Need a brand-new contact card for {p}, stick {phone} in as their main number."}
+{"family": "person_add_with_phone", "group": "A", "register": "conversational", "text": "Planning to reach them first thing tomorrow, put {p} in my contacts with {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "conversational", "text": "Scribbled {phone} on my palm for {p}, save them properly before I wash my hands."}
+{"family": "person_add_with_phone", "group": "A", "register": "conversational", "text": "Met {p} at the meetup earlier, go ahead and create their card with {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "conversational", "text": "Hate guessing who called me back later, save new contact {p} with {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "indirect", "text": "Any chance we can create a contact for {p} at {phone}?"}
+{"family": "person_add_with_phone", "group": "A", "register": "indirect", "text": "Better save {p} together with their number {phone}."}
+{"family": "person_add_with_phone", "group": "A", "register": "indirect", "text": "Think you could log {p} as a new contact with {phone}?"}
+{"family": "person_add_with_phone", "group": "A", "register": "indirect", "text": "I'd like to keep {p}'s name and number {phone} saved."}
+{"family": "person_add_with_phone", "group": "A", "register": "indirect", "text": "Do you mind adding {p} and putting in {phone}?"}
+{"family": "person_add_with_phone", "group": "A", "register": "indirect", "text": "How about adding {p} under phone {phone}?"}
+{"family": "person_add_with_phone", "group": "A", "register": "implicit", "text": "just got {p}'s number, it's {phone}"}
+{"family": "person_add_with_phone", "group": "A", "register": "implicit", "text": "new contact alert: {p} is at {phone}"}
+{"family": "person_add_with_phone", "group": "A", "register": "implicit", "text": "{p} handed me their card, phone reads {phone}"}
+{"family": "person_add_with_phone", "group": "A", "register": "regional", "text": "Add {p} with cell {phone} so I can hit them up later."}
+{"family": "person_add_with_phone", "group": "A", "register": "regional", "text": "Save my new landlord {p} on {phone} so I can give them a ring."}
+{"family": "person_add_with_phone", "group": "B1", "register": "terse", "text": "{p}, {phone}"}
+{"family": "person_add_with_phone", "group": "B1", "register": "plain", "text": "Register {p} with phone {phone}."}
+{"family": "person_add_with_phone", "group": "B1", "register": "plain", "text": "Set up a contact card for {p} using {phone}."}
+{"family": "person_add_with_phone", "group": "B1", "register": "conversational", "text": "They rattled off their digits as the lift doors shut, so enter {p} with phone number {phone}."}
+{"family": "person_add_with_phone", "group": "B1", "register": "indirect", "text": "Care to store {p} along with {phone}?"}
+{"family": "person_add_with_phone", "group": "B1", "register": "implicit", "text": "picked up {phone} for someone new named {p}"}
+{"family": "person_add_with_phone", "group": "B1", "register": "regional", "text": "Pop {p} into my mobile under {phone}, cheers."}
+{"family": "person_add_with_phone", "group": "B2", "register": "terse", "text": "create {p} {phone}"}
+{"family": "person_add_with_phone", "group": "B2", "register": "plain", "text": "Insert {p} and {phone} into my directory."}
+{"family": "person_add_with_phone", "group": "B2", "register": "plain", "text": "Start a profile for {p} with number {phone}."}
+{"family": "person_add_with_phone", "group": "B2", "register": "conversational", "text": "Rather than leaving a sticky note on the counter, log {p} in my phone with {phone} now."}
+{"family": "person_add_with_phone", "group": "B2", "register": "indirect", "text": "Would you be able to add new person {p} at {phone}?"}
+{"family": "person_add_with_phone", "group": "B2", "register": "implicit", "text": "wrote down {p} and their cell {phone} after talking today"}
+{"family": "person_add_with_phone", "group": "B2", "register": "regional", "text": "Stick {p} down with mobile {phone}, kindly."}
+{"family": "person_edit_role", "group": "A", "register": "terse", "text": "{p} role {role}"}
+{"family": "person_edit_role", "group": "A", "register": "terse", "text": "set {p} to {role}"}
+{"family": "person_edit_role", "group": "A", "register": "terse", "text": "update {p} role: {role}"}
+{"family": "person_edit_role", "group": "A", "register": "terse", "text": "{p} title {role}"}
+{"family": "person_edit_role", "group": "A", "register": "terse", "text": "role {p} = {role}"}
+{"family": "person_edit_role", "group": "A", "register": "plain", "text": "Change {p}'s role to {role}."}
+{"family": "person_edit_role", "group": "A", "register": "plain", "text": "Update {p}'s job title to {role}."}
+{"family": "person_edit_role", "group": "A", "register": "plain", "text": "Set the role for {p} to {role}."}
+{"family": "person_edit_role", "group": "A", "register": "plain", "text": "Mark {p} as {role} in my contacts."}
+{"family": "person_edit_role", "group": "A", "register": "plain", "text": "Edit {p}'s profile title to {role}."}
+{"family": "person_edit_role", "group": "A", "register": "plain", "text": "Record {role} as {p}'s role."}
+{"family": "person_edit_role", "group": "A", "register": "plain", "text": "Switch {p}'s occupation to {role}."}
+{"family": "person_edit_role", "group": "A", "register": "plain", "text": "Save {p}'s current role as {role}."}
+{"family": "person_edit_role", "group": "A", "register": "conversational", "text": "Good news for them, {p} just got promoted, update their job title to {role}."}
+{"family": "person_edit_role", "group": "A", "register": "conversational", "text": "My old entry is way out of date, change {p}'s role over to {role} now."}
+{"family": "person_edit_role", "group": "A", "register": "conversational", "text": "Hate introducing people with old titles, fix {p}'s profile so it says {role}."}
+{"family": "person_edit_role", "group": "A", "register": "conversational", "text": "Noticed {p} switched jobs last month, set their role to {role} for me."}
+{"family": "person_edit_role", "group": "A", "register": "conversational", "text": "They mentioned a new position during lunch, update {p} in my contacts to {role}."}
+{"family": "person_edit_role", "group": "A", "register": "conversational", "text": "Cleaning up stale contact details today, replace {p}'s old title with {role}."}
+{"family": "person_edit_role", "group": "A", "register": "conversational", "text": "Forgot to note that {p} stepped into a bigger position, now listed as {role}."}
+{"family": "person_edit_role", "group": "A", "register": "conversational", "text": "Tired of forgetting what everybody does, tag {p}'s role as {role} while I remember."}
+{"family": "person_edit_role", "group": "A", "register": "indirect", "text": "Any chance we can update {p}'s title to {role}?"}
+{"family": "person_edit_role", "group": "A", "register": "indirect", "text": "I should probably update {p}'s role to {role}."}
+{"family": "person_edit_role", "group": "A", "register": "indirect", "text": "Think you could put {role} as {p}'s job title?"}
+{"family": "person_edit_role", "group": "A", "register": "indirect", "text": "Let's fix {p}'s card so it reads {role}."}
+{"family": "person_edit_role", "group": "A", "register": "indirect", "text": "Do you mind changing {p}'s role over to {role}?"}
+{"family": "person_edit_role", "group": "A", "register": "indirect", "text": "How about making {p}'s role read {role} instead?"}
+{"family": "person_edit_role", "group": "A", "register": "implicit", "text": "{p} got promoted to {role}"}
+{"family": "person_edit_role", "group": "A", "register": "implicit", "text": "{p}'s title is now {role}"}
+{"family": "person_edit_role", "group": "A", "register": "implicit", "text": "turns out {p} works as {role}"}
+{"family": "person_edit_role", "group": "A", "register": "regional", "text": "Sorted a promotion for {p}, put their title down as {role}."}
+{"family": "person_edit_role", "group": "A", "register": "regional", "text": "Turns out my roommate {p} is actually {role} — save that."}
+{"family": "person_edit_role", "group": "B1", "register": "terse", "text": "{p}: {role}"}
+{"family": "person_edit_role", "group": "B1", "register": "plain", "text": "Assign {role} as the role for {p}."}
+{"family": "person_edit_role", "group": "B1", "register": "plain", "text": "Revise {p}'s position to {role}."}
+{"family": "person_edit_role", "group": "B1", "register": "conversational", "text": "Their email signature looks totally different lately, so go ahead and amend {p}'s role to {role}."}
+{"family": "person_edit_role", "group": "B1", "register": "indirect", "text": "Care to switch {p}'s title to {role}?"}
+{"family": "person_edit_role", "group": "B1", "register": "implicit", "text": "heard today that {p} moved into {role}"}
+{"family": "person_edit_role", "group": "B1", "register": "regional", "text": "Note down {p} as {role} on my mobile, cheers."}
+{"family": "person_edit_role", "group": "B2", "register": "terse", "text": "edit {p} title {role}"}
+{"family": "person_edit_role", "group": "B2", "register": "plain", "text": "Overwrite {p}'s job role with {role}."}
+{"family": "person_edit_role", "group": "B2", "register": "plain", "text": "Label {p} with the title {role}."}
+{"family": "person_edit_role", "group": "B2", "register": "conversational", "text": "I had them written down wrong from our first meeting, so swap {p}'s role over to {role}."}
+{"family": "person_edit_role", "group": "B2", "register": "indirect", "text": "Would it work to record {p}'s role as {role}?"}
+{"family": "person_edit_role", "group": "B2", "register": "implicit", "text": "{p} stepped into the {role} position recently"}
+{"family": "person_edit_role", "group": "B2", "register": "regional", "text": "Alter {p}'s job title to {role}, please."}
+{"family": "person_edit_org", "group": "A", "register": "terse", "text": "{p} org {org}"}
+{"family": "person_edit_org", "group": "A", "register": "terse", "text": "{p} company {org}"}
+{"family": "person_edit_org", "group": "A", "register": "terse", "text": "move {p} to {org}"}
+{"family": "person_edit_org", "group": "A", "register": "terse", "text": "set {p} org: {org}"}
+{"family": "person_edit_org", "group": "A", "register": "terse", "text": "{p} works {org}"}
+{"family": "person_edit_org", "group": "A", "register": "plain", "text": "Change {p}'s company to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "plain", "text": "Update {p}'s organization to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "plain", "text": "Set {p}'s employer to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "plain", "text": "Put {org} as the company for {p}."}
+{"family": "person_edit_org", "group": "A", "register": "plain", "text": "Edit {p}'s workplace to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "plain", "text": "Record that {p} works at {org}."}
+{"family": "person_edit_org", "group": "A", "register": "plain", "text": "Switch {p}'s organization over to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "plain", "text": "Save {org} under {p}'s company field."}
+{"family": "person_edit_org", "group": "A", "register": "conversational", "text": "Saw their announcement online this morning, change {p}'s employer over to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "conversational", "text": "{p} left their old team a while back, update their company field to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "conversational", "text": "Rather not email the wrong office later, fix {p}'s contact card to show {org}."}
+{"family": "person_edit_org", "group": "A", "register": "conversational", "text": "They just started somewhere new this week, put {org} in as {p}'s organization."}
+{"family": "person_edit_org", "group": "A", "register": "conversational", "text": "Almost forgot they switched firms last quarter, update {p}'s workplace to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "conversational", "text": "Tidying up outdated work records today, go ahead and set {p}'s company to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "conversational", "text": "{p} mentioned moving jobs over coffee, record {org} right on their profile."}
+{"family": "person_edit_org", "group": "A", "register": "conversational", "text": "Helps to know who works where later on, switch {p}'s organization to {org}."}
+{"family": "person_edit_org", "group": "A", "register": "indirect", "text": "I need to swap {p}'s old company for {org}."}
+{"family": "person_edit_org", "group": "A", "register": "indirect", "text": "Do you mind updating {p}'s workplace to {org}?"}
+{"family": "person_edit_org", "group": "A", "register": "indirect", "text": "Any chance we can mark {p} as working for {org}?"}
+{"family": "person_edit_org", "group": "A", "register": "indirect", "text": "Better list {org} on {p}'s profile."}
+{"family": "person_edit_org", "group": "A", "register": "indirect", "text": "How about changing {p}'s company to {org}?"}
+{"family": "person_edit_org", "group": "A", "register": "indirect", "text": "Wonder if we should put {org} down as {p}'s employer."}
+{"family": "person_edit_org", "group": "A", "register": "implicit", "text": "{p} just moved over to {org}"}
+{"family": "person_edit_org", "group": "A", "register": "implicit", "text": "{p} joined {org} recently"}
+{"family": "person_edit_org", "group": "A", "register": "implicit", "text": "{p} works at {org} now"}
+{"family": "person_edit_org", "group": "A", "register": "regional", "text": "Heard {p} shifted to {org}, update their card kindly."}
+{"family": "person_edit_org", "group": "A", "register": "regional", "text": "Pop {org} down as {p}'s firm on my mobile."}
+{"family": "person_edit_org", "group": "B1", "register": "terse", "text": "{p} -> {org}"}
+{"family": "person_edit_org", "group": "B1", "register": "plain", "text": "Assign {org} as {p}'s organization."}
+{"family": "person_edit_org", "group": "B1", "register": "plain", "text": "Replace {p}'s workplace with {org}."}
+{"family": "person_edit_org", "group": "B1", "register": "conversational", "text": "They told me about the new gig last night, so make sure {p}'s card reflects {org} now."}
+{"family": "person_edit_org", "group": "B1", "register": "indirect", "text": "Care to move {p}'s org field to {org}?"}
+{"family": "person_edit_org", "group": "B1", "register": "implicit", "text": "spotted that {p} started with {org}"}
+{"family": "person_edit_org", "group": "B1", "register": "regional", "text": "Change {p}'s outfit over to {org}, cheers."}
+{"family": "person_edit_org", "group": "B2", "register": "terse", "text": "org {p} = {org}"}
+{"family": "person_edit_org", "group": "B2", "register": "plain", "text": "Revise {p}'s employer to {org}."}
+{"family": "person_edit_org", "group": "B2", "register": "plain", "text": "Link {p}'s contact record to {org}."}
+{"family": "person_edit_org", "group": "B2", "register": "conversational", "text": "Still had their old employer sitting on my phone, so swap {p}'s organization straight to {org}."}
+{"family": "person_edit_org", "group": "B2", "register": "indirect", "text": "Would you be able to note {org} as where {p} works?"}
+{"family": "person_edit_org", "group": "B2", "register": "implicit", "text": "{p} is over at {org} these days"}
+{"family": "person_edit_org", "group": "B2", "register": "regional", "text": "Put {p} down with {org}, please."}
+{"family": "person_edit_cadence", "group": "A", "register": "terse", "text": "{p} cadence {num}d"}
+{"family": "person_edit_cadence", "group": "A", "register": "terse", "text": "{p} every {num} days"}
+{"family": "person_edit_cadence", "group": "A", "register": "terse", "text": "ping {p} {num} days"}
+{"family": "person_edit_cadence", "group": "A", "register": "terse", "text": "remind {p} {num}d"}
+{"family": "person_edit_cadence", "group": "A", "register": "terse", "text": "cadence {p} {num} days"}
+{"family": "person_edit_cadence", "group": "A", "register": "plain", "text": "Set {p}'s check-in cadence to every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "plain", "text": "Remind me to contact {p} every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "plain", "text": "Change how often I keep in touch with {p} to {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "plain", "text": "Update {p}'s reconnect interval to {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "plain", "text": "Put {p} on a {num}-day catch-up cadence."}
+{"family": "person_edit_cadence", "group": "A", "register": "plain", "text": "Keep in touch with {p} every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "plain", "text": "Adjust {p}'s touch cadence to {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "plain", "text": "Track {p} on an every {num} days schedule."}
+{"family": "person_edit_cadence", "group": "A", "register": "conversational", "text": "I keep accidentally ignoring them for months, set {p}'s cadence to every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "conversational", "text": "Checking in too rarely hasn't been working out, nudge me about {p} every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "conversational", "text": "Things are about to get hectic again, dial {p}'s keep-in-touch frequency to {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "conversational", "text": "{p} is someone I really value keeping close, remind me every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "conversational", "text": "That spacing feels much more natural for us, change {p}'s check-in gap to {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "conversational", "text": "Tuning my reconnect list so it stays realistic, bump {p} to every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "conversational", "text": "Don't need to bug {p} constantly either, space my reminder out to {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "conversational", "text": "Let's tune the rhythm with {p} a bit, prompt me to touch base every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "indirect", "text": "I'd like a reminder to check in on {p} every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "indirect", "text": "Do you mind changing {p}'s contact cadence to {num} days?"}
+{"family": "person_edit_cadence", "group": "A", "register": "indirect", "text": "How about keeping {p} on a {num}-day rhythm?"}
+{"family": "person_edit_cadence", "group": "A", "register": "indirect", "text": "Any chance we can space reminders for {p} to {num} days?"}
+{"family": "person_edit_cadence", "group": "A", "register": "indirect", "text": "Better adjust the check-in rhythm for {p} to {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "indirect", "text": "Is it possible to nudge me about {p} every {num} days?"}
+{"family": "person_edit_cadence", "group": "A", "register": "implicit", "text": "want to stay in touch with {p} every {num} days"}
+{"family": "person_edit_cadence", "group": "A", "register": "implicit", "text": "should really check on {p} once every {num} days"}
+{"family": "person_edit_cadence", "group": "A", "register": "implicit", "text": "aiming to talk with {p} every {num} days from now on"}
+{"family": "person_edit_cadence", "group": "A", "register": "regional", "text": "Give me a nudge to ring {p} every {num} days."}
+{"family": "person_edit_cadence", "group": "A", "register": "regional", "text": "Set a catch-up cadence of {num} days for my mate {p}, cheers."}
+{"family": "person_edit_cadence", "group": "B1", "register": "terse", "text": "{p}: every {num}d"}
+{"family": "person_edit_cadence", "group": "B1", "register": "plain", "text": "Switch {p}'s follow-up cycle to {num} days."}
+{"family": "person_edit_cadence", "group": "B1", "register": "plain", "text": "Schedule reconnect prompts for {p} every {num} days."}
+{"family": "person_edit_cadence", "group": "B1", "register": "conversational", "text": "That old interval kept nagging way too often, so move {p}'s reconnect spacing to {num} days."}
+{"family": "person_edit_cadence", "group": "B1", "register": "indirect", "text": "Care to set {p}'s touch window to {num} days?"}
+{"family": "person_edit_cadence", "group": "B1", "register": "implicit", "text": "{num} days between catch-ups sounds right for {p}"}
+{"family": "person_edit_cadence", "group": "B1", "register": "regional", "text": "Remind me to drop {p} a line every {num} days."}
+{"family": "person_edit_cadence", "group": "B2", "register": "terse", "text": "interval {p} {num} days"}
+{"family": "person_edit_cadence", "group": "B2", "register": "plain", "text": "Alter {p}'s contact frequency to {num} days."}
+{"family": "person_edit_cadence", "group": "B2", "register": "plain", "text": "Set the reconnect target for {p} at {num} days."}
+{"family": "person_edit_cadence", "group": "B2", "register": "conversational", "text": "I'd rather speak a bit more steadily with them, so pick {num} days for {p}'s cadence."}
+{"family": "person_edit_cadence", "group": "B2", "register": "indirect", "text": "Would it help to put {p} on an every {num} days reminder?"}
+{"family": "person_edit_cadence", "group": "B2", "register": "implicit", "text": "hoping not to let more than {num} days pass with {p}"}
+{"family": "person_edit_cadence", "group": "B2", "register": "regional", "text": "Keep {p} on a {num}-day ring reminder, please."}
+{"family": "person_save_phone", "group": "A", "register": "terse", "text": "{p} phone {phone}"}
+{"family": "person_save_phone", "group": "A", "register": "terse", "text": "update {p} {phone}"}
+{"family": "person_save_phone", "group": "A", "register": "terse", "text": "save {phone} for {p}"}
+{"family": "person_save_phone", "group": "A", "register": "terse", "text": "{p} num {phone}"}
+{"family": "person_save_phone", "group": "A", "register": "terse", "text": "new number {p} {phone}"}
+{"family": "person_save_phone", "group": "A", "register": "plain", "text": "Save {phone} as {p}'s phone number."}
+{"family": "person_save_phone", "group": "A", "register": "plain", "text": "Update {p}'s phone number to {phone}."}
+{"family": "person_save_phone", "group": "A", "register": "plain", "text": "Add phone number {phone} to {p}'s profile."}
+{"family": "person_save_phone", "group": "A", "register": "plain", "text": "Store {phone} under {p}'s contact card."}
+{"family": "person_save_phone", "group": "A", "register": "plain", "text": "Put {phone} down for {p}."}
+{"family": "person_save_phone", "group": "A", "register": "plain", "text": "Record {p}'s new number as {phone}."}
+{"family": "person_save_phone", "group": "A", "register": "plain", "text": "Change {p}'s saved phone to {phone}."}
+{"family": "person_save_phone", "group": "A", "register": "plain", "text": "Attach number {phone} to {p}."}
+{"family": "person_save_phone", "group": "A", "register": "conversational", "text": "Realized their old line went dead yesterday, update {p}'s phone number to {phone}."}
+{"family": "person_save_phone", "group": "A", "register": "conversational", "text": "This text thread is about to get buried in my inbox, save {phone} on {p}'s card."}
+{"family": "person_save_phone", "group": "A", "register": "conversational", "text": "{p} switched carriers over the weekend, replace their old saved number with {phone}."}
+{"family": "person_save_phone", "group": "A", "register": "conversational", "text": "They sent me a much better line to reach them on, store {phone} for {p}."}
+{"family": "person_save_phone", "group": "A", "register": "conversational", "text": "Can never remember which number actually rings through, add {phone} to {p}'s record."}
+{"family": "person_save_phone", "group": "A", "register": "conversational", "text": "Jotted {phone} down when {p} rang earlier today, attach it to their profile."}
+{"family": "person_save_phone", "group": "A", "register": "conversational", "text": "Tired of dialing a disconnected line by mistake, put {phone} under {p}'s details."}
+{"family": "person_save_phone", "group": "A", "register": "conversational", "text": "Got tired of digging through messages for this, drop {phone} onto {p}'s contact entry."}
+{"family": "person_save_phone", "group": "A", "register": "indirect", "text": "Any chance we can update {p}'s number to {phone}?"}
+{"family": "person_save_phone", "group": "A", "register": "indirect", "text": "Do you mind saving {phone} on {p}'s profile?"}
+{"family": "person_save_phone", "group": "A", "register": "indirect", "text": "I'd better get {p}'s new number {phone} saved properly."}
+{"family": "person_save_phone", "group": "A", "register": "indirect", "text": "How about storing {phone} under {p} so I don't lose it?"}
+{"family": "person_save_phone", "group": "A", "register": "indirect", "text": "Think we should switch {p}'s phone entry over to {phone}?"}
+{"family": "person_save_phone", "group": "A", "register": "indirect", "text": "Better put {phone} down as {p}'s phone."}
+{"family": "person_save_phone", "group": "A", "register": "implicit", "text": "{p} changed their number to {phone}"}
+{"family": "person_save_phone", "group": "A", "register": "implicit", "text": "{p} can be reached at {phone} now"}
+{"family": "person_save_phone", "group": "A", "register": "implicit", "text": "{p}'s cell is {phone} now"}
+{"family": "person_save_phone", "group": "A", "register": "regional", "text": "Save {phone} as {p}'s new cell number so I can hit them up."}
+{"family": "person_save_phone", "group": "A", "register": "regional", "text": "My flatmate {p} just got a new mobile, {phone} — update it."}
+{"family": "person_save_phone", "group": "B1", "register": "terse", "text": "phone: {p} {phone}"}
+{"family": "person_save_phone", "group": "B1", "register": "plain", "text": "Log {phone} on {p}'s contact entry."}
+{"family": "person_save_phone", "group": "B1", "register": "plain", "text": "Replace {p}'s phone number with {phone}."}
+{"family": "person_save_phone", "group": "B1", "register": "conversational", "text": "They texted from an unfamiliar line telling me to keep it, so file {phone} under {p}."}
+{"family": "person_save_phone", "group": "B1", "register": "indirect", "text": "Care to pop {phone} into {p}'s record?"}
+{"family": "person_save_phone", "group": "B1", "register": "implicit", "text": "got a new line for {p}, it reads {phone}"}
+{"family": "person_save_phone", "group": "B1", "register": "regional", "text": "Stick {phone} against {p}'s mobile details, cheers."}
+{"family": "person_save_phone", "group": "B2", "register": "terse", "text": "{p} tel {phone}"}
+{"family": "person_save_phone", "group": "B2", "register": "plain", "text": "Register {phone} for {p}."}
+{"family": "person_save_phone", "group": "B2", "register": "plain", "text": "Set {p}'s telephone field to {phone}."}
+{"family": "person_save_phone", "group": "B2", "register": "conversational", "text": "Tired of scrolling back through old chats whenever I call them, so save {phone} to {p}."}
+{"family": "person_save_phone", "group": "B2", "register": "indirect", "text": "Would it be alright to note {phone} under {p}?"}
+{"family": "person_save_phone", "group": "B2", "register": "implicit", "text": "the fresh digits for {p} are {phone}"}
+{"family": "person_save_phone", "group": "B2", "register": "regional", "text": "Note {phone} down for {p} so I can ring them."}
+{"family": "person_save_email", "group": "A", "register": "terse", "text": "{p} email {email}"}
+{"family": "person_save_email", "group": "A", "register": "terse", "text": "save {email} {p}"}
+{"family": "person_save_email", "group": "A", "register": "terse", "text": "add email {p} {email}"}
+{"family": "person_save_email", "group": "A", "register": "terse", "text": "{p} mail {email}"}
+{"family": "person_save_email", "group": "A", "register": "terse", "text": "email {p}: {email}"}
+{"family": "person_save_email", "group": "A", "register": "plain", "text": "Save {email} for {p}."}
+{"family": "person_save_email", "group": "A", "register": "plain", "text": "Add {email} to {p}'s contact card."}
+{"family": "person_save_email", "group": "A", "register": "plain", "text": "Update {p}'s email address to {email}."}
+{"family": "person_save_email", "group": "A", "register": "plain", "text": "Store {email} on {p}'s profile."}
+{"family": "person_save_email", "group": "A", "register": "plain", "text": "Record {p}'s email as {email}."}
+{"family": "person_save_email", "group": "A", "register": "plain", "text": "Put {email} under {p}'s details."}
+{"family": "person_save_email", "group": "A", "register": "plain", "text": "Change {p}'s email address to {email}."}
+{"family": "person_save_email", "group": "A", "register": "plain", "text": "Attach email {email} to {p}."}
+{"family": "person_save_email", "group": "A", "register": "conversational", "text": "Sick of hunting through old sent threads for it, save {email} to {p}'s profile."}
+{"family": "person_save_email", "group": "A", "register": "conversational", "text": "My last message bounced right back this morning, update {p}'s email address to {email}."}
+{"family": "person_save_email", "group": "A", "register": "conversational", "text": "Sending over those trip photos later tonight, make sure {email} sits under {p}."}
+{"family": "person_save_email", "group": "A", "register": "conversational", "text": "{p} asked me to write to a newer inbox, put {email} right on their card."}
+{"family": "person_save_email", "group": "A", "register": "conversational", "text": "Looks like I'll be emailing {p} regularly from now on, go ahead and save {email}."}
+{"family": "person_save_email", "group": "A", "register": "conversational", "text": "Copied {email} straight out of their signature, attach it to {p}'s entry."}
+{"family": "person_save_email", "group": "A", "register": "conversational", "text": "Not trying to mail their dead old inbox again, record {email} for {p}."}
+{"family": "person_save_email", "group": "A", "register": "conversational", "text": "Tossing this in while it's still on my clipboard, add email {email} to {p}."}
+{"family": "person_save_email", "group": "A", "register": "indirect", "text": "I should probably put {email} on {p}'s record."}
+{"family": "person_save_email", "group": "A", "register": "indirect", "text": "Do you mind updating {p}'s email to {email}?"}
+{"family": "person_save_email", "group": "A", "register": "indirect", "text": "How about storing {email} under {p}?"}
+{"family": "person_save_email", "group": "A", "register": "indirect", "text": "Any chance we can note {email} as the right address for {p}?"}
+{"family": "person_save_email", "group": "A", "register": "indirect", "text": "Let's attach {email} so I can mail {p} later."}
+{"family": "person_save_email", "group": "A", "register": "indirect", "text": "Think you could save {email} on {p}'s contact card?"}
+{"family": "person_save_email", "group": "A", "register": "implicit", "text": "{p}'s work email is {email}"}
+{"family": "person_save_email", "group": "A", "register": "implicit", "text": "{p} uses {email} now"}
+{"family": "person_save_email", "group": "A", "register": "implicit", "text": "best email for {p} is {email}"}
+{"family": "person_save_email", "group": "A", "register": "regional", "text": "Pop {email} into {p}'s card so I can drop them a line."}
+{"family": "person_save_email", "group": "A", "register": "regional", "text": "Note down {email} against my landlord {p}, cheers."}
+{"family": "person_save_email", "group": "B1", "register": "terse", "text": "mail: {p} {email}"}
+{"family": "person_save_email", "group": "B1", "register": "plain", "text": "Log {email} on {p}'s entry."}
+{"family": "person_save_email", "group": "B1", "register": "plain", "text": "Set {p}'s email field to {email}."}
+{"family": "person_save_email", "group": "B1", "register": "conversational", "text": "Got a reply from a brand new inbox this morning, so file {email} inside {p}'s profile."}
+{"family": "person_save_email", "group": "B1", "register": "indirect", "text": "Care to link {email} with {p}?"}
+{"family": "person_save_email", "group": "B1", "register": "implicit", "text": "turns out {p} checks {email} way faster"}
+{"family": "person_save_email", "group": "B1", "register": "regional", "text": "Stick {email} on {p}'s mobile entry, please."}
+{"family": "person_save_email", "group": "B2", "register": "terse", "text": "{p} -> {email}"}
+{"family": "person_save_email", "group": "B2", "register": "plain", "text": "Register {email} as {p}'s address."}
+{"family": "person_save_email", "group": "B2", "register": "plain", "text": "Overwrite {p}'s email with {email}."}
+{"family": "person_save_email", "group": "B2", "register": "conversational", "text": "Half my threads vanish into their spam folder otherwise, so record {email} on {p}'s card."}
+{"family": "person_save_email", "group": "B2", "register": "indirect", "text": "Might you add {email} to {p}'s saved details?"}
+{"family": "person_save_email", "group": "B2", "register": "implicit", "text": "reach {p} by writing to {email}"}
+{"family": "person_save_email", "group": "B2", "register": "regional", "text": "Save {email} for {p} in my book, please."}
+{"family": "person_save_handle", "group": "A", "register": "terse", "text": "{p} handle {handle}"}
+{"family": "person_save_handle", "group": "A", "register": "terse", "text": "save {handle} {p}"}
+{"family": "person_save_handle", "group": "A", "register": "terse", "text": "{p} username {handle}"}
+{"family": "person_save_handle", "group": "A", "register": "terse", "text": "social {p} {handle}"}
+{"family": "person_save_handle", "group": "A", "register": "terse", "text": "tag {p} {handle}"}
+{"family": "person_save_handle", "group": "A", "register": "plain", "text": "Save handle {handle} for {p}."}
+{"family": "person_save_handle", "group": "A", "register": "plain", "text": "Add {handle} to {p}'s profile."}
+{"family": "person_save_handle", "group": "A", "register": "plain", "text": "Update {p}'s social handle to {handle}."}
+{"family": "person_save_handle", "group": "A", "register": "plain", "text": "Store username {handle} under {p}."}
+{"family": "person_save_handle", "group": "A", "register": "plain", "text": "Record {p}'s handle as {handle}."}
+{"family": "person_save_handle", "group": "A", "register": "plain", "text": "Put {handle} on {p}'s contact card."}
+{"family": "person_save_handle", "group": "A", "register": "plain", "text": "Link handle {handle} to {p}."}
+{"family": "person_save_handle", "group": "A", "register": "plain", "text": "Change {p}'s handle to {handle}."}
+{"family": "person_save_handle", "group": "A", "register": "conversational", "text": "Can never keep straight which account is theirs, save handle {handle} on {p}'s card."}
+{"family": "person_save_handle", "group": "A", "register": "conversational", "text": "{p} picked a brand new username recently, update their saved social handle to {handle}."}
+{"family": "person_save_handle", "group": "A", "register": "conversational", "text": "Accidentally tagged a total stranger last week, store {handle} under {p}'s profile."}
+{"family": "person_save_handle", "group": "A", "register": "conversational", "text": "Finally tracked down {p}'s real account online, go ahead and attach handle {handle}."}
+{"family": "person_save_handle", "group": "A", "register": "conversational", "text": "Most of our quick chats happen there anyway, add {handle} to {p}'s contact entry."}
+{"family": "person_save_handle", "group": "A", "register": "conversational", "text": "Spotted their profile link just now, put username {handle} down on {p}'s record."}
+{"family": "person_save_handle", "group": "A", "register": "conversational", "text": "Much easier to find them fast next time, keep {handle} recorded under {p}'s details."}
+{"family": "person_save_handle", "group": "A", "register": "conversational", "text": "Those random usernames never stick in my head, note {handle} on {p}'s card now."}
+{"family": "person_save_handle", "group": "A", "register": "indirect", "text": "I'd like to remember that {p} goes by {handle}."}
+{"family": "person_save_handle", "group": "A", "register": "indirect", "text": "Any chance we could save {handle} as {p}'s handle?"}
+{"family": "person_save_handle", "group": "A", "register": "indirect", "text": "How about attaching handle {handle} to {p}?"}
+{"family": "person_save_handle", "group": "A", "register": "indirect", "text": "Do you mind putting username {handle} on {p}'s card?"}
+{"family": "person_save_handle", "group": "A", "register": "indirect", "text": "Let's keep {handle} noted under {p}'s social info."}
+{"family": "person_save_handle", "group": "A", "register": "indirect", "text": "Think you could record {handle} under {p}?"}
+{"family": "person_save_handle", "group": "A", "register": "implicit", "text": "{p}'s handle is {handle}"}
+{"family": "person_save_handle", "group": "A", "register": "implicit", "text": "{p} goes by {handle} online"}
+{"family": "person_save_handle", "group": "A", "register": "implicit", "text": "found {p} under {handle}"}
+{"family": "person_save_handle", "group": "A", "register": "regional", "text": "Pop {handle} onto my buddy {p}'s card so I don't forget."}
+{"family": "person_save_handle", "group": "A", "register": "regional", "text": "Save {handle} for my flatmate {p} on my mobile."}
+{"family": "person_save_handle", "group": "B1", "register": "terse", "text": "id {p}: {handle}"}
+{"family": "person_save_handle", "group": "B1", "register": "plain", "text": "Log {handle} as {p}'s username."}
+{"family": "person_save_handle", "group": "B1", "register": "plain", "text": "Set {p}'s social ID to {handle}."}
+{"family": "person_save_handle", "group": "B1", "register": "conversational", "text": "Whenever I go to tag them I draw a blank, so file handle {handle} under {p}."}
+{"family": "person_save_handle", "group": "B1", "register": "indirect", "text": "Care to note {handle} on {p}'s sheet?"}
+{"family": "person_save_handle", "group": "B1", "register": "implicit", "text": "turns out {p} posts under {handle} now"}
+{"family": "person_save_handle", "group": "B1", "register": "regional", "text": "Stick {handle} down against {p}, cheers."}
+{"family": "person_save_handle", "group": "B2", "register": "terse", "text": "acct {p}: {handle}"}
+{"family": "person_save_handle", "group": "B2", "register": "plain", "text": "Register handle {handle} for {p}."}
+{"family": "person_save_handle", "group": "B2", "register": "plain", "text": "Assign username {handle} to {p}'s entry."}
+{"family": "person_save_handle", "group": "B2", "register": "conversational", "text": "They rebranded their account name last week, so swap {p}'s saved handle to {handle}."}
+{"family": "person_save_handle", "group": "B2", "register": "indirect", "text": "Would you be able to associate {handle} with {p}?"}
+{"family": "person_save_handle", "group": "B2", "register": "implicit", "text": "you can spot {p} using {handle}"}
+{"family": "person_save_handle", "group": "B2", "register": "regional", "text": "Kindly pop {handle} into {p}'s contact details."}
+{"family": "person_add_date", "group": "A", "register": "terse", "text": "{p} birthday {date_str}"}
+{"family": "person_add_date", "group": "A", "register": "terse", "text": "{p} bday {date_str}"}
+{"family": "person_add_date", "group": "A", "register": "terse", "text": "save date {p} {date_str}"}
+{"family": "person_add_date", "group": "A", "register": "terse", "text": "{p} anniversary {date_str}"}
+{"family": "person_add_date", "group": "A", "register": "terse", "text": "add {p} {date_str}"}
+{"family": "person_add_date", "group": "A", "register": "plain", "text": "Save {p}'s birthday as {date_str}."}
+{"family": "person_add_date", "group": "A", "register": "plain", "text": "Add anniversary {date_str} to {p}'s profile."}
+{"family": "person_add_date", "group": "A", "register": "plain", "text": "Record {date_str} as an important date for {p}."}
+{"family": "person_add_date", "group": "A", "register": "plain", "text": "Put {p}'s birthday down for {date_str}."}
+{"family": "person_add_date", "group": "A", "register": "plain", "text": "Store {p}'s special date {date_str}."}
+{"family": "person_add_date", "group": "A", "register": "plain", "text": "Set {p}'s birthday to {date_str}."}
+{"family": "person_add_date", "group": "A", "register": "plain", "text": "Log {date_str} as {p}'s anniversary."}
+{"family": "person_add_date", "group": "A", "register": "plain", "text": "Add {p}'s birthday date {date_str} to contacts."}
+{"family": "person_add_date", "group": "A", "register": "conversational", "text": "Determined not to miss it again this year, save {p}'s birthday as {date_str}."}
+{"family": "person_add_date", "group": "A", "register": "conversational", "text": "{p} casually reminded me about their anniversary today, put {date_str} on their profile."}
+{"family": "person_add_date", "group": "A", "register": "conversational", "text": "Not blanking on it for the fifth time straight, record {date_str} for {p}'s birthday."}
+{"family": "person_add_date", "group": "A", "register": "conversational", "text": "Finally learned when {p} celebrates every year, go ahead and add {date_str} to them."}
+{"family": "person_add_date", "group": "A", "register": "conversational", "text": "We try to celebrate together every year anyway, save {p}'s special date as {date_str}."}
+{"family": "person_add_date", "group": "A", "register": "conversational", "text": "Put {date_str} down as {p}'s birthday, that way I remember to buy a card."}
+{"family": "person_add_date", "group": "A", "register": "conversational", "text": "Fresh off our catch-up chat today, add {p}'s anniversary date as {date_str}."}
+{"family": "person_add_date", "group": "A", "register": "conversational", "text": "Want it showing up when I check upcoming dates, store {date_str} on {p}'s card."}
+{"family": "person_add_date", "group": "A", "register": "indirect", "text": "I should probably log {p}'s birthday, which is {date_str}."}
+{"family": "person_add_date", "group": "A", "register": "indirect", "text": "Any chance we can save {p}'s birthday as {date_str}?"}
+{"family": "person_add_date", "group": "A", "register": "indirect", "text": "Do you mind noting {date_str} as an important date for {p}?"}
+{"family": "person_add_date", "group": "A", "register": "indirect", "text": "How about adding {p}'s anniversary for {date_str}?"}
+{"family": "person_add_date", "group": "A", "register": "indirect", "text": "Let's put {date_str} onto {p}'s card so I don't forget."}
+{"family": "person_add_date", "group": "A", "register": "indirect", "text": "Think you could record {date_str} under {p}'s dates?"}
+{"family": "person_add_date", "group": "A", "register": "implicit", "text": "{p}'s birthday is {date_str}"}
+{"family": "person_add_date", "group": "A", "register": "implicit", "text": "{p}'s anniversary falls {date_str}"}
+{"family": "person_add_date", "group": "A", "register": "implicit", "text": "don't let me forget {p}'s big day, {date_str}"}
+{"family": "person_add_date", "group": "A", "register": "regional", "text": "Pop {p}'s birthday down as {date_str}, so I remember to ring them."}
+{"family": "person_add_date", "group": "A", "register": "regional", "text": "My cousin {p} celebrates on {date_str} — note that date down."}
+{"family": "person_add_date", "group": "B1", "register": "terse", "text": "bday: {p} {date_str}"}
+{"family": "person_add_date", "group": "B1", "register": "plain", "text": "Enter {date_str} on {p}'s birthday field."}
+{"family": "person_add_date", "group": "B1", "register": "plain", "text": "Keep {date_str} as {p}'s anniversary."}
+{"family": "person_add_date", "group": "B1", "register": "conversational", "text": "Someone mentioned it at dinner last night, so file {date_str} as {p}'s birthday right away."}
+{"family": "person_add_date", "group": "B1", "register": "indirect", "text": "Care to jot {date_str} under {p}'s key dates?"}
+{"family": "person_add_date", "group": "B1", "register": "implicit", "text": "turns out {p} was born {date_str}"}
+{"family": "person_add_date", "group": "B1", "register": "regional", "text": "Stick {date_str} against {p}'s birthday, cheers."}
+{"family": "person_add_date", "group": "B2", "register": "terse", "text": "date {p}: {date_str}"}
+{"family": "person_add_date", "group": "B2", "register": "plain", "text": "Register important date {date_str} for {p}."}
+{"family": "person_add_date", "group": "B2", "register": "plain", "text": "Attach {date_str} as {p}'s birthday."}
+{"family": "person_add_date", "group": "B2", "register": "conversational", "text": "If I skip writing it here I'll definitely miss it, so note {p}'s anniversary {date_str}."}
+{"family": "person_add_date", "group": "B2", "register": "indirect", "text": "Would it work to track {date_str} as {p}'s special date?"}
+{"family": "person_add_date", "group": "B2", "register": "implicit", "text": "mark down {date_str} for {p}'s celebration"}
+{"family": "person_add_date", "group": "B2", "register": "regional", "text": "Kindly record {p}'s birthday as {date_str} on my mobile."}
+{"family": "person_add_note", "group": "A", "register": "terse", "text": "note {p}: {note_body}"}
+{"family": "person_add_note", "group": "A", "register": "terse", "text": "{p} note {note_body}"}
+{"family": "person_add_note", "group": "A", "register": "terse", "text": "jot {p}: {note_body}"}
+{"family": "person_add_note", "group": "A", "register": "terse", "text": "add note {p} {note_body}"}
+{"family": "person_add_note", "group": "A", "register": "terse", "text": "memo {p} {note_body}"}
+{"family": "person_add_note", "group": "A", "register": "plain", "text": "Add a note to {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "plain", "text": "Save this note on {p}'s profile: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "plain", "text": "Attach a note about {p} saying {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "plain", "text": "Put a memo under {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "plain", "text": "Record on {p}'s card that {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "plain", "text": "Write a profile note for {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "plain", "text": "Store a detail about {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "plain", "text": "Append {note_body} to {p}'s notes."}
+{"family": "person_add_note", "group": "A", "register": "conversational", "text": "Hate forgetting small details about friends, add a note to {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "conversational", "text": "That turns out to be super handy context, save on {p}'s card: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "conversational", "text": "Always mix up preferences like that otherwise, jot this under {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "conversational", "text": "Want to remember this whenever we meet again, note for {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "conversational", "text": "Quick thing while I have my phone out, tuck onto {p}'s profile: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "conversational", "text": "Rather not draw a blank next time we chat, stick on {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "conversational", "text": "Learned something surprisingly useful about them earlier today, please record it under {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "conversational", "text": "Still fresh in my head right now, drop a note on {p}'s record: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "indirect", "text": "Any chance we could save a note for {p} saying {note_body}?"}
+{"family": "person_add_note", "group": "A", "register": "indirect", "text": "Do you mind jotting down under {p} that {note_body}?"}
+{"family": "person_add_note", "group": "A", "register": "indirect", "text": "How about adding {note_body} to {p}'s profile notes?"}
+{"family": "person_add_note", "group": "A", "register": "indirect", "text": "Let's keep a little note on {p}: {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "indirect", "text": "I'd love to keep track under {p} that {note_body}."}
+{"family": "person_add_note", "group": "A", "register": "indirect", "text": "Better tuck {note_body} into {p}'s details."}
+{"family": "person_add_note", "group": "A", "register": "implicit", "text": "worth remembering about {p}: {note_body}"}
+{"family": "person_add_note", "group": "A", "register": "implicit", "text": "good thing to keep in mind for {p}: {note_body}"}
+{"family": "person_add_note", "group": "A", "register": "implicit", "text": "little detail about {p}: {note_body}"}
+{"family": "person_add_note", "group": "A", "register": "regional", "text": "Jot down on {p}'s mobile card: {note_body}, nice one."}
+{"family": "person_add_note", "group": "A", "register": "regional", "text": "Stick a note on my chemist {p}: {note_body}."}
+{"family": "person_add_note", "group": "B1", "register": "terse", "text": "save memo {p} — {note_body}"}
+{"family": "person_add_note", "group": "B1", "register": "plain", "text": "Log a profile memo for {p}: {note_body}."}
+{"family": "person_add_note", "group": "B1", "register": "plain", "text": "Insert {note_body} into {p}'s contact notes."}
+{"family": "person_add_note", "group": "B1", "register": "conversational", "text": "My brain refuses to hold onto trivia like this, so file under {p}: {note_body}."}
+{"family": "person_add_note", "group": "B1", "register": "indirect", "text": "Care to add {note_body} as background on {p}?"}
+{"family": "person_add_note", "group": "B1", "register": "implicit", "text": "shouldn't lose track of this about {p}: {note_body}"}
+{"family": "person_add_note", "group": "B1", "register": "regional", "text": "Pop a wee note under {p}: {note_body}, cheers."}
+{"family": "person_add_note", "group": "B2", "register": "terse", "text": "contact note {p}: {note_body}"}
+{"family": "person_add_note", "group": "B2", "register": "plain", "text": "Pin a note to {p}'s entry: {note_body}."}
+{"family": "person_add_note", "group": "B2", "register": "plain", "text": "Keep {note_body} written inside {p}'s record."}
+{"family": "person_add_note", "group": "B2", "register": "conversational", "text": "Next time I see them I'll definitely appreciate knowing this, so note on {p}: {note_body}."}
+{"family": "person_add_note", "group": "B2", "register": "indirect", "text": "Might you record on {p}'s sheet that {note_body}?"}
+{"family": "person_add_note", "group": "B2", "register": "implicit", "text": "fun fact to remember for {p}: {note_body}"}
+{"family": "person_add_note", "group": "B2", "register": "regional", "text": "Write down on {p}'s profile: {note_body}, please."}
+{"family": "person_add_relationship", "group": "A", "register": "terse", "text": "{p} {rel}: {rel_name}"}
+{"family": "person_add_relationship", "group": "A", "register": "terse", "text": "link {p} {rel} {rel_name}"}
+{"family": "person_add_relationship", "group": "A", "register": "terse", "text": "{rel_name} = {p}'s {rel}"}
+{"family": "person_add_relationship", "group": "A", "register": "terse", "text": "add {rel} {rel_name} to {p}"}
+{"family": "person_add_relationship", "group": "A", "register": "terse", "text": "relation {p}: {rel} {rel_name}"}
+{"family": "person_add_relationship", "group": "A", "register": "plain", "text": "Add {rel_name} as {p}'s {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "plain", "text": "Link {rel_name} to {p} as their {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "plain", "text": "Save {rel_name} as the {rel} of {p}."}
+{"family": "person_add_relationship", "group": "A", "register": "plain", "text": "Record that {p}'s {rel} is {rel_name}."}
+{"family": "person_add_relationship", "group": "A", "register": "plain", "text": "Put {rel_name} on {p}'s profile as their {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "plain", "text": "Set {rel_name} as {p}'s {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "plain", "text": "Connect {p} with their {rel}, {rel_name}."}
+{"family": "person_add_relationship", "group": "A", "register": "plain", "text": "Store relationship on {p}: {rel} is {rel_name}."}
+{"family": "person_add_relationship", "group": "A", "register": "conversational", "text": "Never want to blank on names at family dinners, save {rel_name} as {p}'s {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "conversational", "text": "Only just pieced together how they're connected, link {rel_name} as {p}'s {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "conversational", "text": "Hate mixing up everybody's connections at parties, record that {rel_name} is {p}'s {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "conversational", "text": "{p} kept bringing up their {rel} over lunch, add {rel_name} down on their card."}
+{"family": "person_add_relationship", "group": "A", "register": "conversational", "text": "They're basically a package deal whenever we hang out, add {rel_name} as {p}'s {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "conversational", "text": "Keeping my mental family tree straight for once, put {rel_name} under {p} as {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "conversational", "text": "Met them briefly after work earlier today, link {p} to their {rel}, {rel_name}."}
+{"family": "person_add_relationship", "group": "A", "register": "conversational", "text": "Terrible at keeping track of who belongs with whom, save {p}'s {rel} as {rel_name}."}
+{"family": "person_add_relationship", "group": "A", "register": "indirect", "text": "I'd better remember that {rel_name} is {p}'s {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "indirect", "text": "Do you mind noting on {p}'s profile that {rel_name} is their {rel}?"}
+{"family": "person_add_relationship", "group": "A", "register": "indirect", "text": "How about adding {p}'s {rel}, {rel_name}?"}
+{"family": "person_add_relationship", "group": "A", "register": "indirect", "text": "Any chance we can record {rel_name} as the {rel} of {p}?"}
+{"family": "person_add_relationship", "group": "A", "register": "indirect", "text": "Let's tie {rel_name} to {p} under {rel}."}
+{"family": "person_add_relationship", "group": "A", "register": "indirect", "text": "Think you could link {rel_name} as {p}'s {rel}?"}
+{"family": "person_add_relationship", "group": "A", "register": "implicit", "text": "{rel_name} is {p}'s {rel}"}
+{"family": "person_add_relationship", "group": "A", "register": "implicit", "text": "turns out {p}'s {rel} is named {rel_name}"}
+{"family": "person_add_relationship", "group": "A", "register": "implicit", "text": "just learned {rel_name} is the {rel} of {p}"}
+{"family": "person_add_relationship", "group": "A", "register": "regional", "text": "Note down that {rel_name} is my mate {p}'s {rel}, cheers."}
+{"family": "person_add_relationship", "group": "A", "register": "regional", "text": "Put {rel_name} onto {p}'s card as their {rel}, kindly."}
+{"family": "person_add_relationship", "group": "B1", "register": "terse", "text": "{p} rel {rel} {rel_name}"}
+{"family": "person_add_relationship", "group": "B1", "register": "plain", "text": "Associate {rel_name} with {p} as {rel}."}
+{"family": "person_add_relationship", "group": "B1", "register": "plain", "text": "Log relationship for {p}: {rel} {rel_name}."}
+{"family": "person_add_relationship", "group": "B1", "register": "conversational", "text": "I spent half the party trying to remember their tie, so enter {rel_name} as {p}'s {rel}."}
+{"family": "person_add_relationship", "group": "B1", "register": "indirect", "text": "Care to record {rel_name} as {p}'s {rel}?"}
+{"family": "person_add_relationship", "group": "B1", "register": "implicit", "text": "FYI, {p} and {rel_name} are connected as {rel}"}
+{"family": "person_add_relationship", "group": "B1", "register": "regional", "text": "Stick {rel_name} down as {p}'s {rel} on my mobile."}
+{"family": "person_add_relationship", "group": "B2", "register": "terse", "text": "rel: {p} -> {rel} {rel_name}"}
+{"family": "person_add_relationship", "group": "B2", "register": "plain", "text": "Tag {rel_name} as the {rel} for {p}."}
+{"family": "person_add_relationship", "group": "B2", "register": "plain", "text": "Attach {rel} {rel_name} to {p}'s contact record."}
+{"family": "person_add_relationship", "group": "B2", "register": "conversational", "text": "Next time I run into both of them I'll look prepared, so file {rel_name} as {p}'s {rel}."}
+{"family": "person_add_relationship", "group": "B2", "register": "indirect", "text": "Would it be alright to note {p}'s {rel} is {rel_name}?"}
+{"family": "person_add_relationship", "group": "B2", "register": "implicit", "text": "didn't realize until today that {rel_name} is {p}'s {rel}"}
+{"family": "person_add_relationship", "group": "B2", "register": "regional", "text": "Add {rel_name} under {p} as their {rel}, please."}
+{"family": "person_merge", "group": "A", "register": "terse", "text": "merge {p1} {p2}"}
+{"family": "person_merge", "group": "A", "register": "terse", "text": "combine {p1} and {p2}"}
+{"family": "person_merge", "group": "A", "register": "terse", "text": "dedupe {p1} {p2}"}
+{"family": "person_merge", "group": "A", "register": "terse", "text": "join {p1}, {p2}"}
+{"family": "person_merge", "group": "A", "register": "terse", "text": "fold {p1} into {p2}"}
+{"family": "person_merge", "group": "A", "register": "plain", "text": "Merge {p1} and {p2} into one contact."}
+{"family": "person_merge", "group": "A", "register": "plain", "text": "Combine the duplicate entries for {p1} and {p2}."}
+{"family": "person_merge", "group": "A", "register": "plain", "text": "Merge {p1} into {p2}."}
+{"family": "person_merge", "group": "A", "register": "plain", "text": "Join the profiles for {p1} and {p2}."}
+{"family": "person_merge", "group": "A", "register": "plain", "text": "Unify {p1} and {p2} in my contacts."}
+{"family": "person_merge", "group": "A", "register": "plain", "text": "Consolidate {p1} and {p2} into a single card."}
+{"family": "person_merge", "group": "A", "register": "plain", "text": "Clean up the duplicate between {p1} and {p2}."}
+{"family": "person_merge", "group": "A", "register": "plain", "text": "Collapse {p1} and {p2} together."}
+{"family": "person_merge", "group": "A", "register": "conversational", "text": "Somehow saved them twice under different spellings, merge {p1} and {p2} into one profile."}
+{"family": "person_merge", "group": "A", "register": "conversational", "text": "My address book is drowning in duplicates lately, combine {p1} with {p2}."}
+{"family": "person_merge", "group": "A", "register": "conversational", "text": "Splitting notes across two cards drives me crazy, fold {p1} right into {p2}."}
+{"family": "person_merge", "group": "A", "register": "conversational", "text": "Finally noticed {p1} and {p2} point to the exact same person, merge them."}
+{"family": "person_merge", "group": "A", "register": "conversational", "text": "Half their details sit on each record right now, join {p1} and {p2} together."}
+{"family": "person_merge", "group": "A", "register": "conversational", "text": "Doing a quick duplicate sweep this afternoon, combine {p1} and {p2} into one entry."}
+{"family": "person_merge", "group": "A", "register": "conversational", "text": "Didn't realize I had them stored twice, unite {p1} and {p2} right away."}
+{"family": "person_merge", "group": "A", "register": "conversational", "text": "Stop keeping two separate histories for them already, merge {p1} with {p2}."}
+{"family": "person_merge", "group": "A", "register": "indirect", "text": "I think {p1} and {p2} belong on a single contact card."}
+{"family": "person_merge", "group": "A", "register": "indirect", "text": "Do you mind combining {p1} and {p2} since they're duplicates?"}
+{"family": "person_merge", "group": "A", "register": "indirect", "text": "Any chance we can fold {p1} into {p2}?"}
+{"family": "person_merge", "group": "A", "register": "indirect", "text": "How about cleaning up the duplicate by joining {p1} and {p2}?"}
+{"family": "person_merge", "group": "A", "register": "indirect", "text": "Let's roll {p1} and {p2} into one entry."}
+{"family": "person_merge", "group": "A", "register": "indirect", "text": "Think you could merge {p1} and {p2} together?"}
+{"family": "person_merge", "group": "A", "register": "implicit", "text": "{p1} and {p2} are actually the same person"}
+{"family": "person_merge", "group": "A", "register": "implicit", "text": "I accidentally created two cards, {p1} and {p2}"}
+{"family": "person_merge", "group": "A", "register": "implicit", "text": "{p1} is just a duplicate of {p2}"}
+{"family": "person_merge", "group": "A", "register": "regional", "text": "Wrap {p1} and {p2} into one mobile card, they're the same bloke."}
+{"family": "person_merge", "group": "A", "register": "regional", "text": "Sort out those duplicate entries and merge {p1} with {p2}, cheers."}
+{"family": "person_merge", "group": "B1", "register": "terse", "text": "dup: {p1} = {p2}"}
+{"family": "person_merge", "group": "B1", "register": "plain", "text": "Fuse {p1} and {p2} into one record."}
+{"family": "person_merge", "group": "B1", "register": "plain", "text": "Merge duplicate people {p1} and {p2}."}
+{"family": "person_merge", "group": "B1", "register": "conversational", "text": "Every time I search them two entries pop up, so blend {p1} and {p2} into one card."}
+{"family": "person_merge", "group": "B1", "register": "indirect", "text": "Care to squash {p1} and {p2} together?"}
+{"family": "person_merge", "group": "B1", "register": "implicit", "text": "turns out {p1} and {p2} aren't two different folks"}
+{"family": "person_merge", "group": "B1", "register": "regional", "text": "Stick {p1} and {p2} together on my phone, please."}
+{"family": "person_merge", "group": "B2", "register": "terse", "text": "{p1} + {p2}"}
+{"family": "person_merge", "group": "B2", "register": "plain", "text": "Deduplicate {p1} and {p2}."}
+{"family": "person_merge", "group": "B2", "register": "plain", "text": "Amalgamate {p1} and {p2} in my directory."}
+{"family": "person_merge", "group": "B2", "register": "conversational", "text": "Keeping old notes split across two cards makes zero sense, so unify {p1} and {p2}."}
+{"family": "person_merge", "group": "B2", "register": "indirect", "text": "Would it work to collapse {p1}'s entry into {p2}'s?"}
+{"family": "person_merge", "group": "B2", "register": "implicit", "text": "no need for separate listings for {p1} and {p2}"}
+{"family": "person_merge", "group": "B2", "register": "regional", "text": "Combine {p1} and {p2} into a single contact, kindly."}
+{"family": "touch_log_call", "group": "A", "register": "terse", "text": "called {p} {when}"}
+{"family": "touch_log_call", "group": "A", "register": "terse", "text": "log call {p} {when}"}
+{"family": "touch_log_call", "group": "A", "register": "terse", "text": "phone call {p}, {when}"}
+{"family": "touch_log_call", "group": "A", "register": "terse", "text": "spoke to {p} {when}"}
+{"family": "touch_log_call", "group": "A", "register": "terse", "text": "call logged: {p} {when}"}
+{"family": "touch_log_call", "group": "A", "register": "plain", "text": "Log a phone call with {p} from {when}."}
+{"family": "touch_log_call", "group": "A", "register": "plain", "text": "Record that I called {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "plain", "text": "Mark down a call with {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "plain", "text": "Save a past phone call with {p}, {when}."}
+{"family": "touch_log_call", "group": "A", "register": "plain", "text": "I spoke with {p} on the phone {when}."}
+{"family": "touch_log_call", "group": "A", "register": "plain", "text": "Add a call log for {p} from {when}."}
+{"family": "touch_log_call", "group": "A", "register": "plain", "text": "Note that {p} and I had a phone call {when}."}
+{"family": "touch_log_call", "group": "A", "register": "plain", "text": "Log my phone chat with {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "conversational", "text": "Backfilling my call log before I forget, record that I called {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "conversational", "text": "We ended up chatting way longer than expected, log a call with {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "conversational", "text": "Completely skipped writing this down afterward, had a phone call with {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "conversational", "text": "Keeping my touch history honest this month, save my call with {p} from {when}."}
+{"family": "touch_log_call", "group": "A", "register": "conversational", "text": "Quick update to my log here, {p} and I caught up over the phone {when}."}
+{"family": "touch_log_call", "group": "A", "register": "conversational", "text": "Want my reconnect tracker up to date, record speaking by phone with {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "conversational", "text": "Just recalled our chat from earlier, add a call touch for {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "conversational", "text": "Catching up on entries I missed, mark down that I phoned {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "indirect", "text": "I forgot to save my call with {p} from {when}."}
+{"family": "touch_log_call", "group": "A", "register": "indirect", "text": "Any chance we can log the call I had with {p} {when}?"}
+{"family": "touch_log_call", "group": "A", "register": "indirect", "text": "Do you mind recording that I phoned {p} {when}?"}
+{"family": "touch_log_call", "group": "A", "register": "indirect", "text": "How about adding a phone call for {p} from {when}?"}
+{"family": "touch_log_call", "group": "A", "register": "indirect", "text": "Let's note that I talked on the phone with {p} {when}."}
+{"family": "touch_log_call", "group": "A", "register": "indirect", "text": "Better mark down that {p} and I spoke by phone {when}."}
+{"family": "touch_log_call", "group": "A", "register": "implicit", "text": "had a quick call with {p} {when}"}
+{"family": "touch_log_call", "group": "A", "register": "implicit", "text": "{p} and I talked on the phone {when}"}
+{"family": "touch_log_call", "group": "A", "register": "implicit", "text": "spoke to {p} by phone {when}"}
+{"family": "touch_log_call", "group": "A", "register": "regional", "text": "Rang {p} {when}, log that call for me, kindly."}
+{"family": "touch_log_call", "group": "A", "register": "regional", "text": "Gave {p} a ring {when} and had a proper chat."}
+{"family": "touch_log_call", "group": "B1", "register": "terse", "text": "phoned {p} {when}"}
+{"family": "touch_log_call", "group": "B1", "register": "plain", "text": "Enter a completed call with {p}, {when}."}
+{"family": "touch_log_call", "group": "B1", "register": "plain", "text": "Track my phone conversation with {p} from {when}."}
+{"family": "touch_log_call", "group": "B1", "register": "conversational", "text": "My reconnect queue keeps nudging me even though we talked, so log my call with {p} {when}."}
+{"family": "touch_log_call", "group": "B1", "register": "indirect", "text": "Care to mark down the ring I had with {p} {when}?"}
+{"family": "touch_log_call", "group": "B1", "register": "implicit", "text": "finished catching up on the phone with {p} {when}"}
+{"family": "touch_log_call", "group": "B1", "register": "regional", "text": "I gave {p} a bell {when}, pop it in my log."}
+{"family": "touch_log_call", "group": "B2", "register": "terse", "text": "call: {p} ({when})"}
+{"family": "touch_log_call", "group": "B2", "register": "plain", "text": "File a phone call record for {p}, {when}."}
+{"family": "touch_log_call", "group": "B2", "register": "plain", "text": "Store that I reached {p} by phone {when}."}
+{"family": "touch_log_call", "group": "B2", "register": "conversational", "text": "Checked my recents tab and noticed I never logged it, I called {p} {when}."}
+{"family": "touch_log_call", "group": "B2", "register": "indirect", "text": "Would you be able to record our phone chat with {p} from {when}?"}
+{"family": "touch_log_call", "group": "B2", "register": "implicit", "text": "got through to {p} on the mobile {when}"}
+{"family": "touch_log_call", "group": "B2", "register": "regional", "text": "Note that I rang up {p} {when}, cheers."}
+{"family": "touch_log_met", "group": "A", "register": "terse", "text": "met {p} {when}"}
+{"family": "touch_log_met", "group": "A", "register": "terse", "text": "saw {p} {when}"}
+{"family": "touch_log_met", "group": "A", "register": "terse", "text": "log meetup {p} {when}"}
+{"family": "touch_log_met", "group": "A", "register": "terse", "text": "coffee {p} {when}"}
+{"family": "touch_log_met", "group": "A", "register": "terse", "text": "caught up {p} {when}"}
+{"family": "touch_log_met", "group": "A", "register": "plain", "text": "Log that I met {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "plain", "text": "Record an in-person meetup with {p} from {when}."}
+{"family": "touch_log_met", "group": "A", "register": "plain", "text": "Save that I saw {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "plain", "text": "Add a meeting touch for {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "plain", "text": "Mark down that {p} and I met up {when}."}
+{"family": "touch_log_met", "group": "A", "register": "plain", "text": "Log my catch-up with {p} from {when}."}
+{"family": "touch_log_met", "group": "A", "register": "plain", "text": "Note that I hung out with {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "plain", "text": "Record seeing {p} in person {when}."}
+{"family": "touch_log_met", "group": "A", "register": "conversational", "text": "My memory always blurs the exact date, log that I met up with {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "conversational", "text": "We had such a lovely afternoon together, record seeing {p} in person {when}."}
+{"family": "touch_log_met", "group": "A", "register": "conversational", "text": "Completely skipped adding that hangout to my history, I met {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "conversational", "text": "Bringing my catch-up log up to date right now, note seeing {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "conversational", "text": "Backfilling after a busy stretch at work, {p} and I grabbed dinner {when}."}
+{"family": "touch_log_met", "group": "A", "register": "conversational", "text": "Keeping my contact list accurate and current, save my meetup with {p} from {when}."}
+{"family": "touch_log_met", "group": "A", "register": "conversational", "text": "Never got around to logging our lunch, please record meeting {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "conversational", "text": "Great finally seeing them face to face again, add a meetup touch for {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "indirect", "text": "Any chance we can log that I saw {p} {when}?"}
+{"family": "touch_log_met", "group": "A", "register": "indirect", "text": "Do you mind recording my in-person catch-up with {p} from {when}?"}
+{"family": "touch_log_met", "group": "A", "register": "indirect", "text": "How about adding that I met up with {p} {when}?"}
+{"family": "touch_log_met", "group": "A", "register": "indirect", "text": "Let's note down our lunch with {p} {when}."}
+{"family": "touch_log_met", "group": "A", "register": "indirect", "text": "Forgot to enter the visit {p} and I had {when}."}
+{"family": "touch_log_met", "group": "A", "register": "indirect", "text": "Think you could record a meetup with {p} from {when}?"}
+{"family": "touch_log_met", "group": "A", "register": "implicit", "text": "had coffee with {p} {when}"}
+{"family": "touch_log_met", "group": "A", "register": "implicit", "text": "grabbed lunch with {p} {when}"}
+{"family": "touch_log_met", "group": "A", "register": "implicit", "text": "hung out with {p} in person {when}"}
+{"family": "touch_log_met", "group": "A", "register": "regional", "text": "Caught up with {p} over chai {when}, log that."}
+{"family": "touch_log_met", "group": "A", "register": "regional", "text": "Popped round to see {p} {when} and had a lovely natter."}
+{"family": "touch_log_met", "group": "B1", "register": "terse", "text": "lunch {p}, {when}"}
+{"family": "touch_log_met", "group": "B1", "register": "plain", "text": "Enter a completed meetup with {p} from {when}."}
+{"family": "touch_log_met", "group": "B1", "register": "plain", "text": "Track that I got together with {p} {when}."}
+{"family": "touch_log_met", "group": "B1", "register": "conversational", "text": "We talked for hours at the cafe and I forgot to log it, met {p} {when}."}
+{"family": "touch_log_met", "group": "B1", "register": "indirect", "text": "Care to add my visit with {p} from {when}?"}
+{"family": "touch_log_met", "group": "B1", "register": "implicit", "text": "bumped into {p} and chatted in person {when}"}
+{"family": "touch_log_met", "group": "B1", "register": "regional", "text": "Had a quick cuppa with {p} {when}, note that down."}
+{"family": "touch_log_met", "group": "B2", "register": "terse", "text": "meetup: {p} ({when})"}
+{"family": "touch_log_met", "group": "B2", "register": "plain", "text": "File an in-person touch for {p}, {when}."}
+{"family": "touch_log_met", "group": "B2", "register": "plain", "text": "Store that I visited {p} {when}."}
+{"family": "touch_log_met", "group": "B2", "register": "conversational", "text": "Looking back at my photos reminded me I skipped logging this, I met {p} {when}."}
+{"family": "touch_log_met", "group": "B2", "register": "indirect", "text": "Would you be able to save that {p} and I met {when}?"}
+{"family": "touch_log_met", "group": "B2", "register": "implicit", "text": "spent time with {p} face to face {when}"}
+{"family": "touch_log_met", "group": "B2", "register": "regional", "text": "Kindly record my catch-up with {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "terse", "text": "texted {p} {when}"}
+{"family": "touch_log_message", "group": "A", "register": "terse", "text": "messaged {p} {when}"}
+{"family": "touch_log_message", "group": "A", "register": "terse", "text": "log msg {p} {when}"}
+{"family": "touch_log_message", "group": "A", "register": "terse", "text": "dm {p} {when}"}
+{"family": "touch_log_message", "group": "A", "register": "terse", "text": "emailed {p} {when}"}
+{"family": "touch_log_message", "group": "A", "register": "plain", "text": "Log that I messaged {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "plain", "text": "Record a text sent to {p} from {when}."}
+{"family": "touch_log_message", "group": "A", "register": "plain", "text": "Save that I texted {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "plain", "text": "Add a message touch for {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "plain", "text": "Mark down that {p} and I exchanged messages {when}."}
+{"family": "touch_log_message", "group": "A", "register": "plain", "text": "Log my email exchange with {p} from {when}."}
+{"family": "touch_log_message", "group": "A", "register": "plain", "text": "Note that I sent a message to {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "plain", "text": "Record chatting with {p} by text {when}."}
+{"family": "touch_log_message", "group": "A", "register": "conversational", "text": "Don't want my history claiming I vanished for months, log texting {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "conversational", "text": "We went back and forth over chat for ages, record messaging {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "conversational", "text": "Never counted that long email thread in my log, add a message with {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "conversational", "text": "Keeping my contact history accurate this week, note sending {p} a text {when}."}
+{"family": "touch_log_message", "group": "A", "register": "conversational", "text": "Quick log update while I remember, {p} and I traded messages {when}."}
+{"family": "touch_log_message", "group": "A", "register": "conversational", "text": "Want my overdue list to stay accurate, record that I messaged {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "conversational", "text": "Glanced at my inbox and caught this gap, add a message touch for {p} from {when}."}
+{"family": "touch_log_message", "group": "A", "register": "conversational", "text": "Neither of us had time for a phone call, mark down texting {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "indirect", "text": "I forgot to log my text exchange with {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "indirect", "text": "Any chance we can log the message I sent {p} {when}?"}
+{"family": "touch_log_message", "group": "A", "register": "indirect", "text": "Do you mind recording that {p} and I texted {when}?"}
+{"family": "touch_log_message", "group": "A", "register": "indirect", "text": "How about adding a message touch for {p} from {when}?"}
+{"family": "touch_log_message", "group": "A", "register": "indirect", "text": "Let's note that I wrote to {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "indirect", "text": "Better mark down that I emailed {p} {when}."}
+{"family": "touch_log_message", "group": "A", "register": "implicit", "text": "shot {p} a quick text {when}"}
+{"family": "touch_log_message", "group": "A", "register": "implicit", "text": "exchanged a few messages with {p} {when}"}
+{"family": "touch_log_message", "group": "A", "register": "implicit", "text": "sent {p} an email {when}"}
+{"family": "touch_log_message", "group": "A", "register": "regional", "text": "Dropped {p} a line {when}, log that message for me."}
+{"family": "touch_log_message", "group": "A", "register": "regional", "text": "Pinged {p} on mobile {when} and had a quick back-and-forth."}
+{"family": "touch_log_message", "group": "B1", "register": "terse", "text": "wrote {p} {when}"}
+{"family": "touch_log_message", "group": "B1", "register": "plain", "text": "Enter a past message touch with {p}, {when}."}
+{"family": "touch_log_message", "group": "B1", "register": "plain", "text": "Track my chat thread with {p} from {when}."}
+{"family": "touch_log_message", "group": "B1", "register": "conversational", "text": "I've been catching up properly over chat lately, so log that I messaged {p} {when}."}
+{"family": "touch_log_message", "group": "B1", "register": "indirect", "text": "Care to file the text to {p} from {when}?"}
+{"family": "touch_log_message", "group": "B1", "register": "implicit", "text": "touched base with {p} over DM {when}"}
+{"family": "touch_log_message", "group": "B1", "register": "regional", "text": "Sent {p} a quick note {when}, pop it in the log."}
+{"family": "touch_log_message", "group": "B2", "register": "terse", "text": "msg: {p} ({when})"}
+{"family": "touch_log_message", "group": "B2", "register": "plain", "text": "File a message record for {p}, {when}."}
+{"family": "touch_log_message", "group": "B2", "register": "plain", "text": "Store that I reached out to {p} by message {when}."}
+{"family": "touch_log_message", "group": "B2", "register": "conversational", "text": "Saw the thread still sitting at the top of my screen, I messaged {p} {when}."}
+{"family": "touch_log_message", "group": "B2", "register": "indirect", "text": "Would you be able to note my reply to {p} from {when}?"}
+{"family": "touch_log_message", "group": "B2", "register": "implicit", "text": "checked in with {p} via text {when}"}
+{"family": "touch_log_message", "group": "B2", "register": "regional", "text": "Kindly log that I dropped {p} a message {when}."}
+{"family": "touch_edit", "group": "A", "register": "terse", "text": "edit {p} touch: {notes}"}
+{"family": "touch_edit", "group": "A", "register": "terse", "text": "{p} catch-up note: {notes}"}
+{"family": "touch_edit", "group": "A", "register": "terse", "text": "update {p} log: {notes}"}
+{"family": "touch_edit", "group": "A", "register": "terse", "text": "last call {p}: {notes}"}
+{"family": "touch_edit", "group": "A", "register": "terse", "text": "touch note {p}: {notes}"}
+{"family": "touch_edit", "group": "A", "register": "plain", "text": "Add a note to my last touch with {p}: {notes}."}
+{"family": "touch_edit", "group": "A", "register": "plain", "text": "Update the notes on my recent call with {p}: {notes}."}
+{"family": "touch_edit", "group": "A", "register": "plain", "text": "Edit my last catch-up with {p} to say {notes}."}
+{"family": "touch_edit", "group": "A", "register": "plain", "text": "Attach {notes} to my latest interaction with {p}."}
+{"family": "touch_edit", "group": "A", "register": "plain", "text": "Save these notes on my past meeting with {p}: {notes}."}
+{"family": "touch_edit", "group": "A", "register": "plain", "text": "Record on my last chat with {p} that {notes}."}
+{"family": "touch_edit", "group": "A", "register": "plain", "text": "Append {notes} to the last logged touch for {p}."}
+{"family": "touch_edit", "group": "A", "register": "plain", "text": "Update what happened during my last call with {p}: {notes}."}
+{"family": "touch_edit", "group": "A", "register": "conversational", "text": "Always lose track of what we discussed later, update my last touch with {p}: {notes}."}
+{"family": "touch_edit", "group": "A", "register": "conversational", "text": "Forgot to capture the main takeaway from calling {p}, add {notes} to that entry."}
+{"family": "touch_edit", "group": "A", "register": "conversational", "text": "Left my last catch-up record for {p} completely blank, put {notes} right on it."}
+{"family": "touch_edit", "group": "A", "register": "conversational", "text": "Makes life easier next time we speak, edit my recent touch with {p}: {notes}."}
+{"family": "touch_edit", "group": "A", "register": "conversational", "text": "Before it slips away, I'm tucking a quick summary onto the last call with {p}: {notes}."}
+{"family": "touch_edit", "group": "A", "register": "conversational", "text": "One more detail came back to me from seeing {p}, append {notes} to that touch."}
+{"family": "touch_edit", "group": "A", "register": "conversational", "text": "Filling in notes from my recent conversation with {p}, update that entry with {notes}."}
+{"family": "touch_edit", "group": "A", "register": "conversational", "text": "Catch-up is still crystal clear in my head, add {notes} to my last talk with {p}."}
+{"family": "touch_edit", "group": "A", "register": "indirect", "text": "I forgot to jot down {notes} on that call I had with {p}."}
+{"family": "touch_edit", "group": "A", "register": "indirect", "text": "Any chance we can add {notes} to my last catch-up with {p}?"}
+{"family": "touch_edit", "group": "A", "register": "indirect", "text": "Do you mind updating the note on my recent call with {p} to {notes}?"}
+{"family": "touch_edit", "group": "A", "register": "indirect", "text": "How about attaching {notes} to my latest touch with {p}?"}
+{"family": "touch_edit", "group": "A", "register": "indirect", "text": "Let's revise my last logged interaction with {p} to include {notes}."}
+{"family": "touch_edit", "group": "A", "register": "indirect", "text": "Better fill in {notes} on my previous catch-up with {p}."}
+{"family": "touch_edit", "group": "A", "register": "implicit", "text": "note for my last catch-up with {p}: {notes}"}
+{"family": "touch_edit", "group": "A", "register": "implicit", "text": "left this out of my last call log with {p}: {notes}"}
+{"family": "touch_edit", "group": "A", "register": "implicit", "text": "recap from my recent meeting with {p}: {notes}"}
+{"family": "touch_edit", "group": "A", "register": "regional", "text": "Pop {notes} onto the last ring I had with {p}, kindly."}
+{"family": "touch_edit", "group": "A", "register": "regional", "text": "Forgot to note on my catch-up with {p}: {notes}, cheers."}
+{"family": "touch_edit", "group": "B1", "register": "terse", "text": "amend {p} touch: {notes}"}
+{"family": "touch_edit", "group": "B1", "register": "plain", "text": "Revise my latest touch entry for {p} with {notes}."}
+{"family": "touch_edit", "group": "B1", "register": "plain", "text": "Write {notes} into my recent catch-up log for {p}."}
+{"family": "touch_edit", "group": "B1", "register": "conversational", "text": "I rushed through logging that call earlier without any summary, so add {notes} for {p}."}
+{"family": "touch_edit", "group": "B1", "register": "indirect", "text": "Care to update the summary on my last chat with {p} to {notes}?"}
+{"family": "touch_edit", "group": "B1", "register": "implicit", "text": "meant to include {notes} after speaking with {p}"}
+{"family": "touch_edit", "group": "B1", "register": "regional", "text": "Stick {notes} onto my last word with {p}, please."}
+{"family": "touch_edit", "group": "B2", "register": "terse", "text": "{p} log edit: {notes}"}
+{"family": "touch_edit", "group": "B2", "register": "plain", "text": "Modify my previous interaction with {p}: {notes}."}
+{"family": "touch_edit", "group": "B2", "register": "plain", "text": "Add summary {notes} to the last call logged for {p}."}
+{"family": "touch_edit", "group": "B2", "register": "conversational", "text": "I just remembered what we promised each other on that call, so put {notes} on {p}'s touch."}
+{"family": "touch_edit", "group": "B2", "register": "indirect", "text": "Would it work to append {notes} onto my latest meetup with {p}?"}
+{"family": "touch_edit", "group": "B2", "register": "implicit", "text": "follow-up detail missing from my last talk with {p}: {notes}"}
+{"family": "touch_edit", "group": "B2", "register": "regional", "text": "Amend my last catch-up with {p} to read {notes}, please."}
+{"family": "place_add", "group": "A", "register": "terse", "text": "add place {title} {addr}"}
+{"family": "place_add", "group": "A", "register": "terse", "text": "save place {title}, {addr}"}
+{"family": "place_add", "group": "A", "register": "terse", "text": "new place {title}: {addr}"}
+{"family": "place_add", "group": "A", "register": "terse", "text": "place {title} at {addr}"}
+{"family": "place_add", "group": "A", "register": "terse", "text": "pin {title} {addr}"}
+{"family": "place_add", "group": "A", "register": "plain", "text": "Save a new place called {title} at {addr}."}
+{"family": "place_add", "group": "A", "register": "plain", "text": "Add {title} with address {addr} to my places."}
+{"family": "place_add", "group": "A", "register": "plain", "text": "Create a place entry for {title}, address {addr}."}
+{"family": "place_add", "group": "A", "register": "plain", "text": "Store {title} located at {addr}."}
+{"family": "place_add", "group": "A", "register": "plain", "text": "Put {title} in my saved places at {addr}."}
+{"family": "place_add", "group": "A", "register": "plain", "text": "Record new location {title} at {addr}."}
+{"family": "place_add", "group": "A", "register": "plain", "text": "Bookmark {title} with the address {addr}."}
+{"family": "place_add", "group": "A", "register": "plain", "text": "Add address {addr} under a place named {title}."}
+{"family": "place_add", "group": "A", "register": "conversational", "text": "Sick of looking up where it sits every single visit, save {title} at {addr}."}
+{"family": "place_add", "group": "A", "register": "conversational", "text": "That spot really impressed us today, add {title} to my places with address {addr}."}
+{"family": "place_add", "group": "A", "register": "conversational", "text": "Before this directions link disappears in my browser, save {title} at {addr}."}
+{"family": "place_add", "group": "A", "register": "conversational", "text": "Pretty sure we'll be coming back here often, store {title} located at {addr}."}
+{"family": "place_add", "group": "A", "register": "conversational", "text": "Can never remember which cross street it sits on, bookmark {title} at {addr}."}
+{"family": "place_add", "group": "A", "register": "conversational", "text": "Tuck {title} into my saved places list, the street address is {addr}."}
+{"family": "place_add", "group": "A", "register": "conversational", "text": "Adding this right before pulling out of the lot, save {title} at {addr}."}
+{"family": "place_add", "group": "A", "register": "conversational", "text": "No more typing it into maps from scratch, add place {title}, {addr}."}
+{"family": "place_add", "group": "A", "register": "indirect", "text": "I'd love to keep {title} at {addr} saved for next time."}
+{"family": "place_add", "group": "A", "register": "indirect", "text": "Any chance we can save {title} at {addr} in my places?"}
+{"family": "place_add", "group": "A", "register": "indirect", "text": "Do you mind adding a place called {title} with address {addr}?"}
+{"family": "place_add", "group": "A", "register": "indirect", "text": "How about bookmarking {title} at {addr}?"}
+{"family": "place_add", "group": "A", "register": "indirect", "text": "Let's store {addr} under a new place named {title}."}
+{"family": "place_add", "group": "A", "register": "indirect", "text": "Think you could pin {title} with address {addr}?"}
+{"family": "place_add", "group": "A", "register": "implicit", "text": "found a great spot called {title} at {addr}"}
+{"family": "place_add", "group": "A", "register": "implicit", "text": "{title} is located at {addr}"}
+{"family": "place_add", "group": "A", "register": "implicit", "text": "new address for {title} is {addr}"}
+{"family": "place_add", "group": "A", "register": "regional", "text": "Pop {title} into my places at {addr} so I can swing by later."}
+{"family": "place_add", "group": "A", "register": "regional", "text": "Save my local chemist {title} over at {addr}, cheers."}
+{"family": "place_add", "group": "B1", "register": "terse", "text": "loc: {title}, {addr}"}
+{"family": "place_add", "group": "B1", "register": "plain", "text": "Register place {title} at {addr}."}
+{"family": "place_add", "group": "B1", "register": "plain", "text": "Log location {title} with street address {addr}."}
+{"family": "place_add", "group": "B1", "register": "conversational", "text": "Every time friends ask where to meet I scramble for it, so save {title} at {addr}."}
+{"family": "place_add", "group": "B1", "register": "indirect", "text": "Care to file {title} under {addr}?"}
+{"family": "place_add", "group": "B1", "register": "implicit", "text": "we always meet near {title}, which sits at {addr}"}
+{"family": "place_add", "group": "B1", "register": "regional", "text": "Stick {title} down at {addr} in my book, please."}
+{"family": "place_add", "group": "B2", "register": "terse", "text": "bookmark {title} {addr}"}
+{"family": "place_add", "group": "B2", "register": "plain", "text": "Insert {title} into my saved locations at {addr}."}
+{"family": "place_add", "group": "B2", "register": "plain", "text": "Save {addr} as the address for {title}."}
+{"family": "place_add", "group": "B2", "register": "conversational", "text": "Don't want to dig through old texts for the door number again, pin {title} at {addr}."}
+{"family": "place_add", "group": "B2", "register": "indirect", "text": "Would you be able to note down {title} at {addr}?"}
+{"family": "place_add", "group": "B2", "register": "implicit", "text": "write this place down: {title}, {addr}"}
+{"family": "place_add", "group": "B2", "register": "regional", "text": "Kindly save {title} located at {addr}."}
+{"family": "place_edit", "group": "A", "register": "terse", "text": "relabel {place}: {new_title}"}
+{"family": "place_edit", "group": "A", "register": "terse", "text": "{place} -> {new_title}"}
+{"family": "place_edit", "group": "A", "register": "terse", "text": "edit place {place}: {new_title}"}
+{"family": "place_edit", "group": "A", "register": "terse", "text": "place {place} = {new_title}"}
+{"family": "place_edit", "group": "A", "register": "terse", "text": "change {place} to {new_title}"}
+{"family": "place_edit", "group": "A", "register": "plain", "text": "Rename {place} to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "plain", "text": "Change the name of {place} to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "plain", "text": "Update the title of saved place {place} to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "plain", "text": "Edit place {place} so it's called {new_title}."}
+{"family": "place_edit", "group": "A", "register": "plain", "text": "Retitle {place} as {new_title}."}
+{"family": "place_edit", "group": "A", "register": "plain", "text": "Switch {place}'s saved name to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "plain", "text": "Replace the title {place} with {new_title}."}
+{"family": "place_edit", "group": "A", "register": "plain", "text": "Update {place} in my places to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "conversational", "text": "That old label trips me up every search, rename {place} over to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "conversational", "text": "The whole place rebranded last month, update {place}'s saved name to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "conversational", "text": "Rather not share the wrong label with guests again, change {place} to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "conversational", "text": "Nobody in our friend group calls it that anymore, retitle {place} as {new_title}."}
+{"family": "place_edit", "group": "A", "register": "conversational", "text": "Cleaning up stale bookmarks this afternoon, edit the name of {place} to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "conversational", "text": "{place} goes by a much clearer title now, label it {new_title} instead."}
+{"family": "place_edit", "group": "A", "register": "conversational", "text": "Fixing a sloppy name I typed in a rush earlier, switch {place} to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "conversational", "text": "Matches what hangs on the sign outside now, update {place} to read {new_title}."}
+{"family": "place_edit", "group": "A", "register": "indirect", "text": "I think {place} would make more sense saved as {new_title}."}
+{"family": "place_edit", "group": "A", "register": "indirect", "text": "Any chance we can rename {place} to {new_title}?"}
+{"family": "place_edit", "group": "A", "register": "indirect", "text": "Do you mind changing {place}'s label to {new_title}?"}
+{"family": "place_edit", "group": "A", "register": "indirect", "text": "How about calling {place} {new_title} instead?"}
+{"family": "place_edit", "group": "A", "register": "indirect", "text": "Let's update the title on {place} to {new_title}."}
+{"family": "place_edit", "group": "A", "register": "indirect", "text": "Think you could swap the name {place} for {new_title}?"}
+{"family": "place_edit", "group": "A", "register": "implicit", "text": "we started calling {place} {new_title} instead"}
+{"family": "place_edit", "group": "A", "register": "implicit", "text": "{place} goes by {new_title} now"}
+{"family": "place_edit", "group": "A", "register": "implicit", "text": "the new name for {place} is {new_title}"}
+{"family": "place_edit", "group": "A", "register": "regional", "text": "Call {place} {new_title} in my mobile list from now on, would you?"}
+{"family": "place_edit", "group": "A", "register": "regional", "text": "Sort out that old label and retitle {place} as {new_title}, cheers."}
+{"family": "place_edit", "group": "B1", "register": "terse", "text": "retitle {place} {new_title}"}
+{"family": "place_edit", "group": "B1", "register": "plain", "text": "Relabel {place} as {new_title}."}
+{"family": "place_edit", "group": "B1", "register": "plain", "text": "Set {place}'s title to {new_title}."}
+{"family": "place_edit", "group": "B1", "register": "conversational", "text": "Every time I open my map list I second-guess it, so call {place} {new_title} instead."}
+{"family": "place_edit", "group": "B1", "register": "indirect", "text": "Care to switch {place}'s name over to {new_title}?"}
+{"family": "place_edit", "group": "B1", "register": "implicit", "text": "turns out {place} rebranded itself as {new_title}"}
+{"family": "place_edit", "group": "B1", "register": "regional", "text": "Change {place} over to {new_title} on my mobile, please."}
+{"family": "place_edit", "group": "B2", "register": "terse", "text": "title {place}: {new_title}"}
+{"family": "place_edit", "group": "B2", "register": "plain", "text": "Alter the saved name of {place} to {new_title}."}
+{"family": "place_edit", "group": "B2", "register": "plain", "text": "Overwrite {place}'s title with {new_title}."}
+{"family": "place_edit", "group": "B2", "register": "conversational", "text": "The spot changed hands over the summer, so fix {place}'s listing to say {new_title}."}
+{"family": "place_edit", "group": "B2", "register": "indirect", "text": "Would it be alright to rename the bookmark {place} to {new_title}?"}
+{"family": "place_edit", "group": "B2", "register": "implicit", "text": "nobody recognizes {place} anymore, it's {new_title}"}
+{"family": "place_edit", "group": "B2", "register": "regional", "text": "Retitle {place} to {new_title} in my places, please."}
+{"family": "person_merge_from_first", "group": "A", "register": "terse", "text": "{from} -> {into}"}
+{"family": "person_merge_from_first", "group": "A", "register": "terse", "text": "merge {from} into {into}"}
+{"family": "person_merge_from_first", "group": "A", "register": "terse", "text": "fold {from} under {into}"}
+{"family": "person_merge_from_first", "group": "A", "register": "terse", "text": "absorb {from} into {into}"}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Merge duplicate {from} into {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Roll {from}'s details into {into}'s profile."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Combine {from} into {into} and remove the extra card."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Move everything from {from} into {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Tuck {from} into {into} so only {into} stays."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Merge {from} away into {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Sweep {from}'s history over into {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Drop the extra {from} entry by folding it into {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "conversational", "text": "Just spotted an old card for {from}, merge it into {into} so nothing is lost."}
+{"family": "person_merge_from_first", "group": "A", "register": "conversational", "text": "That old {from} listing is outdated now, fold it into {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "conversational", "text": "I keep opening {from} by mistake instead of {into}, combine {from} into {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "conversational", "text": "Cleaning out stale records today, transfer {from} into {into} and leave {into} active."}
+{"family": "person_merge_from_first", "group": "A", "register": "conversational", "text": "Since {from} only holds one number, merge {from} into {into} right away."}
+{"family": "person_merge_from_first", "group": "A", "register": "conversational", "text": "Got two profiles sitting side by side, tuck {from} directly into {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "conversational", "text": "I want the spare {from} entry swallowed by {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "indirect", "text": "Any chance we can merge {from} into {into}?"}
+{"family": "person_merge_from_first", "group": "A", "register": "indirect", "text": "Mind folding {from} into {into}?"}
+{"family": "person_merge_from_first", "group": "A", "register": "indirect", "text": "Think you could absorb {from} under {into}?"}
+{"family": "person_merge_from_first", "group": "A", "register": "indirect", "text": "How about rolling {from} over into {into}?"}
+{"family": "person_merge_from_first", "group": "A", "register": "indirect", "text": "Should I fold {from} into {into} to tidy up?"}
+{"family": "person_merge_from_first", "group": "A", "register": "implicit", "text": "{from} is an old copy of {into}"}
+{"family": "person_merge_from_first", "group": "A", "register": "implicit", "text": "{from} duplicates {into}, collapse it there"}
+{"family": "person_merge_from_first", "group": "A", "register": "implicit", "text": "no reason to keep {from} separate from {into}"}
+{"family": "person_merge_from_first", "group": "A", "register": "implicit", "text": "{from} belongs inside {into}'s card"}
+{"family": "person_merge_from_first", "group": "A", "register": "regional", "text": "Chuck {from}'s extra card into {into}, cheers."}
+{"family": "person_merge_from_first", "group": "A", "register": "regional", "text": "Pop {from} straight into {into} on my mobile contacts."}
+{"family": "person_merge_from_first", "group": "B1", "register": "terse", "text": "fold {from} => {into}"}
+{"family": "person_merge_from_first", "group": "B1", "register": "plain", "text": "Collapse duplicate {from} into {into}."}
+{"family": "person_merge_from_first", "group": "B1", "register": "conversational", "text": "Notice {from} is a leftover stub, merge it into {into} permanently."}
+{"family": "person_merge_from_first", "group": "B1", "register": "indirect", "text": "Any harm in pushing {from} into {into}?"}
+{"family": "person_merge_from_first", "group": "B1", "register": "implicit", "text": "{from} is just an older spelling of {into}"}
+{"family": "person_merge_from_first", "group": "B1", "register": "regional", "text": "Bung {from}'s bits into {into}, ta."}
+{"family": "person_merge_from_first", "group": "B2", "register": "terse", "text": "merge {from} into {into} card"}
+{"family": "person_merge_from_first", "group": "B2", "register": "plain", "text": "Transfer {from}'s contact card into {into}."}
+{"family": "person_merge_from_first", "group": "B2", "register": "conversational", "text": "Tired of seeing {from} pop up above {into}, roll {from} into {into}."}
+{"family": "person_merge_from_first", "group": "B2", "register": "indirect", "text": "Would it be cleaner to absorb {from} into {into}?"}
+{"family": "person_merge_from_first", "group": "B2", "register": "implicit", "text": "{from} doesn't need its own entry alongside {into}"}
+{"family": "person_merge_from_first", "group": "B2", "register": "regional", "text": "Fold that spare {from} listing into {into}, kindly."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Merge {from} and {into}, keep {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Combine {from} and {into}, keeping {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "conversational", "text": "They are the same contact, merge {from} and {into} and hold onto {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "indirect", "text": "Could you join {from} and {into}, leaving {into} as the main card?"}
+{"family": "person_merge_from_first", "group": "B1", "register": "plain", "text": "Unify {from} with {into}, retain {into}."}
+{"family": "person_merge_from_first", "group": "B2", "register": "plain", "text": "Deduplicate {from} and {into}, save {into}."}
+{"family": "person_merge_into_first", "group": "A", "register": "terse", "text": "keep {into}, drop {from}"}
+{"family": "person_merge_into_first", "group": "A", "register": "terse", "text": "keep {into}, merge {from}"}
+{"family": "person_merge_into_first", "group": "A", "register": "terse", "text": "{into} absorbs {from}"}
+{"family": "person_merge_into_first", "group": "A", "register": "terse", "text": "{into} <- {from}"}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Keep {into} and fold {from} into it."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Preserve {into} while merging {from} inside."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Update {into} by absorbing the duplicate {from}."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Consolidate {into} with details from {from}."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Retain {into} as the main profile and merge {from} in."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Fold into {into} the spare entry called {from}."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Make {into} the surviving card and collapse {from} into it."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Use {into} as the target when merging {from}."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Merge {into} and {from}, keep {into}."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Combine {into} and {from}, keeping {into}."}
+{"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "I definitely want to hold onto {into}, so bring {from}'s details into it."}
+{"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "My real record is {into}, go ahead and fold the duplicate {from} into it."}
+{"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "Stick with {into} as primary, and pull {from}'s info over before removing it."}
+{"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "Everything up to date lives under {into}, so absorb the old {from} listing there."}
+{"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "Before I text the wrong card again, keep {into} and sweep {from} into it."}
+{"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "Let {into} stay intact and merge {from} away into it."}
+{"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "Rather than keeping both, keep {into} and merge {from} inside."}
+{"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "They are the same contact, merge {into} and {from} and hold onto {into}."}
+{"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Could {into} absorb the duplicate {from} entry?"}
+{"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Mind keeping {into} and folding {from} into it?"}
+{"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Any chance {into} can swallow {from}'s old card?"}
+{"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Should we stick with {into} and pull {from} into it?"}
+{"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "How about letting {into} take over {from}'s details?"}
+{"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Could you join {into} and {from}, leaving {into} as the main card?"}
+{"family": "person_merge_into_first", "group": "A", "register": "implicit", "text": "{into} is the one I actually use, {from} is stale"}
+{"family": "person_merge_into_first", "group": "A", "register": "implicit", "text": "{into} stays; {from} is only a leftover copy"}
+{"family": "person_merge_into_first", "group": "A", "register": "implicit", "text": "prefer {into} as the keeper over {from}"}
+{"family": "person_merge_into_first", "group": "A", "register": "implicit", "text": "only {into} should survive, not {from}"}
+{"family": "person_merge_into_first", "group": "A", "register": "regional", "text": "Keep {into} proper and fold {from} into it, mate."}
+{"family": "person_merge_into_first", "group": "A", "register": "regional", "text": "Stick with {into} on my address book and absorb {from}."}
+{"family": "person_merge_into_first", "group": "B1", "register": "terse", "text": "target {into}, pull {from}"}
+{"family": "person_merge_into_first", "group": "B1", "register": "plain", "text": "Keep {into} active and tuck {from} under it."}
+{"family": "person_merge_into_first", "group": "B1", "register": "plain", "text": "Unify {into} with {from}, retain {into}."}
+{"family": "person_merge_into_first", "group": "B1", "register": "conversational", "text": "Since {into} has the right phone already, merge the duplicate {from} into it."}
+{"family": "person_merge_into_first", "group": "B1", "register": "indirect", "text": "Would keeping {into} and collapsing {from} into it work?"}
+{"family": "person_merge_into_first", "group": "B1", "register": "implicit", "text": "{into} is current while {from} is redundant"}
+{"family": "person_merge_into_first", "group": "B1", "register": "regional", "text": "Hold onto {into} and fold {from} right in, cheers."}
+{"family": "person_merge_into_first", "group": "B2", "register": "terse", "text": "keeper {into} / dup {from}"}
+{"family": "person_merge_into_first", "group": "B2", "register": "plain", "text": "Preserve {into} and integrate {from} inside it."}
+{"family": "person_merge_into_first", "group": "B2", "register": "plain", "text": "Deduplicate {into} and {from}, save {into}."}
+{"family": "person_merge_into_first", "group": "B2", "register": "conversational", "text": "Everything important is under {into}, so bring {from} in and drop the copy."}
+{"family": "person_merge_into_first", "group": "B2", "register": "indirect", "text": "Care to save {into} and merge {from} into it?"}
+{"family": "person_merge_into_first", "group": "B2", "register": "implicit", "text": "{into} is the real profile, {from} was a typo"}
+{"family": "person_merge_into_first", "group": "B2", "register": "regional", "text": "Retain {into} and sweep {from} inside it, kindly."}
+{"family": "person_add_rich", "group": "A", "register": "terse", "text": "new contact: {p}, {role} at {org}"}
+{"family": "person_add_rich", "group": "A", "register": "terse", "text": "add {p} ({role}, {org})"}
+{"family": "person_add_rich", "group": "A", "register": "terse", "text": "save {p}, {role}, met {met}"}
+{"family": "person_add_rich", "group": "A", "register": "terse", "text": "person {p} - {org}, met {met}"}
+{"family": "person_add_rich", "group": "A", "register": "plain", "text": "Add {p} to contacts as {role} at {org}."}
+{"family": "person_add_rich", "group": "A", "register": "plain", "text": "Create a contact card for {p}, {role} at {org}, whom I met {met}."}
+{"family": "person_add_rich", "group": "A", "register": "plain", "text": "Save {p} in my people list; they work as a {role} with {org}."}
+{"family": "person_add_rich", "group": "A", "register": "plain", "text": "Put {p} in my address book — met {met}, works at {org}."}
+{"family": "person_add_rich", "group": "A", "register": "plain", "text": "Record new person {p}, {role}, met {met}."}
+{"family": "person_add_rich", "group": "A", "register": "plain", "text": "Start a contact for {p} from {org}, met {met}."}
+{"family": "person_add_rich", "group": "A", "register": "plain", "text": "Add {p} to my directory as {role} at {org}."}
+{"family": "person_add_rich", "group": "A", "register": "plain", "text": "Store {p}, a {role} I ran into {met}."}
+{"family": "person_add_rich", "group": "A", "register": "conversational", "text": "Just bumped into {p} {met}; they're a {role} at {org}, add them to contacts."}
+{"family": "person_add_rich", "group": "A", "register": "conversational", "text": "Met a really helpful {role} named {p} {met} who works at {org}, save their card."}
+{"family": "person_add_rich", "group": "A", "register": "conversational", "text": "Before I lose the context, add {p} as a contact — {role} over at {org}."}
+{"family": "person_add_rich", "group": "A", "register": "conversational", "text": "Chatted with {p} {met} and learned they work at {org}, create a contact entry."}
+{"family": "person_add_rich", "group": "A", "register": "conversational", "text": "Adding a new face from {org}: {p} is a {role}, met them {met}."}
+{"family": "person_add_rich", "group": "A", "register": "conversational", "text": "Want {p} saved under people so I recall where we crossed paths: {met}, {org}."}
+{"family": "person_add_rich", "group": "A", "register": "conversational", "text": "Don't want to blank on {p}'s job again, store them as {role} at {org}."}
+{"family": "person_add_rich", "group": "A", "register": "indirect", "text": "Could you save {p}, a {role} at {org}, in my contacts?"}
+{"family": "person_add_rich", "group": "A", "register": "indirect", "text": "Mind adding {p} from {org} whom I met {met}?"}
+{"family": "person_add_rich", "group": "A", "register": "indirect", "text": "Any chance we can put {p} in contacts as {role}?"}
+{"family": "person_add_rich", "group": "A", "register": "indirect", "text": "Think you could create a profile for {p}, {role}, met {met}?"}
+{"family": "person_add_rich", "group": "A", "register": "indirect", "text": "How about recording {p} at {org} in my address book?"}
+{"family": "person_add_rich", "group": "A", "register": "implicit", "text": "new face {p}, {role} over at {org}"}
+{"family": "person_add_rich", "group": "A", "register": "implicit", "text": "{p} works as {role} at {org}, met {met}"}
+{"family": "person_add_rich", "group": "A", "register": "implicit", "text": "remember {p} from {met}, {role} at {org}"}
+{"family": "person_add_rich", "group": "A", "register": "implicit", "text": "note {p} in contacts: {role}, {org}"}
+{"family": "person_add_rich", "group": "A", "register": "regional", "text": "Pop {p} into contacts, mate — {role} at {org}, met {met}."}
+{"family": "person_add_rich", "group": "A", "register": "regional", "text": "Save {p} on my phone directory: {role} with {org}."}
+{"family": "person_add_rich", "group": "B1", "register": "terse", "text": "contact {p}: {role} @ {org}"}
+{"family": "person_add_rich", "group": "B1", "register": "plain", "text": "Add new person {p}, a {role} with {org}, met {met}."}
+{"family": "person_add_rich", "group": "B1", "register": "conversational", "text": "Was chatting with {p} {met} — turns out they're a {role} at {org}, put them in."}
+{"family": "person_add_rich", "group": "B1", "register": "indirect", "text": "Would you enter {p} into contacts as {role} at {org}?"}
+{"family": "person_add_rich", "group": "B1", "register": "implicit", "text": "just met {p} {met}, {role} at {org}"}
+{"family": "person_add_rich", "group": "B1", "register": "regional", "text": "Stick {p} into my contacts: {role} for {org}, cheers."}
+{"family": "person_add_rich", "group": "B2", "register": "terse", "text": "dir entry {p}, {org}, {met}"}
+{"family": "person_add_rich", "group": "B2", "register": "plain", "text": "File a contact record for {p}, {role} at {org}."}
+{"family": "person_add_rich", "group": "B2", "register": "conversational", "text": "Crossed paths with {p} {met}, who works as {role} at {org}; create their profile."}
+{"family": "person_add_rich", "group": "B2", "register": "indirect", "text": "Can we add {p}, met {met}, from {org} to people?"}
+{"family": "person_add_rich", "group": "B2", "register": "implicit", "text": "need a card for {p}, {role}, {org}"}
+{"family": "person_add_rich", "group": "B2", "register": "regional", "text": "Kindly file {p} as a contact, {role} at {org}."}
+{"family": "person_add_date_other", "group": "A", "register": "terse", "text": "{p} {label}: {date_str}"}
+{"family": "person_add_date_other", "group": "A", "register": "terse", "text": "save {p} {label} {date_str}"}
+{"family": "person_add_date_other", "group": "A", "register": "terse", "text": "date {p} {label} {date_str}"}
+{"family": "person_add_date_other", "group": "A", "register": "terse", "text": "{label} for {p} {date_str}"}
+{"family": "person_add_date_other", "group": "A", "register": "plain", "text": "Add {p}'s {label} on {date_str}."}
+{"family": "person_add_date_other", "group": "A", "register": "plain", "text": "Save {date_str} as {p}'s {label}."}
+{"family": "person_add_date_other", "group": "A", "register": "plain", "text": "Record {p}'s {label} for {date_str}."}
+{"family": "person_add_date_other", "group": "A", "register": "plain", "text": "Put {label} on {p}'s contact card for {date_str}."}
+{"family": "person_add_date_other", "group": "A", "register": "plain", "text": "Log {date_str} under {p}'s dates labeled {label}."}
+{"family": "person_add_date_other", "group": "A", "register": "plain", "text": "Store {p}'s {label} date as {date_str}."}
+{"family": "person_add_date_other", "group": "A", "register": "plain", "text": "Mark {date_str} as {label} for {p}."}
+{"family": "person_add_date_other", "group": "A", "register": "plain", "text": "Pin {p}'s {label} to {date_str} in contacts."}
+{"family": "person_add_date_other", "group": "A", "register": "conversational", "text": "So I remember to send a note next year, add {p}'s {label} on {date_str}."}
+{"family": "person_add_date_other", "group": "A", "register": "conversational", "text": "Just heard {p} has their {label} coming up on {date_str}, save that date."}
+{"family": "person_add_date_other", "group": "A", "register": "conversational", "text": "Trying not to miss big milestones, put {p}'s {label} down for {date_str}."}
+{"family": "person_add_date_other", "group": "A", "register": "conversational", "text": "We always catch up around {p}'s {label}, store {date_str} on their profile."}
+{"family": "person_add_date_other", "group": "A", "register": "conversational", "text": "Found the invite with the date, record {date_str} as {p}'s {label}."}
+{"family": "person_add_date_other", "group": "A", "register": "conversational", "text": "Rather than scribbling it on paper, log {p}'s {label} for {date_str}."}
+{"family": "person_add_date_other", "group": "A", "register": "conversational", "text": "It'll be nice to congratulate {p} on {date_str}, save their {label}."}
+{"family": "person_add_date_other", "group": "A", "register": "indirect", "text": "Could you save {p}'s {label} for {date_str}?"}
+{"family": "person_add_date_other", "group": "A", "register": "indirect", "text": "Mind putting {date_str} as {label} on {p}'s profile?"}
+{"family": "person_add_date_other", "group": "A", "register": "indirect", "text": "Any chance we can log {p}'s {label} on {date_str}?"}
+{"family": "person_add_date_other", "group": "A", "register": "indirect", "text": "Think you could track {p}'s {label} date, {date_str}?"}
+{"family": "person_add_date_other", "group": "A", "register": "indirect", "text": "How about recording {date_str} as {p}'s {label}?"}
+{"family": "person_add_date_other", "group": "A", "register": "implicit", "text": "{p}'s {label} falls on {date_str}"}
+{"family": "person_add_date_other", "group": "A", "register": "implicit", "text": "milestone for {p}: {label} {date_str}"}
+{"family": "person_add_date_other", "group": "A", "register": "implicit", "text": "keep track of {p}'s {label} ({date_str})"}
+{"family": "person_add_date_other", "group": "A", "register": "implicit", "text": "don't miss {p}'s {label} on {date_str}"}
+{"family": "person_add_date_other", "group": "A", "register": "regional", "text": "Pop {p}'s {label} down for {date_str}, cheers."}
+{"family": "person_add_date_other", "group": "A", "register": "regional", "text": "Save {date_str} against {p}'s {label} in my contacts."}
+{"family": "person_add_date_other", "group": "B1", "register": "terse", "text": "{p} milestone {label} {date_str}"}
+{"family": "person_add_date_other", "group": "B1", "register": "plain", "text": "Enter {p}'s {label} date as {date_str}."}
+{"family": "person_add_date_other", "group": "B1", "register": "conversational", "text": "Heard from {p} that their {label} is {date_str}, log it on their card."}
+{"family": "person_add_date_other", "group": "B1", "register": "indirect", "text": "Care to save {date_str} as {p}'s {label}?"}
+{"family": "person_add_date_other", "group": "B1", "register": "implicit", "text": "{label} comes up for {p} on {date_str}"}
+{"family": "person_add_date_other", "group": "B1", "register": "regional", "text": "Stick {p}'s {label} on {date_str}, ta."}
+{"family": "person_add_date_other", "group": "B2", "register": "terse", "text": "milestone: {p} {label} {date_str}"}
+{"family": "person_add_date_other", "group": "B2", "register": "plain", "text": "Attach {date_str} labeled {label} to {p}'s card."}
+{"family": "person_add_date_other", "group": "B2", "register": "conversational", "text": "Before I lose track of the milestone, store {p}'s {label} on {date_str}."}
+{"family": "person_add_date_other", "group": "B2", "register": "indirect", "text": "Would it work to note {p}'s {label} on {date_str}?"}
+{"family": "person_add_date_other", "group": "B2", "register": "implicit", "text": "{p} marks {label} every {date_str}"}
+{"family": "person_add_date_other", "group": "B2", "register": "regional", "text": "Kindly note {p}'s {label} date as {date_str}."}

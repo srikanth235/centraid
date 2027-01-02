@@ -84,6 +84,14 @@ In single-vault mode `path` is the only required key. `create` defaults to `true
 
 Test: `a_configuration_defaults_to_founding_and_an_explicit_choice_wins` (`src/marshal.rs`)
 
+**The folder of what can be filled in other apps** (the iPhone, #1301) is `fillFolder`, an absolute path, in either form. The core keeps one sealed copy there of the logins and passkeys the vault in front may fill, with how that vault’s backup stands, and writes what the fill extension leaves beside it. The copy is written again when a request moves the backup’s record. Without the key nothing is copied, which is what Android sends: its fill pages run in the app's own process.
+
+The copy's key never crosses `centraid_open`. The app says it with `LockerFillCopy` over `centraid_call`, and does what `LockerFillCopied` answers: keep the key, delete it, or make a new one and say that. No answer leaves the key as it is. The [Locker ruling](../../.agents/skills/product/rulings/locker.md) says what the copy may hold and when it goes.
+
+**The fill extension links none of this library's five symbols.** It links [`centraid-fill-ffi`](../fill-ffi/src/lib.rs), four functions over that folder under the same buffer and panic rules (clauses 1, 2 and 9), which both take from [`centraid-ffi-buffer`](../ffi-buffer/src/lib.rs). None of them can open a vault, and a request for anything but the pages that fill is answered `not_done`.
+
+Tests: `the_folder_of_the_fill_copy_is_a_whole_path_or_refused` (`src/marshal.rs`); `a_shelf_keeps_the_fill_copy_in_the_folder_it_is_opened_with` (`tests/suite/shelf_door.rs`); `crates/core/tests/suite/locker_fill_copy.rs`; `crates/fill-ffi/tests/door.rs`
+
 ## 4b. The vault's seed crosses the ABI, and this library writes no key down
 
 `centraid_open`'s JSON may carry one more object:
@@ -189,17 +197,21 @@ Test: `the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone` (a
 
 ## 4h. The app plane's doors: rooms, notifications, the device store, follows and the share-in drain
 
-Six request kinds and two events, all on `centraid_call` and `centraid_next_event`; none adds a symbol. See the [app boundary](../../.agents/skills/change/app-plane.md) for ownership and the [protocol](../api-proto/proto/centraid/core/v1/) for field definitions.
+Seven request kinds and two events, all on `centraid_call` and `centraid_next_event`; none adds a symbol. See the [app boundary](../../.agents/skills/change/app-plane.md) for ownership and the [protocol](../api-proto/proto/centraid/core/v1/) for field definitions.
 
 **A room is shown by key and answered whole.** `RoomRequest.open{key, tab, root}` pushes the room named by `key` on `tab` (or, with `root`, replaces the tab's stack); `send{instance, event}` is one `RoomEvent` of the room on top. Both answer a `RoomResponse` of `RoomShown`s: the room now on top, its `depth` and how to move to it (`transition`). A scroll report, a stale selector or an edit the field already holds answers none. An unknown key or instance is `INVALID_REQUEST`. When a commit reaches a room's reads, Rust pushes the same `RoomShown` as `Event.room` (transition `RELOAD`); a reload never re-sends `restore`. A shell sends a tap on `header.back.selector_id` for back, and addresses nothing but selectors.
 
-**The notification set is pushed whole.** `ScheduleNotifications` arrives as `Event.notify` when the desired set changes and as `NotifyResponse.schedule` to a `launched`. It is **declarative**: `all` is everything that should be pending (soonest first, within the `pending_cap` the shell stated at launch), and a shell makes the OS hold exactly that and **words nothing**. During reconciliation a delivered card leaves only when its id is in `cancel_delivered_ids` (its item was trashed, purged, finished or moved), never because time passed. `NotifyRequest.scheduled` reports what the OS did (`permission`, the Android channel states, the delivered inventory). `ask_permission` is true only when the set holds something that would fire and the member asked, or the first set needs it.
+**The notification set is pushed whole.** `ScheduleNotifications` arrives as `Event.notify` when the desired set changes and as `NotifyResponse.schedule` to a `launched`. It is **declarative**: `all` is everything that should be pending (soonest first, within the `pending_cap` the shell stated at launch), and a shell makes the OS hold exactly that and **words nothing**. During reconciliation a delivered card leaves only when its id is in `cancel_delivered_ids` (its item was trashed, purged, finished or moved), never because time passed. `NotifyRequest.scheduled` reports what the OS did (`permission`, the Android channel states, the delivered inventory). `ask_permission` requires an explicit opt-in and a future notification. The first alert can be beyond the scheduling window, leaving `all` empty. The shell asks only if the OS has no earlier decision.
 
 **Presses are durable.** A shell writes each press (`NotifyPress{id, verb, entity_id, date_id, field_id, at_ms, key}`, from the notification's own fields) to its outbox before it dismisses the banner, and sends `NotifyRequest.presses` until each `id` is answered `APPLIED`, `ALREADY` or `EXPIRED`; `REFUSED` stays for the next launch. Done runs `task.complete`; Snooze runs `alert.snooze` an hour from `at_ms`. Both are idempotent and run under `key`.
 
 **The device store is the registry's.** `DeviceRequest` reads, writes and deletes a key; a key the registry does not list, or a JSON value without its `"v"`, is `INVALID_REQUEST`. **A follow request** runs `follow.<system>` for one of the eight followed stores, or `follow.stop`, and answers the vault's own sentence when it declines. **The share-in drain** (`ShareInRequest`) files what the extension left and is cancellable.
 
 **The chat model's files are decided here** (`AssistRequest.plan`, `.finished`, `.opened`): the shell transfers, checks the SHA-256 and reports; the core says what to fetch (with the mobile-data rule), what to load, what to delete and when to reload (never under a running turn). The Chat rooms ask through the same requests: the shell sends `RoomRequest.facts` (network, free space, memory, the models directory) at launch and whenever one changes, and `RoomRequest.progress` while a `model_download` effect runs; that effect stays open until it ends. A room sends and loads with `detach`, so the call answers at once and the turn (or load) reaches the rooms only as `Event.assist`, which the core hands to the rooms before the shell sees it.
+
+**Filling in other apps is one request and one effect** (`LockerFillRequest`, arm 59; `locker_fill.proto` states each field). The phone says where the member is and what the page asks for; the answer names a room (`fill/…`) to open as a root in a tab of its own. That room asks for the owner every time, even while Locker is open, and nothing in Locker is read before it: `offered` answers what the keyboard may say, which is never an item's name. The room ends once, with a `ShellFillAnswer` effect that carries the login, the passkey answer or that nothing was filled. The phone hands it to the system, keeps no copy and logs none of it. One page is open at a time, and it closes with its key when it ends, when another starts, when the app leaves the screen and after five idle minutes (`RoomResponse.locks_in_ms`, then `RoomLifecycle.IDLE`).
+
+Tests: `crates/core/tests/suite/locker_fill.rs` and `crates/screens/tests/suite/locker_fill.rs`
 
 ## 5. `next_event` surfaces bounded-queue backpressure as a health event
 

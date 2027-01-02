@@ -72,12 +72,46 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     ("document", Role::Host),
     ("photo", Role::Host),
     ("account", Role::Host),
+    ("goal", Role::Host),
     ("txn", Role::Host),
     ("thread", Role::Host),
     ("locker_item", Role::Host),
     ("grouping", Role::Host),
+    ("medicine", Role::Host),
+    ("cycle_day", Role::Host),
+    ("food_entry", Role::Host),
+    ("task_filter", Role::Host),
+    ("widget", Role::Host),
     // The rows a kind row owns. Order matters to a restore: a row is written after the rows it
     // points at (a reminder after the date or field it names).
+    (
+        "goal_entry",
+        Role::Child {
+            hosts: &["goal"],
+            via: "goal_id",
+        },
+    ),
+    (
+        "workout_exercise",
+        Role::Child {
+            hosts: &["activity"],
+            via: "workout_id",
+        },
+    ),
+    (
+        "medicine_plan",
+        Role::Child {
+            hosts: &["medicine"],
+            via: "medicine_id",
+        },
+    ),
+    (
+        "medicine_dose",
+        Role::Child {
+            hosts: &["medicine"],
+            via: "medicine_id",
+        },
+    ),
     (
         "contact_point",
         Role::Child {
@@ -128,6 +162,13 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
         },
     ),
     (
+        "task_filter_pick",
+        Role::Child {
+            hosts: &["task_filter"],
+            via: "filter_id",
+        },
+    ),
+    (
         "task_section",
         Role::Child {
             hosts: &["grouping"],
@@ -151,14 +192,53 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     (
         "reminder",
         Role::Child {
-            hosts: &["event", "task", "document", "person", "locker_item"],
+            hosts: &[
+                "event",
+                "task",
+                "document",
+                "person",
+                "locker_item",
+                "medicine",
+            ],
             via: "entity_id",
         },
     ),
     // Not an entity's state.
     (
+        "birthday_alert",
+        Role::Outside("the member's choice for every birthday, taken back by setting it again"),
+    ),
+    (
+        "birthday_alert_off",
+        Role::Outside("whom that choice leaves out, taken back with it"),
+    ),
+    (
+        "birthday_snooze",
+        Role::Outside("a snooze moves one alert for a while and is not an edit of the person"),
+    ),
+    (
+        "event_alert",
+        Role::Outside("the member's choice for new events, taken back by setting it again"),
+    ),
+    (
+        "calendar_alert",
+        Role::Outside(
+            "the member's choice for a calendar's new events, not the calendar's own state",
+        ),
+    ),
+    (
+        "creation_place",
+        Role::Outside(
+            "private capture metadata: a removed location must not return with a revision",
+        ),
+    ),
+    (
         "vault",
         Role::Outside("the vault's own row and write counter"),
+    ),
+    (
+        "pdf_signature",
+        Role::Outside("one sealed drawing per vault with a guarded inverse of its own"),
     ),
     (
         "edge",
@@ -183,6 +263,18 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     (
         "txn_match_dismissal",
         Role::Outside("B1: a dismissed match names two lines and belongs to neither"),
+    ),
+    (
+        "money_repeat",
+        Role::Outside("An account's repeats have their own edits"),
+    ),
+    (
+        "money_repeat_term",
+        Role::Outside("A change applies to future payments"),
+    ),
+    (
+        "money_repeat_day",
+        Role::Outside("A single decision survives deleting its transaction"),
     ),
     (
         "budget",
@@ -231,6 +323,10 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     (
         "measurement",
         Role::Outside("a day's total, not an edit; a correction overwrites it"),
+    ),
+    (
+        "loan_payment",
+        Role::Outside("the loan month paid by three transaction lines, undone together"),
     ),
     (
         "checkpoint",
@@ -312,6 +408,16 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
         "snoozed_until",
         "a snooze moves one alert for a while and is not an edit of the item",
     ),
+    (
+        "reminder",
+        "snoozed_day",
+        "the dose a snooze moves; not an edit of the medicine",
+    ),
+    (
+        "task",
+        "place_snoozed_until",
+        "a snooze moves one alert for a while and is not an edit of the item",
+    ),
     ("photo", "blob", "immutable: the file"),
     ("photo", "media_type", "immutable: the file"),
     ("photo", "form", "immutable: the file"),
@@ -345,6 +451,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     // Locker: the sealed cells are kept as the ciphertext they are, never a plaintext. What is only
     // a use of the item is not an edit.
     ("locker_item", "last_used_at", "a use is not an edit"),
+    (
+        "locker_item_passkey",
+        "last_used_at",
+        "a use is not an edit",
+    ),
     (
         "locker_item_field",
         "item_type",
@@ -442,6 +553,11 @@ pub fn blob_slot(table: &str, column: &str) -> Option<&'static BlobSlot> {
 /// derived photo's `edited_from`, `txn.account_id` feeding the account's text).
 pub const NEVER_TOUCHES: &[(&str, &str, &str)] = &[
     ("locker_item", "last_used_at", "a use is not an edit"),
+    (
+        "locker_item_passkey",
+        "last_used_at",
+        "a use is not an edit",
+    ),
     (
         "event_guest",
         "starts",

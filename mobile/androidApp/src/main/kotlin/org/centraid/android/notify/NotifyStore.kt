@@ -14,6 +14,29 @@ internal class NotifyStore(context: Context) {
         prefs.edit().putBoolean(ASKED, true).commit()
     }
 
+    fun placeAsked(): Boolean = prefs.getBoolean(PLACE_ASKED, false)
+
+    fun markPlaceAsked() {
+        prefs.edit().putBoolean(PLACE_ASKED, true).commit()
+    }
+
+    fun alwaysAsked(): Boolean = prefs.getBoolean(ALWAYS_ASKED, false)
+
+    fun markAlwaysAsked() {
+        prefs.edit().putBoolean(ALWAYS_ASKED, true).commit()
+    }
+
+    /** The places the phone was last known to be at, by the notification that watches each. */
+    fun inside(notificationId: String): Boolean = notificationId in insideIds()
+
+    fun setInside(notificationId: String, inside: Boolean) = synchronized(recordLock) {
+        val held = insideIds()
+        val next = if (inside) held + notificationId else held - notificationId
+        if (next != held) prefs.edit().putStringSet(INSIDE, next).commit()
+    }
+
+    private fun insideIds(): Set<String> = prefs.getStringSet(INSIDE, emptySet()).orEmpty()
+
     fun activeOwner(): String = prefs.getString(ACTIVE_OWNER, "").orEmpty()
 
     fun setActiveOwner(ownerVaultId: String): Boolean = prefs.edit().putString(ACTIVE_OWNER, ownerVaultId).commit()
@@ -70,6 +93,9 @@ internal class NotifyStore(context: Context) {
         val recordLock: Any = Any()
         const val FILE: String = "centraid.notify"
         const val ASKED: String = "asked"
+        const val PLACE_ASKED: String = "place-asked"
+        const val ALWAYS_ASKED: String = "place-always-asked"
+        const val INSIDE: String = "places-inside"
         const val ACTIVE_OWNER: String = "active-owner-vault"
         const val SEEN_PREFIX: String = "immediates-seen."
         const val RECORD_PREFIX: String = "record.owner."

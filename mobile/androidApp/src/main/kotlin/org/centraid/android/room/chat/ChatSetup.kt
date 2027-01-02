@@ -2,7 +2,6 @@ package org.centraid.android.room.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +36,8 @@ import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
+import org.centraid.android.kit.filledClickable
+import org.centraid.android.kit.kitBorderedCard
 
 internal fun setupShowsProgressActions(phase: RoomChatPhase): Boolean =
     phase == RoomChatPhase.ROOM_CHAT_PHASE_DOWNLOADING ||
@@ -61,9 +62,7 @@ internal fun ChatSetupCard(setup: RoomChatSetup, onTap: (String) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(Surface.card)
-            .border(1.dp, Surface.border, RoundedCornerShape(22.dp))
+            .kitBorderedCard(RoundedCornerShape(22.dp))
             .padding(16.dp)
             .testTag("chat-setup"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -146,7 +145,7 @@ private fun SetupKey(action: RoomAction, filled: Boolean, outlined: Boolean, onT
                     else -> Modifier
                 },
             )
-            .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+            .filledClickable(enabled = action.enabled, filled = filled, role = Role.Button) { onTap(action.selector_id) }
             .testTag(action.selector_id)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     )
@@ -157,9 +156,7 @@ internal fun ChatBannerCard(banner: RoomChatBanner, onTap: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Surface.card)
-            .border(1.dp, Surface.border, RoundedCornerShape(16.dp))
+            .kitBorderedCard()
             .padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 8.dp)
             .testTag("chat-banner"),
         verticalAlignment = Alignment.CenterVertically,
@@ -181,7 +178,7 @@ internal fun ChatBannerCard(banner: RoomChatBanner, onTap: (String) -> Unit) {
                     .wrapContentHeight(Alignment.CenterVertically)
                     .clip(CircleShape)
                     .background(if (action.enabled) shell.fill else Surface.border)
-                    .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                    .filledClickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
                     .testTag(action.selector_id)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )

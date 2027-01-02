@@ -43,7 +43,7 @@ struct RoomBannerBlock: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+        .kitCard()
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 6)
     }
@@ -75,7 +75,7 @@ struct RoomBannerBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             warning ? StateColor.amber.tint : (KitHue.color("violet", scheme: scheme) ?? Surface.fill).opacity(0.14),
-            in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
+            in: Surface.cardShape
         )
         .accessibilityElement(children: .combine)
         .padding(.horizontal, CentraidGeometry.pageMargin)

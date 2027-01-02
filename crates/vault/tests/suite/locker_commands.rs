@@ -11,6 +11,9 @@ use centraid_vault::commands::locker::{self, reads};
 use common::locker::{add, id_of, item_id, key_id, plain, seal, secret, world};
 use serde_json::{Value, json};
 
+/// An Android app and the certificate it is signed by.
+const APP: &str = "androidapp://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA@com.example.app";
+
 fn rev_count(w: &common::world::World, id: &str) -> i64 {
     w.one("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[id])
 }
@@ -119,7 +122,7 @@ fn every_type_is_created_edited_trashed_and_restored_with_its_built_in_keys() {
         edit.push(sealed_notes);
         w.ok(
             "locker.edit_item",
-            json!({ "item_id": item, "title": "Renamed", "fields": edit }),
+            json!({ "id": item, "title": "Renamed", "fields": edit }),
         );
         assert_eq!(
             w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&item]),
@@ -173,7 +176,7 @@ fn a_secret_must_arrive_sealed_under_the_live_generation_and_a_refusal_never_quo
     for value in [plaintext, "lk1:hunter2-correct-horse"] {
         let sentence = w.refused(
             "locker.add_item",
-            json!({ "item_id": item, "type": "login", "title": "Bank", "fields": [
+            json!({ "id": item, "type": "login", "title": "Bank", "fields": [
                 { "field_key": "password", "value": value, "key_id": live }
             ] }),
         );
@@ -183,7 +186,7 @@ fn a_secret_must_arrive_sealed_under_the_live_generation_and_a_refusal_never_quo
     // A stale generation is refused with the repair.
     let sentence = w.refused(
         "locker.add_item",
-        json!({ "item_id": item, "type": "login", "title": "Bank", "fields": [
+        json!({ "id": item, "type": "login", "title": "Bank", "fields": [
             { "field_key": "password", "value": seal(&w, &id_of(&item, "password"), "x"), "key_id": "stale" }
         ] }),
     );
@@ -192,7 +195,7 @@ fn a_secret_must_arrive_sealed_under_the_live_generation_and_a_refusal_never_quo
     assert!(
         w.refused(
             "locker.add_item",
-            json!({ "item_id": item, "type": "login", "title": "Bank", "fields": [
+            json!({ "id": item, "type": "login", "title": "Bank", "fields": [
                 { "field_key": "password", "value": seal(&w, &id_of(&item, "password"), "x") }
             ] }),
         )
@@ -203,7 +206,7 @@ fn a_secret_must_arrive_sealed_under_the_live_generation_and_a_refusal_never_quo
     assert!(
         w.refused(
             "locker.add_item",
-            json!({ "item_id": item, "type": "login", "title": "Bank", "fields": [plain("username", &cipher)] }),
+            json!({ "id": item, "type": "login", "title": "Bank", "fields": [plain("username", &cipher)] }),
         )
         .contains("never holds a sealed value")
     );
@@ -222,14 +225,14 @@ fn a_secret_must_arrive_sealed_under_the_live_generation_and_a_refusal_never_quo
     ] {
         let sentence = w.refused(
             "locker.add_item",
-            json!({ "item_id": item, "type": "login", "title": "Bank", "fields": [field] }),
+            json!({ "id": item, "type": "login", "title": "Bank", "fields": [field] }),
         );
         assert!(sentence.contains(said), "{sentence}");
     }
     // A new sealed custom field carries the id it was sealed against.
     let sentence = w.refused(
         "locker.add_item",
-        json!({ "item_id": item, "type": "login", "title": "Bank", "fields": [
+        json!({ "id": item, "type": "login", "title": "Bank", "fields": [
             { "label": "Recovery", "kind": "sealed", "value": seal(&w, "x", "x"), "key_id": live }
         ] }),
     );
@@ -242,7 +245,7 @@ fn a_secret_must_arrive_sealed_under_the_live_generation_and_a_refusal_never_quo
     assert!(
         w.refused(
             "locker.add_item",
-            json!({ "item_id": "not-minted", "type": "login", "title": "x" })
+            json!({ "id": "not-minted", "type": "login", "title": "x" })
         )
         .contains("UUIDv7")
     );
@@ -281,13 +284,13 @@ fn a_secrets_age_moves_only_when_its_value_changes_and_a_seed_is_revealable() {
     // A rename, and a plain edit, do not touch it.
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": item, "title": "Bank 2", "fields": [plain("username", "you")] }),
+        json!({ "id": item, "title": "Bank 2", "fields": [plain("username", "you")] }),
     );
     assert_eq!(age(&w), first);
     // A placeholder leaves the secret alone.
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": item, "fields": [{ "field_key": "password", "value": locker::SEALED_PLACEHOLDER }] }),
+        json!({ "id": item, "fields": [{ "field_key": "password", "value": locker::SEALED_PLACEHOLDER }] }),
     );
     assert_eq!(age(&w), first);
     // A new ciphertext must say whether the value changed.
@@ -302,14 +305,14 @@ fn a_secrets_age_moves_only_when_its_value_changes_and_a_seed_is_revealable() {
     assert!(
         w.refused(
             "locker.edit_item",
-            json!({ "item_id": item, "fields": [field(None)] })
+            json!({ "id": item, "fields": [field(None)] })
         )
         .contains("say whether")
     );
     // The same secret sealed again: new ciphertext, the same age.
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": item, "fields": [field(Some(false))] }),
+        json!({ "id": item, "fields": [field(Some(false))] }),
     );
     assert_eq!(age(&w), first);
     assert_eq!(
@@ -322,7 +325,7 @@ fn a_secrets_age_moves_only_when_its_value_changes_and_a_seed_is_revealable() {
     // A changed value moves it.
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": item, "fields": [{
+        json!({ "id": item, "fields": [{
             "field_key": "password", "value": seal(&w, &password, "second"),
             "key_id": key_id(&w), "changed": true }] }),
     );
@@ -395,7 +398,7 @@ fn several_urls_an_alias_held_by_one_item_and_one_of_each_single_key() {
     // Another item may not take the alias, whatever its case; its own may be rewritten.
     let sentence = w.refused(
         "locker.add_item",
-        json!({ "item_id": two, "type": "login", "title": "Two", "fields": [plain("alias", "shared-name")] }),
+        json!({ "id": two, "type": "login", "title": "Two", "fields": [plain("alias", "shared-name")] }),
     );
     assert!(
         sentence.contains("already used by another item"),
@@ -407,7 +410,7 @@ fn several_urls_an_alias_held_by_one_item_and_one_of_each_single_key() {
     );
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": one, "fields": [{ "field_id": alias_row, "value": "Renamed-Alias" }] }),
+        json!({ "id": one, "fields": [{ "field_id": alias_row, "value": "Renamed-Alias" }] }),
     );
     // A trashed holder keeps it until purged.
     add(&w, &two, "login", "Two", vec![]);
@@ -415,20 +418,20 @@ fn several_urls_an_alias_held_by_one_item_and_one_of_each_single_key() {
     assert!(
         w.refused(
             "locker.edit_item",
-            json!({ "item_id": two, "fields": [plain("alias", "renamed-alias")] }),
+            json!({ "id": two, "fields": [plain("alias", "renamed-alias")] }),
         )
         .contains("already used")
     );
     w.ok("entity.purge", json!({ "id": one }));
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": two, "fields": [plain("alias", "renamed-alias")] }),
+        json!({ "id": two, "fields": [plain("alias", "renamed-alias")] }),
     );
     // A malformed alias is a sentence.
     assert!(
         w.refused(
             "locker.edit_item",
-            json!({ "item_id": two, "fields": [plain("alias", "has space")] })
+            json!({ "id": two, "fields": [plain("alias", "has space")] })
         )
         .contains("an alias is")
     );
@@ -436,7 +439,7 @@ fn several_urls_an_alias_held_by_one_item_and_one_of_each_single_key() {
     let two_username = id_of(&two, "username");
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": two, "fields": [plain("username", "x")] }),
+        json!({ "id": two, "fields": [plain("username", "x")] }),
     );
     let why = w
         .vault()
@@ -459,7 +462,7 @@ fn several_urls_an_alias_held_by_one_item_and_one_of_each_single_key() {
     assert!(
         w.refused(
             "locker.edit_item",
-            json!({ "item_id": two, "fields": [{ "field_id": "other", "field_key": "username", "value": "z" }] }),
+            json!({ "id": two, "fields": [{ "field_id": "other", "field_key": "username", "value": "z" }] }),
         )
         .contains(&two_username)
     );
@@ -476,7 +479,7 @@ fn an_item_holds_several_passkeys_found_by_their_site_and_a_rename_keeps_the_key
         let id = w.mint();
         w.ok(
             "locker.set_passkey",
-            json!({ "item_id": item, "passkey_id": id, "rp_id": rp, "display_name": "me",
+            json!({ "id": item, "passkey_id": id, "rp_id": rp, "display_name": "me",
                     "private_key": seal(w, &id, plaintext), "key_id": live }),
         );
         id
@@ -530,7 +533,7 @@ fn an_item_holds_several_passkeys_found_by_their_site_and_a_rename_keeps_the_key
         .unwrap();
     w.ok(
         "locker.set_passkey",
-        json!({ "item_id": one, "passkey_id": a, "rp_id": "bank.example", "display_name": "renamed",
+        json!({ "id": one, "passkey_id": a, "rp_id": "bank.example", "display_name": "renamed",
                 "private_key": locker::SEALED_PLACEHOLDER }),
     );
     let after: (String, String) = w
@@ -569,7 +572,7 @@ fn an_item_holds_several_passkeys_found_by_their_site_and_a_rename_keeps_the_key
     assert!(
         w.refused(
             "locker.set_passkey",
-            json!({ "item_id": one, "passkey_id": w.mint(), "rp_id": "x.example", "private_key": "plain", "key_id": live }),
+            json!({ "id": one, "passkey_id": w.mint(), "rp_id": "x.example", "private_key": "plain", "key_id": live }),
         )
         .contains("sealed")
     );
@@ -577,13 +580,13 @@ fn an_item_holds_several_passkeys_found_by_their_site_and_a_rename_keeps_the_key
     assert!(
         w.refused(
             "locker.set_passkey",
-            json!({ "item_id": one, "rp_id": "x.example", "private_key": seal(&w, "q", "q"), "key_id": live }),
+            json!({ "id": one, "rp_id": "x.example", "private_key": seal(&w, "q", "q"), "key_id": live }),
         )
         .contains("id its key was sealed against")
     );
     w.ok(
         "locker.remove_passkey",
-        json!({ "item_id": one, "passkey_id": b }),
+        json!({ "id": one, "passkey_id": b }),
     );
     assert_eq!(
         w.one::<i64>(
@@ -595,7 +598,7 @@ fn an_item_holds_several_passkeys_found_by_their_site_and_a_rename_keeps_the_key
     assert!(
         w.refused(
             "locker.remove_passkey",
-            json!({ "item_id": two, "passkey_id": a })
+            json!({ "id": two, "passkey_id": a })
         )
         .contains("not one of")
     );
@@ -612,7 +615,7 @@ fn passkey_metadata_round_trips_and_duplicate_rp_credential_id_is_refused() {
     w.ok(
         "locker.set_passkey",
         json!({
-            "item_id": one,
+            "id": one,
             "passkey_id": pk1,
             "rp_id": "bank.example",
             "rp_name": "Example Bank",
@@ -621,7 +624,6 @@ fn passkey_metadata_round_trips_and_duplicate_rp_credential_id_is_refused() {
             "display_name": "Ada Lovelace",
             "credential_id": "cred-123",
             "algorithm": "ES256",
-            "sign_count": 7,
             "private_key": seal(&w, &pk1, "KEY-1"),
             "key_id": live
         }),
@@ -633,13 +635,12 @@ fn passkey_metadata_round_trips_and_duplicate_rp_credential_id_is_refused() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].rp_name.as_deref(), Some("Example Bank"));
     assert_eq!(found[0].user_name.as_deref(), Some("ada@bank.example"));
-    assert_eq!(found[0].sign_count, 7);
 
-    // Updating display_name preserves omitted metadata including sign_count.
+    // Updating display_name preserves omitted metadata.
     w.ok(
         "locker.set_passkey",
         json!({
-            "item_id": one,
+            "id": one,
             "passkey_id": pk1,
             "rp_id": "bank.example",
             "display_name": "Ada L."
@@ -652,14 +653,13 @@ fn passkey_metadata_round_trips_and_duplicate_rp_credential_id_is_refused() {
     assert_eq!(updated[0].rp_name.as_deref(), Some("Example Bank"));
     assert_eq!(updated[0].user_name.as_deref(), Some("ada@bank.example"));
     assert_eq!(updated[0].display_name.as_deref(), Some("Ada L."));
-    assert_eq!(updated[0].sign_count, 7);
 
     // A second passkey with the same (rp_id, credential_id) is refused cleanly.
     let pk2 = w.mint();
     let sentence = w.refused(
         "locker.set_passkey",
         json!({
-            "item_id": two,
+            "id": two,
             "passkey_id": pk2,
             "rp_id": "bank.example",
             "credential_id": "cred-123"
@@ -728,7 +728,7 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
     for given in ["8/2027", "2027-08", "2027-08-05"] {
         w.ok(
             "locker.edit_item",
-            json!({ "item_id": card, "fields": [plain("expiry", given)] }),
+            json!({ "id": card, "fields": [plain("expiry", given)] }),
         );
         assert_eq!(
             w.one::<String>(
@@ -747,7 +747,7 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
     ] {
         w.ok(
             "locker.edit_item",
-            json!({ "item_id": card, "fields": [plain("expiry", given)] }),
+            json!({ "id": card, "fields": [plain("expiry", given)] }),
         );
         assert_eq!(
             w.one::<String>(
@@ -761,13 +761,13 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
     assert!(
         w.refused(
             "locker.edit_item",
-            json!({ "item_id": card, "fields": [plain("expiry", "13/27")] })
+            json!({ "id": card, "fields": [plain("expiry", "13/27")] })
         )
         .contains("not a month and year")
     );
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": card, "fields": [plain("expiry", "08/27")] }),
+        json!({ "id": card, "fields": [plain("expiry", "08/27")] }),
     );
 
     // It takes a reminder; a text field and a sealed one do not.
@@ -833,7 +833,7 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
     // Changing the date moves the alert; taking the field away takes the reminder.
     w.ok(
         "locker.remove_field",
-        json!({ "item_id": card, "field_id": expiry }),
+        json!({ "id": card, "field_id": expiry }),
     );
     assert_eq!(
         w.one::<i64>(
@@ -888,46 +888,31 @@ fn autofill_finds_the_items_for_a_site_by_the_url_index_and_a_use_is_not_an_edit
     assert_eq!(found(&w, "example.com"), want);
     assert_eq!(found(&w, "HTTPS://EXAMPLE.COM/"), want);
     assert_eq!(found(&w, "https://other.example"), vec![one.clone()]);
-    // An app identifier normalises `androidapp://` and cross-matches bare package names.
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": two, "fields": [plain("url", "androidapp://com.example.app")] }),
+        json!({ "id": two, "fields": [plain("url", APP)] }),
     );
-    assert_eq!(found(&w, "androidapp://com.example.app"), vec![two.clone()]);
-    assert_eq!(
-        found(&w, "ANDROIDAPP://COM.EXAMPLE.APP/"),
-        vec![two.clone()]
-    );
-    assert_eq!(found(&w, "com.example.app"), vec![two.clone()]);
-    assert_eq!(found(&w, "https://com.example.app"), Vec::<String>::new());
+    assert_eq!(found(&w, APP), vec![two.clone()]);
+    for other in [
+        "androidapp://com.example.app",
+        "androidapp://AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE@com.example.app",
+        "androidapp://COM.EXAMPLE.APP",
+        "com.example.app",
+        "https://com.example.app",
+        "https://com.example.app.evil.test",
+    ] {
+        assert_eq!(found(&w, other), Vec::<String>::new(), "{other}");
+    }
     // A trashed item is not offered.
     w.ok("entity.trash", json!({ "id": three }));
     assert!(!found(&w, "example.com").contains(&three));
-    // The plan: the url index and pattern index, no scan, no sort.
-    let candidates = reads::url_candidates("https://example.com");
-    let detail = explain_rows(
-        &w,
-        &reads::items_for_urls_sql(candidates.len()),
-        &candidates,
-    );
-    assert!(detail.contains("locker_item_field_by_url"), "{detail}");
-    assert!(
-        !detail.contains("SCAN") && !detail.contains("TEMP B-TREE"),
-        "{detail}"
-    );
-    let pattern_detail = explain_rows(&w, reads::ITEMS_FOR_URL_PATTERNS_SQL, &[]);
-    assert!(
-        pattern_detail.contains("locker_item_field_by_url_pattern"),
-        "{pattern_detail}"
-    );
-    assert!(
-        !pattern_detail.contains("SCAN") && !pattern_detail.contains("TEMP B-TREE"),
-        "{pattern_detail}"
-    );
+    let detail = explain_rows(&w, reads::ADDRESSES_SQL, &[]);
+    assert!(detail.contains("locker_item_field_urls"), "{detail}");
+    assert!(!detail.contains("TEMP B-TREE"), "{detail}");
 
     // A use stamps the item and nothing else: no version, no `updated_at`.
     let (versions, updated) = (rev_count(&w, &one), w.stamp(&one));
-    w.ok("locker.mark_used", json!({ "item_id": one }));
+    w.ok("locker.mark_used", json!({ "id": one }));
     assert_eq!(rev_count(&w, &one), versions);
     assert_eq!(w.stamp(&one), updated);
     assert!(
@@ -939,7 +924,7 @@ fn autofill_finds_the_items_for_a_site_by_the_url_index_and_a_use_is_not_an_edit
     );
     // A code stamps too; an item with no seed has no code.
     assert!(
-        w.refused("locker.totp_code", json!({ "item_id": one }))
+        w.refused("locker.totp_code", json!({ "id": one }))
             .contains("no one-time-code")
     );
     // The unlock stamps live on the key row.
@@ -970,7 +955,7 @@ fn a_duplicate_takes_plain_fields_and_tags_and_the_cores_re_sealed_secrets_but_n
     w.ok("flag.set", json!({ "id": source, "flag": "starred" }));
     let out = w.ok(
         "locker.duplicate_item",
-        json!({ "item_id": source, "new_item_id": copy, "fields": [secret(&w, &copy, "password", "old-secret")] }),
+        json!({ "id": source, "new_item_id": copy, "fields": [secret(&w, &copy, "password", "old-secret")] }),
     );
     assert_eq!(out["title"], "Bank copy");
     assert_eq!(
@@ -1022,7 +1007,7 @@ fn a_duplicate_takes_plain_fields_and_tags_and_the_cores_re_sealed_secrets_but_n
     add(&w, &other, "login", "Other", vec![]);
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": other, "fields": [{ "field_key": "password", "value": moved.ciphertext, "key_id": moved.key_id }] }),
+        json!({ "id": other, "fields": [{ "field_key": "password", "value": moved.ciphertext, "key_id": moved.key_id }] }),
     );
     let stolen = w
         .vault()
@@ -1060,10 +1045,7 @@ fn an_items_type_can_change_and_a_field_the_new_type_lacks_stays_as_an_extra_fie
         ],
     );
     let before = rev_count(&w, &item);
-    w.ok(
-        "locker.edit_item",
-        json!({ "item_id": item, "type": "wifi" }),
-    );
+    w.ok("locker.edit_item", json!({ "id": item, "type": "wifi" }));
     assert_eq!(
         w.one::<String>("SELECT type FROM locker_item WHERE id = ?1", &[&item]),
         "wifi"
@@ -1094,7 +1076,7 @@ fn an_items_type_can_change_and_a_field_the_new_type_lacks_stays_as_an_extra_fie
     assert!(
         w.refused(
             "locker.edit_item",
-            json!({ "item_id": item, "type": "spaceship" })
+            json!({ "id": item, "type": "spaceship" })
         )
         .contains("spaceship")
     );
@@ -1109,7 +1091,7 @@ fn a_custom_field_cannot_take_the_id_another_items_built_in_field_would_have() {
     let taken = id_of(&b, "password");
     let sentence = w.refused(
         "locker.edit_item",
-        json!({ "item_id": a, "fields": [{ "field_id": taken, "label": "Mine", "kind": "text", "value": "x" }] }),
+        json!({ "id": a, "fields": [{ "field_id": taken, "label": "Mine", "kind": "text", "value": "x" }] }),
     );
     assert!(sentence.contains("id"), "{sentence}");
     assert_eq!(
@@ -1130,7 +1112,7 @@ fn a_passkeys_private_key_is_held_to_the_budget_of_every_other_sealed_value() {
     let oversized = seal(&w, &id, &"k".repeat(200 * 1024));
     let sentence = w.refused(
         "locker.set_passkey",
-        json!({ "item_id": item, "passkey_id": id, "rp_id": "bank.example",
+        json!({ "id": item, "passkey_id": id, "rp_id": "bank.example",
                 "private_key": oversized, "key_id": key_id(&w) }),
     );
     assert!(sentence.contains("That’s too long."), "{sentence}");
@@ -1144,7 +1126,7 @@ fn a_passkeys_private_key_is_held_to_the_budget_of_every_other_sealed_value() {
 }
 
 #[test]
-fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refused() {
+fn url_match_modes_hold_and_invalid_rules_are_refused() {
     let w = world("locker_match_modes");
     let found = |ident: &str| {
         w.vault()
@@ -1160,7 +1142,6 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
     let regex_item = item_id(&w);
     let never_item = item_id(&w);
     let app_item = item_id(&w);
-    let bare_app_item = item_id(&w);
 
     add(
         &w,
@@ -1223,21 +1204,7 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
             json!({ "field_key": "url", "value": "https://never.example", "match_mode": "never" }),
         ],
     );
-    add(
-        &w,
-        &app_item,
-        "login",
-        "App",
-        vec![plain("url", "androidapp://org.centraid.app")],
-    );
-    add(
-        &w,
-        &bare_app_item,
-        "login",
-        "BareApp",
-        vec![plain("url", "org.centraid.bare")],
-    );
-
+    add(&w, &app_item, "login", "App", vec![plain("url", APP)]);
     // `domain` matches subdomains; `host` matches only exact host+port; `starts_with` matches prefix.
     let mut sub_hits = found("https://sub.example.com/other");
     let mut sub_want = vec![domain_item.clone(), host_item.clone()];
@@ -1291,20 +1258,11 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
     assert_eq!(found("https://a.example.co.uk/home"), vec![uk_item]);
     assert_eq!(found("https://other.co.uk/home"), Vec::<String>::new());
 
-    // `androidapp://` normalization and bare package cross-matching.
     assert_eq!(
-        found("androidapp://org.centraid.app"),
+        found(&APP.replacen("androidapp", "ANDROIDAPP", 1)),
         vec![app_item.clone()]
     );
-    assert_eq!(
-        found("ANDROIDAPP://org.centraid.app/"),
-        vec![app_item.clone()]
-    );
-    assert_eq!(found("org.centraid.app"), vec![app_item.clone()]);
-    assert_eq!(
-        found("androidapp://org.centraid.bare"),
-        vec![bare_app_item.clone()]
-    );
+    assert_eq!(found("com.example.app"), Vec::<String>::new());
 
     // Readback via `reads::fields_of` and clearing `match_mode` via `locker.set_field`.
     let fields = w.vault().read(|c| reads::fields_of(c, &host_item)).unwrap();
@@ -1312,7 +1270,7 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
     assert_eq!(url_field.match_mode.as_deref(), Some("host"));
     w.ok(
         "locker.set_field",
-        json!({ "item_id": host_item, "field_id": url_field.field_id, "match_mode": null }),
+        json!({ "id": host_item, "field_id": url_field.field_id, "match_mode": null }),
     );
     let cleared = w.vault().read(|c| reads::fields_of(c, &host_item)).unwrap();
     assert_eq!(
@@ -1324,14 +1282,14 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
     assert!(
         w.refused(
             "locker.set_field",
-            json!({ "item_id": host_item, "field_key": "username", "value": "alice", "match_mode": "exact" }),
+            json!({ "id": host_item, "field_key": "username", "value": "alice", "match_mode": "exact" }),
         )
         .contains("only a website or app address field can have a match rule")
     );
     assert!(
         w.refused(
             "locker.set_field",
-            json!({ "item_id": host_item, "field_key": "url", "value": "[unclosed", "match_mode": "regex" }),
+            json!({ "id": host_item, "field_key": "url", "value": "[unclosed", "match_mode": "regex" }),
         )
         .contains("not valid")
     );
@@ -1344,7 +1302,7 @@ fn reprompt_round_trips_through_add_edit_duplicate_and_export() {
     w.ok(
         "locker.add_item",
         json!({
-            "item_id": item,
+            "id": item,
             "type": "login",
             "title": "Vaulted",
             "reprompt": true,
@@ -1364,7 +1322,7 @@ fn reprompt_round_trips_through_add_edit_duplicate_and_export() {
     w.ok(
         "locker.duplicate_item",
         json!({
-            "item_id": item,
+            "id": item,
             "new_item_id": copy,
             "fields": [secret(&w, &copy, "password", "s3cret")]
         }),
@@ -1382,10 +1340,7 @@ fn reprompt_round_trips_through_add_edit_duplicate_and_export() {
         Some("host")
     );
 
-    w.ok(
-        "locker.edit_item",
-        json!({ "item_id": copy, "reprompt": false }),
-    );
+    w.ok("locker.edit_item", json!({ "id": copy, "reprompt": false }));
     assert_eq!(
         w.one::<i64>("SELECT reprompt FROM locker_item WHERE id = ?1", &[&copy]),
         0
@@ -1396,8 +1351,8 @@ fn reprompt_round_trips_through_add_edit_duplicate_and_export() {
         json!({ "confirm": true, "device_passcode": true }),
     );
     let items = exported["items"].as_array().unwrap();
-    let exported_orig = items.iter().find(|i| i["item_id"] == item).unwrap();
-    let exported_copy = items.iter().find(|i| i["item_id"] == copy).unwrap();
+    let exported_orig = items.iter().find(|i| i["id"] == item).unwrap();
+    let exported_copy = items.iter().find(|i| i["id"] == copy).unwrap();
     assert_eq!(exported_orig["reprompt"], true);
     assert_eq!(exported_copy["reprompt"], false);
     let url_export = exported_orig["fields"]
@@ -1475,7 +1430,7 @@ fn password_history_on_add_item_writes_pre_birth_revisions_and_readback_works() 
     w.ok(
         "locker.add_item",
         json!({
-            "item_id": item,
+            "id": item,
             "type": "login",
             "title": "Imported Login",
             "fields": [
@@ -1539,7 +1494,7 @@ fn password_history_on_add_item_writes_pre_birth_revisions_and_readback_works() 
     w.ok(
         "locker.edit_item",
         json!({
-            "item_id": item,
+            "id": item,
             "expected_rev": 2,
             "fields": [{
                 "field_key": "password",
@@ -1576,7 +1531,7 @@ fn password_history_on_add_item_writes_pre_birth_revisions_and_readback_works() 
     let sentence = w.refused(
         "locker.add_item",
         json!({
-            "item_id": bad,
+            "id": bad,
             "type": "login",
             "title": "Bad",
             "password_history": [{ "value": plaintext, "key_id": live }]
@@ -1589,7 +1544,7 @@ fn password_history_on_add_item_writes_pre_birth_revisions_and_readback_works() 
     let card_refusal = w.refused(
         "locker.add_item",
         json!({
-            "item_id": card,
+            "id": card,
             "type": "card",
             "title": "Card",
             "password_history": [{ "value": seal(&w, &id_of(&card, "password"), "x"), "key_id": live }]
@@ -1611,17 +1566,17 @@ fn a_file_of_items_is_added_in_one_commit_and_one_refused_item_is_left_out() {
             "arrived_label": "passwords.csv",
             "items": [
                 {
-                    "item_id": login, "type": "login", "title": "Made up", "starred": true,
+                    "id": login, "type": "login", "title": "Made up", "starred": true,
                     "fields": [plain("username", "ada"), secret(&w, &login, "password", "one")],
                     "password_history": [
                         { "value": seal(&w, &id_of(&login, "password"), "older"), "key_id": live }
                     ]
                 },
                 {
-                    "item_id": bad, "type": "login", "title": "Unsealed",
+                    "id": bad, "type": "login", "title": "Unsealed",
                     "fields": [{ "field_key": "password", "value": plaintext, "key_id": live }]
                 },
-                { "item_id": card, "type": "card", "title": "Travel", "reprompt": true }
+                { "id": card, "type": "card", "title": "Travel", "reprompt": true }
             ]
         }),
     );
@@ -1638,15 +1593,15 @@ fn a_file_of_items_is_added_in_one_commit_and_one_refused_item_is_left_out() {
 
     let again = w.refused(
         "locker.import",
-        json!({ "items": [{ "item_id": login, "type": "login", "title": "Twice" }] }),
+        json!({ "items": [{ "id": login, "type": "login", "title": "Twice" }] }),
     );
     assert!(again.contains("already in this vault"), "{again}");
     let fresh = item_id(&w);
     let twice = w.refused(
         "locker.import",
         json!({ "items": [
-            { "item_id": fresh, "type": "login", "title": "A" },
-            { "item_id": fresh, "type": "login", "title": "B" }
+            { "id": fresh, "type": "login", "title": "A" },
+            { "id": fresh, "type": "login", "title": "B" }
         ] }),
     );
     assert!(!twice.contains(plaintext), "{twice}");

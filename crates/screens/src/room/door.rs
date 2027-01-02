@@ -31,7 +31,7 @@ impl Refused {
         Self(error.sentence())
     }
 
-    fn no_locker() -> Self {
+    pub(super) fn no_locker() -> Self {
         Self(crate::strings::locker::open_failed(
             crate::strings::Locale::En,
         ))
@@ -108,7 +108,62 @@ pub trait Door {
         false
     }
 
+    fn wallpaper_colors(&self) -> bool {
+        false
+    }
+
+    fn can_pin_widget(&self) -> bool {
+        false
+    }
+
     fn has_camera(&self) -> bool {
+        true
+    }
+
+    /// Whether a page stays open while the phone's own picker is up.
+    fn picks_in_app(&self) -> bool {
+        true
+    }
+
+    /// Whether the phone's PDF renderer can say where words stand on a page.
+    fn finds_in_pdf(&self) -> bool {
+        true
+    }
+
+    /// The pages and form fields of a live PDF, as the vault can edit it.
+    ///
+    /// # Errors
+    /// Why it cannot be changed: locked, signed, damaged, too large, or not on this phone.
+    fn pdf_form(&self, _id: &str) -> Result<centraid_vault::pdf::Form, Refused> {
+        Err(Refused("PDF forms are unavailable.".to_owned()))
+    }
+
+    /// A copy of the PDF `hash` with its marks painted in, for a phone that draws only the page.
+    fn painted_pdf(&self, _hash: &str) -> Option<String> {
+        None
+    }
+
+    /// The member's kept signature.
+    ///
+    /// # Errors
+    /// The core's sentence when it cannot be opened.
+    fn pdf_signature(&self) -> Result<centraid_vault::pdf::SavedSignature, Refused> {
+        Err(Refused("Saved signatures are unavailable.".to_owned()))
+    }
+
+    /// The drawing sealed for the vault, which keeps nothing else of it.
+    ///
+    /// # Errors
+    /// The core's sentence for a drawing it cannot keep.
+    fn seal_pdf_signature(
+        &self,
+        _drawing: &centraid_vault::pdf::Drawing,
+    ) -> Result<String, Refused> {
+        Err(Refused("Saved signatures are unavailable.".to_owned()))
+    }
+
+    /// Whether an app on the phone opens links of `scheme` (`tel`, `sms`, `mailto`).
+    fn can_open(&self, _scheme: &str) -> bool {
         true
     }
 
@@ -128,6 +183,14 @@ pub trait Door {
             self.act(act)?;
         }
         Ok(false)
+    }
+
+    /// Apply additional actions to distinct items, keeping the current change and
+    /// its Undo intact if the follow-up is refused.
+    fn extend_undo(&self, _acts: &[Act]) -> Result<bool, Refused> {
+        Err(Refused(crate::strings::room::act_refused(
+            crate::strings::Locale::En,
+        )))
     }
 
     /// Apply a settled Assist step's guarded revision receipt as one vault transaction.
@@ -176,6 +239,18 @@ pub trait Door {
         let _ = path;
     }
 
+    /// Which of these items have an alert to snooze: one still to come, or one that just rang.
+    fn alerting(&self, ids: &[String]) -> Result<Vec<String>, Refused> {
+        let _ = ids;
+        Ok(Vec::new())
+    }
+
+    /// Who rings for this open reminder at its place.
+    fn place_turn(&self, task_id: &str) -> centraid_vault::alerts::places::Turn {
+        let _ = task_id;
+        centraid_vault::alerts::places::Turn::Ours
+    }
+
     fn locker_unlocked(&self) -> bool {
         false
     }
@@ -183,6 +258,9 @@ pub trait Door {
     /// session; refused while Locker is locked.
     fn locker_shared_password_items(&self) -> Result<Vec<String>, Refused> {
         Err(Refused::no_locker())
+    }
+    fn locker_fill(&self) -> Option<centraid_core::locker_fill::Desk> {
+        None
     }
     fn locker_unlock(&self) -> Result<(u32, Option<String>), Refused> {
         Err(Refused::no_locker())
@@ -209,6 +287,42 @@ pub trait Door {
     }
     /// Add what waits, in one commit with one Undo.
     fn locker_import_add(&self) -> Result<Done, Refused> {
+        Err(Refused::no_locker())
+    }
+    /// Seal the copy at `path`, deleted at once, for the item: the input of `locker.set_field`.
+    fn locker_file_sealed(
+        &self,
+        item_id: &str,
+        path: &std::path::Path,
+        name: &str,
+        media_type: &str,
+    ) -> Result<serde_json::Value, Refused> {
+        let _ = (item_id, path, name, media_type);
+        Err(Refused::no_locker())
+    }
+    fn locker_file_note(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<centraid_core::locker_files::FileNote, Refused> {
+        let _ = (item_id, field_id);
+        Err(Refused::no_locker())
+    }
+    fn locker_file_renamed(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        name: &str,
+    ) -> Result<serde_json::Value, Refused> {
+        let _ = (item_id, field_id, name);
+        Err(Refused::no_locker())
+    }
+    fn locker_file_opened(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<centraid_core::locker_files::OpenedFile, Refused> {
+        let _ = (item_id, field_id);
         Err(Refused::no_locker())
     }
     fn locker_reveal_field(
@@ -508,6 +622,15 @@ pub trait Door {
     fn download_progress(&self, file_name: &str) -> Option<wire::RoomDownloadProgress> {
         let _ = file_name;
         None
+    }
+
+    fn set_creation_place(
+        &self,
+        _owner: &str,
+        _id: &str,
+        _place: Option<centraid_vault::creation_place::CreationPlace>,
+    ) -> Result<bool, Refused> {
+        Ok(false)
     }
 
     /// What a draft is kept under for the vault in front.

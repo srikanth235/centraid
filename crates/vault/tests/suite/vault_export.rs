@@ -117,24 +117,21 @@ fn has_bytes(haystack: &[u8], needle: &[u8]) -> bool {
 fn seeded() -> (World, Vec<u8>, Vec<u8>) {
     let w = World::new();
     let book = w.id(
-        "container.create",
+        "container.add",
         json!({ "kind": "notebook", "title": "Ideas" }),
     );
     w.ok(
-        "note.create",
-        json!({ "title": "Boat", "body": "Plans for a boat #sea", "notebook_id": book }),
+        "note.add",
+        json!({ "title": "Boat", "body": "Plans for a boat #sea", "parent_id": book }),
     );
+    w.ok("note.add", json!({ "title": "Loose", "body": "No book" }));
     w.ok(
-        "note.create",
-        json!({ "title": "Loose", "body": "No book" }),
-    );
-    w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Grateful", "body": "A quiet day by the sea.", "journal_on": "2026-03-04" }),
     );
     w.ok("person.add", json!({ "title": "Maya Rao" }));
     w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Review", "starts": "2026-03-03T10:00" }),
     );
     w.ok(
@@ -147,23 +144,23 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
     );
     w.ok(
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-03-01", "amount_minor": -450, "title": "Cafe" }),
+        json!({ "account_id": account, "posted_on": "2026-03-01", "amount": "4.50", "flow": "out", "title": "Cafe" }),
     );
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "day": "2026-03-01", "metric": "steps", "value": 7500 }),
     );
     w.ok(
-        "workout.log",
-        json!({ "type": "run", "starts": "2026-03-04", "moving_s": 1_800 }),
+        "workout.add",
+        json!({ "kind": "run", "starts": "2026-03-04", "moving_s": 1_800 }),
     );
     w.ok(
-        "reading.add",
+        "measurement.add",
         json!({ "metric": "weight_kg", "at": "2026-03-04T07:00:00Z", "value": 72.4 }),
     );
 
     let folder = w.id(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Taxes" }),
     );
     let pdf: Vec<u8> = (0..200_000_u32).map(|n| (n % 253) as u8).collect();
@@ -171,7 +168,7 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
     w.ok(
         "document.add",
         json!({ "title": "Receipt.pdf", "blob": hash, "media_type": "application/pdf",
-                "folder_id": folder }),
+                "parent_id": folder }),
     );
     let jpg: Vec<u8> = (0..70_000_u32).map(|n| (n % 241) as u8).collect();
     let hash = w.stage(&jpg);
@@ -241,6 +238,7 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
         names,
         vec![
             "Calendar/calendar.ics",
+            "Connections.json",
             "Docs/Taxes/Receipt.pdf",
             "Health/Daily totals.csv",
             "Health/Readings.csv",
@@ -258,7 +256,7 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
         ]
     );
     assert_eq!(
-        out["count"], 13,
+        out["count"], 14,
         "every file but the README and the left-out note"
     );
 
@@ -350,11 +348,81 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
     let ledger: Value = serde_json::from_slice(find(&entries, "Money/ledger.json")).expect("json");
     assert_eq!(ledger["schema"], "centraid.money.v1");
     assert_eq!(ledger["accounts"].as_array().map(Vec::len), Some(1));
-    assert_eq!(ledger["transactions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(ledger["txns"].as_array().map(Vec::len), Some(1));
     assert_eq!(
         String::from_utf8_lossy(find(&entries, "Left out.txt")),
         "These originals could not be included in this archive.\n\nPhotos/2025/2025-07-02 100000.jpg (not on this phone)\n"
     );
+}
+
+#[test]
+fn health_csv_is_personal_and_the_archive_separates_each_person_even_with_equal_names() {
+    let w = World::new();
+    let record = |person: Option<&str>, steps: i64, weight: i64| {
+        for mut input in [
+            json!({"day":"2026-03-04","metric":"steps","value":steps}),
+            json!({"at":"2026-03-04T07:00:00Z","metric":"weight_kg","value":weight}),
+        ] {
+            if let Some(id) = person {
+                input["person_id"] = json!(id);
+            }
+            w.ok("measurement.add", input);
+        }
+    };
+    record(None, 1550, 60);
+    let first = w.id("person.add", json!({"title":"Sam"}));
+    let second = w.id("person.add", json!({"title":"Sam"}));
+    record(Some(&first), 777, 70);
+    record(Some(&second), 888, 80);
+    let daily = json!({"what":"measurements"});
+    let readings = json!({"what":"readings"});
+    let mine = || {
+        let totals = w.content("health.export_csv", daily.clone());
+        let weights = w.content("health.export_csv", readings.clone());
+        assert_eq!(
+            totals,
+            w.content(
+                "health.export_csv",
+                json!({"what":"measurements","metric":"steps"})
+            )
+        );
+        assert_eq!(
+            weights,
+            w.content(
+                "health.export_csv",
+                json!({"what":"readings","metric":"weight_kg"})
+            )
+        );
+        assert_eq!(
+            totals,
+            b"Date,Metric,Value,Unit\r\n2026-03-04,Steps,1550,count\r\n"
+        );
+        let text = std::str::from_utf8(&weights).expect("weight csv");
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.contains(",60,,kg,"));
+        (totals, weights)
+    };
+    let (totals, weights) = mine();
+    let (_, files) = w.all();
+    assert_eq!(find(&files, "Health/Daily totals.csv"), totals);
+    assert_eq!(find(&files, "Health/Readings.csv"), weights);
+    for (id, steps, weight) in [(&first, 777, 70), (&second, 888, 80)] {
+        let dir = format!("Health/People/Sam ({id})");
+        for (file, needle) in [
+            ("Daily totals", format!(",{steps},count")),
+            ("Readings", format!(",{weight},,kg,")),
+        ] {
+            let text =
+                std::str::from_utf8(find(&files, &format!("{dir}/{file}.csv"))).expect("csv");
+            assert_eq!(text.lines().count(), 2);
+            assert!(text.contains(&needle), "{text}");
+        }
+    }
+    w.ok("entity.trash", json!({"id":first}));
+    let (_, live) = w.all();
+    assert!(!live.iter().any(|(name, _)| name.contains(&first)));
+    assert!(live.iter().any(|(name, _)| name.contains(&second)));
+    assert_eq!(mine(), (totals, weights));
 }
 
 #[test]
@@ -444,7 +512,7 @@ fn an_empty_vault_still_makes_an_archive_and_a_second_export_replaces_the_first(
 impl World {
     fn note_with_asset(&self, title: &str, name: &str, bytes: &[u8]) -> (String, String) {
         let id = self.id(
-            "note.create",
+            "note.add",
             json!({ "title": title, "body": "see the picture" }),
         );
         let hash = self.stage(bytes);
@@ -521,27 +589,27 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         json!({ "title": "Savings", "type": "savings", "currency": "USD" }),
     );
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": &acct1, "day": "2026-03-01", "balance_minor": 100_000 }),
+        "checkpoint.add",
+        json!({ "account_id": &acct1, "day": "2026-03-01", "balance": "1000.00"}),
     );
     w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food.groceries", "amount_minor": 50_000, "carry": true }),
+        json!({ "month": "2026-03", "category_id": "category:food.groceries", "amount": "500.00", "carry": true }),
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "market", "category_id": "category:food.groceries" }),
+        json!({ "match_mode": "contains", "match_text": "market", "category_id": "category:food.groceries" }),
     );
     w.ok(
         "txn.add",
         json!({
             "account_id": &acct1,
             "posted_on": "2026-03-02",
-            "amount_minor": -2500,
+            "amount": "25.00", "flow": "out",
             "title": "Green Market",
             "splits": [
-                { "category_id": "category:food.groceries", "amount_minor": -2000 },
-                { "category_id": "category:food", "amount_minor": -500 }
+                { "category_id": "category:food.groceries", "amount": "20.00", "flow": "out"},
+                { "category_id": "category:food", "amount": "5.00", "flow": "out"}
             ]
         }),
     );
@@ -550,7 +618,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         json!({
             "account_id": &acct1,
             "posted_on": "2026-03-03",
-            "amount_minor": -10_000,
+            "amount": "100.00", "flow": "out",
             "title": "Transfer out"
         }),
     );
@@ -559,7 +627,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         json!({
             "account_id": &acct2,
             "posted_on": "2026-03-03",
-            "amount_minor": 10_000,
+            "amount": "100.00", "flow": "in",
             "title": "Transfer in"
         }),
     );
@@ -623,7 +691,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
 
     // Events: conference_url + lat/lon on event and on an occurrence override.
     let series_id = w.id(
-        "event.propose",
+        "event.add",
         json!({
             "title": "Optics Sync",
             "starts": "2026-04-06T09:00",
@@ -672,7 +740,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
     assert_eq!(ledger["rules"].as_array().map(Vec::len), Some(1));
     assert_eq!(ledger["transfers"].as_array().map(Vec::len), Some(1));
     assert!(
-        ledger["transactions"]
+        ledger["txns"]
             .as_array()
             .unwrap()
             .iter()
@@ -751,4 +819,452 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         ),
         "{rem}"
     );
+}
+
+#[test]
+fn a_note_whose_file_name_was_taken_keeps_its_title_on_reimport() {
+    use centraid_vault::commands::note_portable::{SourceFile, parse};
+    let w = World::new();
+    w.id("note.add", json!({"title":"Today","body":"first"}));
+    w.id("note.add", json!({"title":"Today","body":"second"}));
+    let (_, entries) = w.all();
+    let second = parse(&SourceFile {
+        path: "Today 2.md".to_owned(),
+        text: String::from_utf8(find(&entries, "Notes/Today 2.md").to_vec()).expect("text"),
+        blob: None,
+        media_type: None,
+    })
+    .expect("parsed");
+    assert_eq!(second.title, "Today");
+    assert_eq!(second.body, "second");
+}
+
+#[test]
+fn damaged_originals_are_left_out_of_every_archive() {
+    let w = World::new();
+    let original = vec![b'x'; 170_000];
+    let (_, hash) = w.note_with_asset("Boat", "picture.png", &original);
+    w.ok(
+        "document.add",
+        json!({"title":"Copy.png","blob":hash,"media_type":"image/png"}),
+    );
+    w.ok("photo.add", json!({"blob":hash,"media_type":"image/png","taken_at":"2026-06-01T12:00:00.000Z","offset_min":0}));
+    let path = w
+        .scratch
+        .vault
+        .blobs()
+        .expect("store")
+        .path_of(&hash)
+        .expect("ok")
+        .expect("path");
+    std::fs::write(path, vec![b'y'; original.len()]).expect("damaged file");
+    for (command, expected) in [
+        ("vault.export_all", 3),
+        ("document.export_zip", 1),
+        ("photo.export_zip", 1),
+    ] {
+        let out = w.ok(command, json!({}));
+        assert_eq!(out["missing"], expected, "{command}");
+        let bytes = std::fs::read(out["path"].as_str().expect("path")).expect("zip");
+        let entries = stored_entries(&bytes).expect("valid zip");
+        assert!(has_bytes(find(&entries, "Left out.txt"), b".png"));
+        assert!(!has_bytes(&bytes, &[b'y'; 128]));
+    }
+}
+
+#[test]
+fn a_manual_connection_survives_export_but_never_exports_locker_or_trash() {
+    let w = World::new();
+    let note = w.id("note.add", json!({"title":"Map","body":"Local"}));
+    let other = w.id("note.add", json!({"title":"Map","body":"Elsewhere"}));
+    let person = w.id("person.add", json!({"title":"Maya"}));
+    let gone = w.id("person.add", json!({"title":"Former"}));
+    let locked = locker::item_id(w.world());
+    locker::add(
+        w.world(),
+        &locked,
+        "login",
+        "Private",
+        vec![locker::plain("username", "Secret")],
+    );
+    w.ok("link.add", json!({"a":&other,"b":&person}));
+    w.ok("link.add", json!({"a":&note,"b":&gone}));
+    w.ok("link.add", json!({"a":&locked,"b":&person}));
+    w.ok("entity.trash", json!({"id":&gone}));
+    let (_, entries) = w.all();
+    let connections = find(&entries, "Connections.json");
+    let map: Value = serde_json::from_slice(connections).expect("valid links");
+    let links = map["links"].as_array().expect("links");
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["relation"], "linked");
+    let mut ends = [
+        links[0]["from"].as_str().expect("from"),
+        links[0]["to"].as_str().expect("to"),
+    ];
+    ends.sort_unstable();
+    let mut expected = [other.as_str(), person.as_str()];
+    expected.sort_unstable();
+    assert_eq!(ends, expected);
+    assert_eq!(map["items"][&other]["file"], "Notes/Map 2.md");
+    assert_eq!(map["items"][&person]["title"], "Maya");
+    assert_eq!(map["items"].as_object().expect("items").len(), 2);
+    assert!(!has_bytes(connections, gone.as_bytes()));
+    assert!(!has_bytes(connections, locked.as_bytes()));
+    assert!(!has_bytes(connections, b"Private"));
+}
+
+#[test]
+fn equivalent_names_keep_both_documents_note_attachments_and_links() {
+    use centraid_vault::commands::note_portable::{SourceFile, parse};
+
+    let w = World::new();
+    let (first, _) = w.note_with_asset("Café", "photo.png", b"first picture");
+    let (second, _) = w.note_with_asset("Cafe\u{301}", "Café.png", b"second picture");
+    let another = w.stage(b"third picture");
+    w.ok(
+        "note.asset_add",
+        json!({"id":second, "blob":another, "name":"Cafe\u{301}.png", "media_type":"image/png"}),
+    );
+    w.ok("link.add", json!({"a":first,"b":second}));
+    for (name, data) in [("Café.txt", "original"), ("Cafe\u{301}.TXT", "decomposed")] {
+        let blob = w.stage(data.as_bytes());
+        w.ok(
+            "document.add",
+            json!({"title":name, "blob":blob, "media_type":"text/plain"}),
+        );
+    }
+
+    let (_, all) = w.all();
+    let links: Value = serde_json::from_slice(find(&all, "Connections.json")).expect("links");
+    assert_eq!(links["items"][&first]["file"], "Notes/Café.md");
+    assert_eq!(links["items"][&second]["file"], "Notes/Cafe\u{301} 2.md");
+    let standalone = stored_entries(&w.content("note.export", json!({}))).expect("notes");
+    for (entries, prefix) in [(&all, "Notes/"), (&standalone, "")] {
+        let path = format!("{prefix}Cafe\u{301} 2.md");
+        let note = parse(&SourceFile {
+            text: String::from_utf8(find(entries, &path).to_vec()).expect("Markdown"),
+            path,
+            blob: None,
+            media_type: None,
+        })
+        .expect("read back second note");
+        assert_eq!(note.title, "Cafe\u{301}");
+        assert_eq!(
+            find(entries, &format!("{prefix}Café.assets/photo.png")),
+            b"first picture"
+        );
+        assert_eq!(
+            find(entries, &format!("{prefix}Cafe\u{301} 2.assets/Café.png")),
+            b"second picture"
+        );
+        assert_eq!(
+            find(
+                entries,
+                &format!("{prefix}Cafe\u{301} 2.assets/2 Cafe\u{301}.png")
+            ),
+            b"third picture"
+        );
+    }
+    let docs = w.ok("document.export_zip", json!({}));
+    let standalone =
+        stored_entries(&std::fs::read(docs["path"].as_str().expect("path")).expect("read zip"))
+            .expect("Docs");
+    for (entries, prefix) in [(&all, "Docs/"), (&standalone, "")] {
+        assert_eq!(find(entries, &format!("{prefix}Café.txt")), b"original");
+        assert_eq!(
+            find(entries, &format!("{prefix}Cafe\u{301} 2.TXT")),
+            b"decomposed"
+        );
+    }
+}
+
+#[test]
+fn notebook_paths_cannot_replace_a_markdown_file_or_its_attachment_directory() {
+    for root_first in [true, false] {
+        let w = World::new();
+        let notebook = w.id(
+            "container.add",
+            json!({"kind":"notebook","title":"Roadmap.md"}),
+        );
+        let nested = || {
+            w.id(
+                "note.add",
+                json!({"title":"Week","body":"Weekend","parent_id":notebook}),
+            )
+        };
+        let root = || {
+            w.id(
+                "note.add",
+                json!({"title":"Roadmap","body":"Whole project"}),
+            )
+        };
+        let (first, second) = if root_first {
+            (root(), nested())
+        } else {
+            let second = nested();
+            (root(), second)
+        };
+        w.ok("link.add", json!({"a":first,"b":second}));
+        w.id(
+            "note.add",
+            json!({"title":"Friday","body":"Review","parent_id":notebook}),
+        );
+        let assets = w.id(
+            "container.add",
+            json!({"kind":"notebook","title":"Trip.assets"}),
+        );
+        w.id(
+            "note.add",
+            json!({"title":"Day","body":"Walk","parent_id":assets}),
+        );
+        w.note_with_asset("Trip", "view.png", b"the image");
+        let (file, folder) = if root_first {
+            ("Roadmap.md", "Roadmap.md folder")
+        } else {
+            ("Roadmap 2.md", "Roadmap.md")
+        };
+        let (_, all) = w.all();
+        let links: Value = serde_json::from_slice(find(&all, "Connections.json")).expect("links");
+        assert_eq!(links["items"][&first]["file"], format!("Notes/{file}"));
+        assert_eq!(
+            links["items"][&second]["file"],
+            format!("Notes/{folder}/Week.md")
+        );
+        let alone = stored_entries(&w.content("note.export", json!({}))).expect("notes");
+        for (entries, prefix) in [(&all, "Notes/"), (&alone, "")] {
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}{file}")),
+                b"Whole project"
+            ));
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}{folder}/Week.md")),
+                b"Weekend"
+            ));
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}{folder}/Friday.md")),
+                b"Review"
+            ));
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}Trip.assets/Day.md")),
+                b"Walk"
+            ));
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}Trip 2.md")),
+                b"see the picture"
+            ));
+            assert_eq!(
+                find(entries, &format!("{prefix}Trip 2.assets/view.png")),
+                b"the image"
+            );
+        }
+    }
+}
+
+#[test]
+fn document_directories_and_missing_files_report_have_separate_paths() {
+    let w = World::new();
+    let folder = |title: &str| w.id("container.add", json!({"kind":"folder","title":title}));
+    let first = folder("Café");
+    let second = folder("CAFE\u{301}");
+    let doc = |title: &str, folder: Option<&str>, data: &[u8]| {
+        let blob = w.stage(data);
+        w.id(
+            "document.add",
+            json!({"title":title,"parent_id":folder,"blob":blob,"media_type":"text/plain"}),
+        );
+        blob
+    };
+    doc("Caption.txt", Some(&first), b"first");
+    doc("Other.txt", Some(&second), b"second");
+    doc("More.txt", Some(&second), b"same folder");
+    doc("Left out.txt", None, b"user content");
+    let missing = doc("Lost.txt", None, b"gone");
+    w.scratch
+        .vault
+        .blobs()
+        .expect("store")
+        .remove(&missing)
+        .expect("remove");
+    let docs = w.ok("document.export_zip", json!({}));
+    let entries =
+        stored_entries(&std::fs::read(docs["path"].as_str().expect("path")).expect("read zip"))
+            .expect("Docs");
+    assert_eq!(find(&entries, "Café/Caption.txt"), b"first");
+    assert_eq!(find(&entries, "CAFE\u{301} folder/Other.txt"), b"second");
+    assert_eq!(
+        find(&entries, "CAFE\u{301} folder/More.txt"),
+        b"same folder"
+    );
+    assert_eq!(find(&entries, "Left out 2.txt"), b"user content");
+    assert!(has_bytes(find(&entries, "Left out.txt"), b"Lost.txt"));
+}
+
+#[test]
+fn files_held_by_each_allowed_owner_are_in_the_full_archive_only() {
+    let (w, pdf, _) = seeded();
+    let kinds = w.strings(
+        "SELECT home_kind FROM home_shape WHERE kind = 'document' AND home_kind <> 'folder'",
+        &[],
+    );
+    assert_eq!(kinds.len(), 6);
+    for kind in &kinds {
+        let owner: String = w.one(
+            "SELECT id FROM entity WHERE kind = ?1 AND deleted_at IS NULL ORDER BY n DESC LIMIT 1",
+            &[kind],
+        );
+        let blob = w.stage(format!("held by {kind}").as_bytes());
+        w.id(
+            "document.add",
+            json!({"title":"Cycle.m4a","blob":blob,"media_type":"audio/mp4","parent_id":owner}),
+        );
+    }
+    let writes = w.writes();
+    let (out, entries) = w.all();
+    assert_eq!(out["missing"], 1);
+    assert_eq!(find(&entries, "Docs/Taxes/Receipt.pdf"), pdf);
+    assert_eq!(
+        find(&entries, "Docs/Attachments/Person - Maya Rao/Cycle.m4a"),
+        b"held by person"
+    );
+    let standalone = w.ok("document.export_zip", json!({}));
+    let bytes = std::fs::read(standalone["path"].as_str().expect("path")).expect("Docs ZIP");
+    assert_eq!(standalone["count"], 1);
+    for kind in &kinds {
+        let payload = format!("held by {kind}");
+        let copies = entries
+            .iter()
+            .filter(|(path, contents)| {
+                path.starts_with("Docs/Attachments/")
+                    && path.ends_with("/Cycle.m4a")
+                    && contents == payload.as_bytes()
+            })
+            .count();
+        assert_eq!(copies, 1, "{kind}");
+        assert!(!has_bytes(&bytes, payload.as_bytes()));
+    }
+    assert_eq!(w.writes(), writes);
+}
+
+#[test]
+fn duplicate_owner_titles_keep_separate_originals_and_only_live_owners_are_exported() {
+    let w = World::new();
+    let owner = |title: &str| w.id("person.add", json!({"title":title}));
+    let capture = |home: &str, contents: &[u8]| {
+        let blob = w.stage(contents);
+        w.id(
+            "document.add",
+            json!({"title":"Cycle.m4a","blob":blob,"media_type":"audio/mp4","parent_id":home}),
+        );
+        blob
+    };
+    let first = owner("Aurora/Blue");
+    let second = owner("Aurora:Blue");
+    let gone = owner("Private owner");
+    capture(&first, b"first");
+    capture(&second, b"second");
+    capture(&gone, b"private original");
+    let missing = capture(&first, b"gone");
+    w.ok("entity.trash", json!({"id":gone}));
+    w.scratch
+        .vault
+        .blobs()
+        .expect("store")
+        .remove(&missing)
+        .expect("remove");
+    let (out, entries) = w.all();
+    assert_eq!(
+        find(&entries, "Docs/Attachments/Person - Aurora-Blue/Cycle.m4a"),
+        b"first"
+    );
+    assert_eq!(
+        find(
+            &entries,
+            "Docs/Attachments/Person - Aurora-Blue folder/Cycle.m4a"
+        ),
+        b"second"
+    );
+    assert_eq!(
+        out["left_out"],
+        json!([{"name":"Docs/Attachments/Person - Aurora-Blue/Cycle 2.m4a","why":"not on this phone"}])
+    );
+    let zip = std::fs::read(out["path"].as_str().expect("path")).expect("full ZIP");
+    assert!(!has_bytes(&zip, b"Private owner"));
+    assert!(!has_bytes(&zip, b"private original"));
+}
+
+#[test]
+fn widget_recipes_have_history_and_export_only_the_live_choices() {
+    let w = World::new();
+    let recipe = json!({"size":"small","layout":"single","look":"own","parts":[{"source":"water","button":true}]});
+    let id = w.id("widget.add", json!({"title":"My water","recipe":recipe}));
+    let version = || w.one::<i64>("SELECT edit_version FROM entity WHERE id=?1", &[&id]);
+    let saved = version();
+    let mut changed = recipe.clone();
+    changed["look"] = json!("quiet");
+    w.ok(
+        "widget.edit",
+        json!({"id":id,"expected_rev":saved,"title":"Renamed","recipe":changed}),
+    );
+    w.refused(
+        "widget.edit",
+        json!({"id":id,"expected_rev":saved,"title":"Stale","recipe":recipe}),
+    );
+    let archive =
+        || serde_json::from_slice::<Value>(find(&w.all().1, "Widgets.jsonl")).expect("a recipe");
+    assert_eq!(archive()["recipe"]["look"], "quiet");
+    w.ok("history.undo", json!({"id":id,"seq":version()}));
+    let exported = archive();
+    assert_eq!(exported["title"], "My water");
+    assert_eq!(exported["recipe"]["look"], "own");
+    assert_eq!(exported["recipe"]["parts"][0]["button"], true);
+    assert!(exported.get("placement").is_none());
+    w.ok("entity.trash", json!({"id":id}));
+    assert!(w.all().1.iter().all(|(name, _)| name != "Widgets.jsonl"));
+    w.ok("entity.restore", json!({"id":id}));
+    assert_eq!(archive(), exported);
+}
+
+#[test]
+fn widget_recipes_refuse_fake_sources_code_dead_items_and_undrawable_parts() {
+    let w = World::new();
+    let note = w.note("An ordinary note");
+    let attempt = |size: &str, look: &str, part: Value| json!({"title":"Example","recipe":{"layout":"single","size":size,"look":look,"parts":[part]}});
+    for (size, look, part) in [
+        ("small", "own", json!({"source":"locker_item"})),
+        ("small", "own", json!({"source":"cycle_day"})),
+        ("small", "own", json!({"source":"payments"})),
+        ("large", "own", json!({"source":"note","item_id":note})),
+        ("medium", "own", json!({"source":"water"})),
+        ("small", "photo", json!({"source":"note","item_id":note})),
+        ("small", "#ff0000", json!({"source":"note","item_id":note})),
+        ("small", "own", json!({"source":"goal","item_id":note})),
+        ("small", "own", json!({"source":"event","item_id":note})),
+        (
+            "small",
+            "own",
+            json!({"source":"note","item_id":note,"button":true}),
+        ),
+        (
+            "small",
+            "own",
+            json!({"source":"note","item_id":note,"off":true}),
+        ),
+        (
+            "small",
+            "own",
+            json!({"source":"note","item_id":note,"script":"anything"}),
+        ),
+        (
+            "small",
+            "own",
+            json!({"source":"note","item_id":note,"countdown":{"dots":true,"date":true}}),
+        ),
+    ] {
+        w.refused("widget.add", attempt(size, look, part));
+    }
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM widget", &[]), 0);
+    let valid = attempt("medium", "blue", json!({"source":"note","item_id":note}));
+    w.ok("widget.add", valid.clone());
+    w.ok("entity.trash", json!({"id":note}));
+    w.refused("widget.add", valid);
 }

@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -72,19 +73,26 @@ import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
 import androidx.compose.ui.text.style.TextAlign
 import org.centraid.android.kit.CentraidIcon
-import org.centraid.android.kit.KitChip
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
 import org.centraid.design.CentraidScale
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.AppAccent
 import org.centraid.android.kit.appAccent
 import org.centraid.android.theme.centraidDark
 import org.centraid.android.kit.grown
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.kitBorderedCard
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+
+/** RoomText.max_chars is measured in Unicode scalar values by the core. */
+private fun String.limitCharacters(max: Int): String {
+    if (max <= 0 || length <= max || codePointCount(0, length) <= max) return this
+    return substring(0, offsetByCodePoints(0, max))
+}
 
 internal class RoomTextState(initial: String, initialRev: Long = 0L) {
     var value: String by mutableStateOf(initial)
@@ -96,7 +104,7 @@ internal class RoomTextState(initial: String, initialRev: Long = 0L) {
     private var lastSentSeq: Long = initialRev
 
     fun onEdit(next: String, maxChars: Int = 0): Pair<String, Long>? {
-        val bounded = if (maxChars > 0 && next.length > maxChars) next.take(maxChars) else next
+        val bounded = next.limitCharacters(maxChars)
         if (bounded == value) return null
         value = bounded
         seq += 1L
@@ -174,7 +182,10 @@ internal fun RoomTextField(
     onChange: (RoomChange) -> Unit,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
-    bringIntoViewBottomInset: Dp = 0.dp,
+    bringIntoViewBottomInset: Dp? = 0.dp,
+    editingSession: InlineEditing.Session? = null,
+    finish: (() -> Unit)? = null,
+    centred: Boolean = false,
 ) {
     val typing = LocalRoomTyping.current
     val controller = rememberRoomText(field.selector_id, text.value_, text.accepted_seq, onChange)
@@ -195,10 +206,17 @@ internal fun RoomTextField(
     val reveal = remember(field.selector_id) { BringIntoViewRequester() }
     var focused by remember(field.selector_id) { mutableStateOf(false) }
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    if (editingSession != null) {
+        // The IME can consume Back before BackHandler sees it.
+        LaunchedEffect(editingSession, focused, imeBottom) {
+            if (focused && imeBottom > 0) editingSession.sawKeyboard = true
+            if (focused && imeBottom == 0 && editingSession.sawKeyboard) finish?.invoke()
+        }
+    }
     var fieldSize by remember(field.selector_id) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    val bottomInsetPx = with(LocalDensity.current) { bringIntoViewBottomInset.toPx() }
+    val bottomInsetPx = with(LocalDensity.current) { bringIntoViewBottomInset?.toPx() }
     LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom, fieldSize, bottomInsetPx) {
-        if (focused) {
+        if (focused && bottomInsetPx != null) {
             androidx.compose.runtime.withFrameNanos { }
             reveal.bringIntoView(
                 Rect(
@@ -223,7 +241,7 @@ internal fun RoomTextField(
     val plain = LocalFlatFields.current
     val keyboard = LocalSoftwareKeyboardController.current
     val quietNote = field.selector_id == "field/capture_notes"
-    val textRung = if (plain && field.title) KitType.Section else if (quietNote) KitType.Meta else KitType.Row
+    val textRung = editingSession?.type ?: if (plain && field.title) KitType.Section else if (quietNote) KitType.Meta else KitType.Row
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -246,6 +264,7 @@ internal fun RoomTextField(
         else -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
     }.let { options ->
         when {
+            editingSession != null && !multiline -> options.copy(imeAction = ImeAction.Done)
             inlineCapture -> options.copy(imeAction = ImeAction.Next)
             text.submit_selector_id.isNotEmpty() -> options.copy(imeAction = ImeAction.Done)
             plain && !multiline -> options.copy(imeAction = if (LocalLastField.current) ImeAction.Done else ImeAction.Next)
@@ -311,6 +330,7 @@ internal fun RoomTextField(
                 .then(if (unit) Modifier.width(64.dp).clip(RoundedCornerShape(10.dp)).background(Surface.fill) else Modifier.weight(1f))
                 .heightIn(
                     min = when {
+                        editingSession != null -> 48.dp
                         bare -> 32.dp
                         unit -> 36.dp
                         rowMode -> KitGeometry.ROW_MIN
@@ -329,7 +349,7 @@ internal fun RoomTextField(
                             drawLine(line, Offset(0f, size.height - stroke / 2), Offset(size.width, size.height - stroke / 2), stroke)
                         }
                     } else if (inlineCapture || plain || rowMode) Modifier
-                    else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp),
+                    else Modifier.kitBorderedCard(shape, borderColor).padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp),
                 ),
             contentAlignment = when {
                 unit -> Alignment.Center
@@ -359,7 +379,7 @@ internal fun RoomTextField(
                 value = fieldValue,
                 onValueChange = { incoming ->
                     val max = text.max_chars
-                    val nextText = if (max > 0 && incoming.text.length > max) incoming.text.take(max) else incoming.text
+                    val nextText = incoming.text.limitCharacters(max)
                     val clamped = if (nextText == incoming.text) incoming else incoming.copy(
                         text = nextText,
                         selection = TextRange(
@@ -368,7 +388,7 @@ internal fun RoomTextField(
                         ),
                     )
                     fieldValue = clamped
-                    controller.onIncoming(clamped, max)?.let { (committed, seq) ->
+                    controller.onIncoming(clamped)?.let { (committed, seq) ->
                         onChange(
                             RoomChange(
                                 selector_id = field.selector_id,
@@ -381,12 +401,16 @@ internal fun RoomTextField(
                 singleLine = !multiline,
                 minLines = text.lines.coerceAtLeast(1),
                 maxLines = if (text.lines > 0) text.lines else if (multiline) Int.MAX_VALUE else 1,
-                visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
-                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else if (unit) TextAlign.Center else TextAlign.Unspecified),
+                visualTransformation = lineTint(text, mention = appAccent("people"), read = appAccent(), dark = centraidDark()),
+                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else if (unit || centred) TextAlign.Center else TextAlign.Unspecified),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = KeyboardActions(
-                    onDone = if (text.submit_selector_id.isEmpty()) null else ({ submit() }),
+                    onDone = when {
+                        finish != null -> ({ finish() })
+                        text.submit_selector_id.isNotEmpty() -> ({ submit() })
+                        else -> null
+                    },
                     onNext = if (!inlineCapture) null else ({
                         submit()
                         focusRequester.requestFocus()
@@ -396,7 +420,11 @@ internal fun RoomTextField(
                     .fillMaxWidth()
                     .padding(start = inset, end = if (field.info_selector_id.isEmpty()) 0.dp else 48.dp)
                     .focusRequester(focusRequester)
-                    .onFocusChanged { focused = it.isFocused }
+                    .onFocusChanged {
+                        val lost = focused && !it.isFocused
+                        focused = it.isFocused
+                        if (lost) finish?.invoke()
+                    }
                     .testTag("${field.selector_id}-input")
                     .semantics {
                         if (field.label.isNotEmpty()) contentDescription = field.label
@@ -420,20 +448,8 @@ internal fun RoomTextField(
         if (unit) KitText(field.suffix, KitType.Row, Surface.ink)
         }
         if (text.chips.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                text.chips.forEach { chip ->
-                    KitChip(
-                        label = chip.label,
-                        selected = true,
-                        onClick = {
-                            if (chip.remove_selector_id.isNotEmpty()) onTap(chip.remove_selector_id)
-                        },
-                        modifier = Modifier.testTag(chip.remove_selector_id.ifEmpty { "chip-${chip.label}" }),
-                    )
-                }
+            FlowRow(Modifier.then(if (inlineCapture) Modifier.padding(start = captureWords()) else Modifier)) {
+                text.chips.forEach { chip -> TagChip(chip, onTap, onCard = inlineCapture || plain) }
             }
         }
         val suggest = text.suggest
@@ -446,7 +462,7 @@ internal fun RoomTextField(
                 KitType.Meta,
                 Surface.meta,
                 Modifier
-                    .then(if (inlineCapture) Modifier.padding(start = 44.dp) else Modifier)
+                    .then(if (inlineCapture) Modifier.padding(start = captureWords()) else Modifier)
                     .testTag("${field.selector_id}-note"),
             )
         }
@@ -461,11 +477,20 @@ internal fun RoomTextField(
     }
 }
 
-/** Mentions and `#tags` in the text, in the one chip style the note editor wears. */
-private fun mentionTint(ink: androidx.compose.ui.graphics.Color, tint: androidx.compose.ui.graphics.Color) = VisualTransformation { typed ->
-    val styled = androidx.compose.ui.text.buildAnnotatedString {
-        append(typed)
-        mentionSpans(typed.text).forEach { addStyle(mentionStyle(ink, tint), it.first, it.last + 1) }
+/** Mentions and `#tags` in the one chip style the note editor wears, and the app's tint behind the words the core read. */
+private fun lineTint(text: RoomText, mention: AppAccent, read: AppAccent, dark: Boolean): VisualTransformation {
+    if (text.suggest == null && text.read_words.isEmpty()) return VisualTransformation.None
+    return VisualTransformation { typed ->
+        val styled = androidx.compose.ui.text.buildAnnotatedString {
+            append(typed)
+            if (text.suggest != null) {
+                mentionSpans(typed.text).forEach { addStyle(mentionStyle(mention.text, mention.tint ?: mention.wash(dark)), it.first, it.last + 1) }
+            }
+            text.read_words.forEach { words ->
+                val at = typed.text.lastIndexOf(words)
+                if (at >= 0) addStyle(SpanStyle(background = read.tint ?: read.wash(dark)), at, at + words.length)
+            }
+        }
+        TransformedText(styled, OffsetMapping.Identity)
     }
-    TransformedText(styled, OffsetMapping.Identity)
 }

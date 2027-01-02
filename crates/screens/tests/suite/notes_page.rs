@@ -11,7 +11,7 @@ use super::promise_support::{command, last, open, phone, read, rendered, send, t
 fn note(handle: &Handle, title: &str, body: &str) -> String {
     command(
         handle,
-        "note.create",
+        "note.add",
         json!({ "title": title, "body": body, "format": "markdown" }),
         &format!("note-{title}"),
     )["id"]
@@ -22,6 +22,34 @@ fn note(handle: &Handle, title: &str, body: &str) -> String {
 
 fn held(handle: &Handle, id: &str) -> reads::NoteDetail {
     read(handle, &reads::BY_ID, &Args::new().text("id", id)).remove(0)
+}
+
+#[test]
+fn markdown_snippets_read_as_words_and_plain_notes_keep_literal_asterisks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-snippets");
+    let body =
+        "**Museum 0401** and *parks* with `code` and [[Ada]] #travel\n\nWalking route and stops.";
+    let id = note(&handle, "Field notes Museum 0401", body);
+    note(&handle, "Itinerary", "**Itinerary**\nSecond stop");
+    note(&handle, "Unfinished", "Keep **unpaired and 3 * 4");
+    command(
+        &handle,
+        "note.add",
+        json!({"title":"Plain", "body":"**Asterisks** here", "format":"plain"}),
+        "plain",
+    );
+    let shown = rendered(&open(&handle, "notes"));
+    for snippet in [
+        "Museum 0401 and parks with code and Ada",
+        "Second stop",
+        "**Asterisks** here",
+        "Keep **unpaired and 3 * 4",
+    ] {
+        assert!(shown.contains(snippet), "{snippet}: {shown}");
+    }
+    assert!(!shown.contains("**Museum"), "{shown}");
+    assert_eq!(held(&handle, &id).body, body);
 }
 
 #[test]

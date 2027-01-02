@@ -9,7 +9,7 @@ use common::world::World;
 use serde_json::json;
 
 fn event(w: &World, input: serde_json::Value) -> String {
-    w.ok("event.propose", input)["id"]
+    w.ok("event.add", input)["id"]
         .as_str()
         .expect("an id")
         .to_owned()

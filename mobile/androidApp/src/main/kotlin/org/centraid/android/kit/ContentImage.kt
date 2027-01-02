@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
@@ -20,6 +21,8 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.provider.MediaStore
 import android.util.Size
 import androidx.compose.ui.platform.LocalContext
@@ -30,6 +33,7 @@ import java.io.File
 import java.util.LinkedHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 internal val LocalContentImageCacheScope = compositionLocalOf { "" }
 
@@ -44,6 +48,9 @@ public fun ContentImage(
     edged: Boolean = false,
     maxDimension: Int = 2048,
     revision: Any? = null,
+    /** As wide as its place, and as tall as that makes it. */
+    whole: Boolean = false,
+    waiting: @Composable () -> Unit = {},
 ) {
     val scope = LocalContentImageCacheScope.current
     val resolver = LocalContext.current.contentResolver
@@ -69,8 +76,11 @@ public fun ContentImage(
             image?.let { value = it }
         }
     }
+    if (bitmap.value == null) waiting()
     bitmap.value?.let { image ->
-        val frame = if (edged) {
+        val frame = if (whole) {
+            Modifier.fillMaxWidth().aspectRatio(image.width.toFloat() / image.height)
+        } else if (edged) {
             Modifier
                 .fillMaxSize()
                 .wrapContentSize()
@@ -130,7 +140,7 @@ internal class LibraryThumbnails private constructor(
         return LibraryThumbnails(scope, shown.associateTo(HashMap()) { it.key to it.value })
     }
 
-    suspend fun load(ref: String, path: String, edge: Int, decode: () -> ImageBitmap?): ImageBitmap? {
+    suspend fun load(ref: String, path: String, edge: Int, decode: suspend () -> ImageBitmap?): ImageBitmap? {
         fresh(ref, path, edge)?.let { return it }
         val image = withContext(mediaReads) { decode() } ?: return null
         synchronized(this) {
@@ -157,19 +167,39 @@ internal class LibraryThumbnails private constructor(
     }
 }
 
+internal fun decodeVaultTile(file: File, limit: Int): ImageBitmap? {
+    val bounds = imageBounds(file) ?: return pdfPage(file, 0, limit)?.asImageBitmap()
+    val bitmap = decodeSampled(file, contentImageSampleSize(bounds.first, bounds.second, limit)) ?: return null
+    return squareTile(bitmap, limit)
+}
+
+internal fun squareTile(bitmap: Bitmap, limit: Int): ImageBitmap {
+    val side = minOf(bitmap.width, bitmap.height)
+    val square = Bitmap.createBitmap(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side)
+    val tile = if (side <= limit) square else Bitmap.createScaledBitmap(square, limit, limit, true)
+    tile.prepareToDraw()
+    return tile.asImageBitmap()
+}
+
 @Composable
-internal fun LibraryTile(cache: LibraryThumbnails, ref: String, path: String?, edge: Int, modifier: Modifier) {
+internal fun LibraryTile(
+    cache: LibraryThumbnails,
+    ref: String,
+    path: String?,
+    edge: Int,
+    modifier: Modifier,
+    beforeRead: suspend () -> Unit = {},
+) {
     val resolver = LocalContext.current.contentResolver
-    val image = key(ref, edge) {
-        produceState(initialValue = cache.peek(ref, edge, path), cache, path) {
+    val image = key(cache, ref, path, edge) {
+        produceState(initialValue = cache.peek(ref, edge, path)) {
             if (path != null) {
                 cache.load(ref, path, edge) {
-                    val bitmap = mediaThumbnail(resolver, path, edge) ?: return@load null
-                    val longest = maxOf(bitmap.width, bitmap.height)
-                    if (longest <= edge) bitmap.asImageBitmap() else {
-                        val width = (bitmap.width * edge / longest).coerceAtLeast(1)
-                        val height = (bitmap.height * edge / longest).coerceAtLeast(1)
-                        Bitmap.createScaledBitmap(bitmap, width, height, true).asImageBitmap()
+                    beforeRead()
+                    if (path.startsWith("/")) {
+                        decodeVaultTile(File(path), edge)
+                    } else {
+                        cancellableThumbnail { mediaThumbnail(resolver, path, edge, it) }?.let { squareTile(it, edge) }
                     }
                 }?.let { value = it }
             }
@@ -190,6 +220,13 @@ internal fun mediaImage(resolver: ContentResolver, path: String, maxDimension: I
     }
     return mediaThumbnail(resolver, path, maxDimension)
 }
+
+internal suspend fun decodeContentPicture(resolver: ContentResolver, path: String, longest: Int): ImageBitmap? =
+    if (path.startsWith("content:")) {
+        withContext(mediaReads) { mediaImage(resolver, path, longest)?.asImageBitmap() }
+    } else {
+        loadContentImage(path) { decodeBoundedContentImage(it, longest) }
+    }
 
 private fun mediaStamp(resolver: ContentResolver, path: String): String? = mediaRead {
     resolver.query(
@@ -265,13 +302,32 @@ private fun storedRotation(resolver: ContentResolver, path: String): Int =
         if (it.moveToFirst()) it.getInt(0) else 0
     } ?: 0
 
-internal fun mediaThumbnail(resolver: ContentResolver, path: String, edge: Int): Bitmap? {
+internal suspend fun cancellableThumbnail(read: (CancellationSignal) -> Bitmap?): Bitmap? =
+    suspendCancellableCoroutine { continuation ->
+        val signal = CancellationSignal()
+        continuation.invokeOnCancellation { signal.cancel() }
+        if (continuation.isActive) {
+            val bitmap = try {
+                read(signal)
+            } catch (_: OperationCanceledException) {
+                null
+            }
+            continuation.resumeWith(Result.success(bitmap))
+        }
+    }
+
+internal fun mediaThumbnail(
+    resolver: ContentResolver,
+    path: String,
+    edge: Int,
+    signal: CancellationSignal? = null,
+): Bitmap? {
     val match = mediaPath.matchEntire(path) ?: return null
     val id = match.groupValues[2].toLongOrNull() ?: return null
     if (edge <= 0) return null
     return mediaRead {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            resolver.loadThumbnail(Uri.parse(path), Size(edge, edge), null)
+            resolver.loadThumbnail(Uri.parse(path), Size(edge, edge), signal)
         } else if (match.groupValues[1] == "video") {
             MediaStore.Video.Thumbnails.getThumbnail(resolver, id, MediaStore.Video.Thumbnails.MINI_KIND, null)
         } else {
@@ -290,10 +346,10 @@ private fun uprightThumbnail(resolver: ContentResolver, path: String, bitmap: Bi
     }
 }
 
-private val contentImageCache = ContentImageCache(16L * 1024 * 1024)
+internal val contentImageCache = ContentImageCache(16L * 1024 * 1024)
 
 internal class ContentImageCache(private val maxBytes: Long) {
-    private data class Entry(val bitmap: ImageBitmap, val bytes: Long)
+    private data class Entry(val bitmap: ImageBitmap, val bytes: Long, val duration: String)
 
     private val entries = LinkedHashMap<String, Entry>(16, 0.75f, true)
     private var usedBytes = 0L
@@ -333,13 +389,18 @@ internal class ContentImageCache(private val maxBytes: Long) {
     }
 
     @Synchronized
-    operator fun set(key: String, bitmap: ImageBitmap) {
+    fun poster(key: String): StoredPoster? = entries[key]?.let { StoredPoster(it.bitmap, it.duration) }
+
+    operator fun set(key: String, bitmap: ImageBitmap) = put(key, bitmap, "")
+
+    @Synchronized
+    fun put(key: String, bitmap: ImageBitmap, duration: String) {
         if (bitmap.width <= 0 || bitmap.height <= 0 || maxBytes <= 0) return
         val pixels = bitmap.width.toLong() * bitmap.height
         if (pixels > maxBytes / 4) return
         val bytes = pixels * 4
         entries.remove(key)?.let { usedBytes -= it.bytes }
-        entries[key] = Entry(bitmap, bytes)
+        entries[key] = Entry(bitmap, bytes, duration)
         usedBytes += bytes
         while (usedBytes > maxBytes) {
             val eldest = entries.entries.iterator()
@@ -391,31 +452,34 @@ internal fun decodeSampled(file: File, sample: Int): Bitmap? = BitmapFactory.dec
 )
 
 /** How many pages the PDF at [file] has; 0 when it is not one. */
-internal fun pdfPageCount(file: File): Int = runCatching {
-    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-        PdfRenderer(fd).use { it.pageCount }
-    }
-}.getOrDefault(0)
+internal fun pdfPageCount(file: File): Int = pdfPageCount(PreviewSource.OnDisk(file))
+
+internal fun pdfPageCount(source: PreviewSource): Int = runCatching {
+    source.descriptor()?.use { fd -> PdfRenderer(fd).use { it.pageCount } }
+}.getOrNull() ?: 0
 
 /** One page of the PDF at [file] on white, its longest side [longest] pixels; null when it is not one. */
 internal fun pdfPage(file: File, index: Int, longest: Int = 1600): Bitmap? =
-    renderPdfPage(file, index) { width, height -> longest.toFloat() / maxOf(width, height) }
+    renderPdfPage(PreviewSource.OnDisk(file), index) { width, height -> longest.toFloat() / maxOf(width, height) }
 
-internal fun renderPdfPage(file: File, index: Int, scaleOf: (Int, Int) -> Float): Bitmap? = runCatching {
-    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+internal fun renderPdfPage(source: PreviewSource, index: Int, scaleOf: (Int, Int) -> Float): Bitmap? = runCatching {
+    source.descriptor()?.use { fd ->
         PdfRenderer(fd).use { renderer ->
             if (index !in 0 until renderer.pageCount) return@use null
             renderer.openPage(index).use { page ->
-                val scale = scaleOf(page.width, page.height)
-                val bitmap = Bitmap.createBitmap(
-                    (page.width * scale).toInt().coerceAtLeast(1),
-                    (page.height * scale).toInt().coerceAtLeast(1),
-                    Bitmap.Config.ARGB_8888,
-                )
-                bitmap.eraseColor(android.graphics.Color.WHITE)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                bitmap
+                page.onWhite(scaleOf(page.width, page.height))
             }
         }
     }
 }.getOrNull()
+
+internal fun PdfRenderer.Page.onWhite(scale: Float): Bitmap {
+    val bitmap = Bitmap.createBitmap(
+        (width * scale).toInt().coerceAtLeast(1),
+        (height * scale).toInt().coerceAtLeast(1),
+        Bitmap.Config.ARGB_8888,
+    )
+    bitmap.eraseColor(android.graphics.Color.WHITE)
+    render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+    return bitmap
+}

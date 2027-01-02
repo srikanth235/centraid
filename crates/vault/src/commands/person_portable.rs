@@ -247,9 +247,9 @@ fn label_of(params: &[String]) -> Option<String> {
         })
 }
 
-/// Every card in a file's text.
 #[must_use]
-pub fn parse(text: &str) -> Vec<Card> {
+pub fn parse_with_skips(text: &str) -> (Vec<Card>, usize) {
+    let mut started = 0;
     let mut cards = Vec::new();
     let mut current: Option<Card> = None;
     let mut structured: Option<Vec<String>> = None;
@@ -257,6 +257,7 @@ pub fn parse(text: &str) -> Vec<Card> {
     for line in unfold(text.strip_prefix('\u{feff}').unwrap_or(text)) {
         let upper = line.trim().to_ascii_uppercase();
         if upper == "BEGIN:VCARD" {
+            started += 1;
             current = Some(Card::default());
             structured = None;
             sound = (None, None);
@@ -413,7 +414,8 @@ pub fn parse(text: &str) -> Vec<Card> {
             _ => {}
         }
     }
-    cards
+    let unreadable = started - cards.len();
+    (cards, unreadable)
 }
 
 // ---------------------------------------------------------------------------
@@ -766,11 +768,11 @@ fn csv_field(header: &str) -> Option<&'static str> {
 
 /// People from a spreadsheet's text: the first row names the columns. A row with no name (and no
 /// given or family name to make one) is no person.
-#[must_use]
-pub fn csv_parse(text: &str) -> Vec<Card> {
+pub(super) fn csv_parse_with_skips(text: &str) -> (Vec<Card>, usize) {
+    let mut unreadable = 0;
     let mut rows = csv_rows(text).into_iter();
     let Some(header) = rows.next() else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
     let columns: Vec<Option<&'static str>> = header.iter().map(|h| csv_field(h)).collect();
     let mut cards = Vec::new();
@@ -887,9 +889,11 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
         card.dates.truncate(MAX_DATES);
         if !card.name.trim().is_empty() {
             cards.push(card);
+        } else if row.iter().any(|cell| !cell.trim().is_empty()) {
+            unreadable += 1;
         }
     }
-    cards
+    (cards, unreadable)
 }
 
 #[cfg(test)]
@@ -900,7 +904,8 @@ mod tests {
 
     #[test]
     fn two_cards_are_read_and_a_nameless_one_is_not() {
-        let cards = parse(SAMPLE);
+        let (cards, skipped) = parse_with_skips(SAMPLE);
+        assert_eq!(skipped, 1);
         assert_eq!(cards.len(), 2);
         let maya = &cards[0];
         assert_eq!(maya.name, "Maya Rao");
@@ -934,9 +939,10 @@ mod tests {
 
     #[test]
     fn what_is_written_is_read_back() {
-        let cards = parse(SAMPLE);
+        let (cards, skipped) = parse_with_skips(SAMPLE);
+        assert_eq!(skipped, 1);
         let text: String = cards.iter().map(write).collect();
-        assert_eq!(parse(&text), cards);
+        assert_eq!(parse_with_skips(&text), (cards, 0));
         assert!(text.contains("BDAY:--03-01"), "{text}");
         assert!(
             text.contains("ORG:Acme") && text.contains("TITLE:Designer"),
@@ -959,11 +965,12 @@ mod tests {
     #[test]
     fn a_member_s_other_date_keeps_its_words_and_a_second_birthday_is_dropped() {
         let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ed\r\nBDAY:1980-01-02\r\nBDAY:1981-01-02\r\nX-ABDATE;LABEL=Graduation Day:2005-07-07\r\nEND:VCARD\r\n";
-        let cards = parse(text);
+        let (cards, skipped) = parse_with_skips(text);
+        assert_eq!(skipped, 0);
         assert_eq!(cards[0].dates.len(), 2);
         assert_eq!(cards[0].dates[1].kind.as_str(), "other");
         assert_eq!(cards[0].dates[1].label.as_deref(), Some("Graduation Day"));
-        assert_eq!(parse(&write(&cards[0])), cards);
+        assert_eq!(parse_with_skips(&write(&cards[0])), (cards, 0));
     }
 
     #[test]
@@ -974,13 +981,14 @@ mod tests {
         };
         let text = write(&long);
         assert!(text.lines().all(|line| line.len() <= 76));
-        assert_eq!(parse(&text)[0].name, long.name);
+        assert_eq!(parse_with_skips(&text).0[0].name, long.name);
     }
 
     #[test]
     fn a_2_1_card_in_quoted_printable_is_decoded() {
         let text = "BEGIN:VCARD\r\nVERSION:2.1\r\nN;ENCODING=QUOTED-PRINTABLE:=C3=89milie;Dupont;;;\r\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E3=81=82=E3=81=84=\r\n=E3=81=86\r\nTEL;CELL:+33 6 12 34 56 78\r\nADR;HOME;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:;;3 rue de l'=C9glise;Lyon;;69001;France\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nN;ENCODING=QUOTED-PRINTABLE:Dupont;=C9milie;;;\r\nEND:VCARD\r\n";
-        let cards = parse(text);
+        let (cards, skipped) = parse_with_skips(text);
+        assert_eq!(skipped, 0);
         assert_eq!(cards.len(), 2);
         assert_eq!(
             cards[0].name, "あいう",
@@ -1009,19 +1017,21 @@ mod tests {
             text.push_str(&format!("TEL:+1 555 {n:04}\r\n"));
         }
         text.push_str("END:VCARD\r\n");
-        assert_eq!(parse(&text)[0].points.len(), MAX_POINTS);
+        assert_eq!(parse_with_skips(&text).0[0].points.len(), MAX_POINTS);
     }
 
     #[test]
     fn a_spreadsheet_is_read_and_written_in_the_same_cards() {
-        let cards = parse(SAMPLE);
+        let (cards, skipped) = parse_with_skips(SAMPLE);
+        assert_eq!(skipped, 1);
         let text = csv_write(&cards);
         assert!(text.starts_with("Name,Given name,Family name,"), "{text}");
         assert!(
             text.contains("\"1 Main St, Springfield, 12345, US\""),
             "{text}"
         );
-        let back = csv_parse(&text);
+        let (back, skipped) = csv_parse_with_skips(&text);
+        assert_eq!(skipped, 0);
         assert_eq!(back.len(), 2);
         // Labels of points are a vCard's; everything else comes back.
         assert_eq!(back[0].given, cards[0].given);
@@ -1044,7 +1054,8 @@ mod tests {
         // An address book's own headers are read, a quote inside a cell is doubled, and a blank
         // line is no row.
         let theirs = "\u{feff}First Name,Last Name,E-mail 1 - Value,Phone 1 - Value,Company\n\"Al\"\"ex\",Lee,al@example.com,+1 555 010 0100,\"Acme, Inc\"\n\n,,,,\n";
-        let people = csv_parse(theirs);
+        let (people, skipped) = csv_parse_with_skips(theirs);
+        assert_eq!(skipped, 0);
         assert_eq!(people.len(), 1);
         assert_eq!(people[0].name, "Al\"ex Lee");
         assert_eq!(people[0].org.as_deref(), Some("Acme, Inc"));

@@ -20,7 +20,9 @@ pub struct Span {
 }
 
 fn is_tag_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
+    c.is_alphanumeric()
+        || unicode_normalization::char::is_combining_mark(c)
+        || matches!(c, '_' | '-' | '/')
 }
 
 pub(crate) fn clean(raw: &str) -> String {
@@ -37,17 +39,15 @@ pub(crate) fn clean(raw: &str) -> String {
 #[must_use]
 pub fn spans(body: &str) -> Vec<Span> {
     let mut out = Vec::new();
-    let mut fenced = false;
+    if !body.contains('#') {
+        return out;
+    }
+    let code = crate::rich_text::fenced(body);
     let mut base = 0;
-    for line in body.split_inclusive('\n') {
+    for (index, line) in body.split_inclusive('\n').enumerate() {
         let line_base = base;
         base += line.len();
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
+        if code.iter().any(|lines| lines.contains(&index)) {
             continue;
         }
         let chars: Vec<(usize, char)> = line.char_indices().collect();
@@ -70,12 +70,13 @@ pub fn spans(body: &str) -> Vec<Span> {
                 }
                 let word: String = chars[i + 1..j].iter().map(|(_, c)| *c).collect();
                 let word = word.trim_end_matches(['/', '-']);
-                if !word.is_empty() {
+                let label = clean(word);
+                if !fold_label(&label).is_empty() {
                     let end = at + 1 + word.len();
                     out.push(Span {
                         start: line_base + at,
                         end: line_base + end,
-                        label: clean(word),
+                        label,
                     });
                 }
                 i = j;

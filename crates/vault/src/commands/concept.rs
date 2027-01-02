@@ -2,7 +2,7 @@
 //! touch, a relation, a list, a notebook). Everything that named the one that goes names the one
 //! that stays, and then the one that goes is purged: the edges and links it was on, the parts of
 //! lines filed under it, its rules and budgets, the workouts and touches of its kind, the headings
-//! of a task list, the concepts inside it and what is homed in it.
+//! of a task list, the filters that look for it, the concepts inside it and what is homed in it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +10,9 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use crate::commands::entity::{lookup_live, purge_one, repoint_homes};
-use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, txn};
+use crate::commands::{
+    CommandCondition, CommandCtx, CommandDefinition, Idempotency, task_filter, txn,
+};
 use crate::error::Result;
 use crate::links;
 use crate::model::Kind;
@@ -327,6 +329,10 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             txn::refile_parts_into(ctx, loser, winner)?;
             apply_budget_choices(connection, loser, winner, &input.budget_choices)?;
             connection.execute(
+                "UPDATE money_repeat_term SET category_id=?2 WHERE category_id=?1",
+                rusqlite::params![loser_bytes, winner_bytes],
+            )?;
+            connection.execute(
                 "UPDATE rule SET category_id = ?2 WHERE category_id = ?1",
                 rusqlite::params![loser_bytes, winner_bytes],
             )?;
@@ -349,6 +355,7 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .title;
         crate::commands::note::retag_notes(ctx, winner, &loser_title, Some(&winner_title))?;
     }
+    task_filter::repoint(ctx, kind, loser_bytes, winner_bytes)?;
     let under_headings = tasks_under_headings(connection, loser_bytes)?;
     let homed = repoint_homes(ctx, loser, winner)?;
     connection.execute(

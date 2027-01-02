@@ -235,7 +235,7 @@ fn a_gibibyte_pdf_keeps_its_stream_while_backgrounding_confirms_a_note() {
         );
         command(
             &phone,
-            "note.create",
+            "note.add",
             &json!({"title":"Saved during a large transfer","body":"n".repeat(64*1024),"format":"plain"}),
             "volume-urgent-note",
         );
@@ -578,7 +578,7 @@ fn ninety_thousand_vault_blobs_leave_warm_edits_and_wakes_incremental() {
     let before = phone.walks_taken();
     command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({"title":"One note among ninety thousand blobs","body":"e".repeat(64*1024),"format":"plain"}),
         "volume-warm-note",
     );

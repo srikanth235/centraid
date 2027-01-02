@@ -394,6 +394,8 @@ struct PreparedCommit<T> {
     settled_entities: Vec<SettledEntity>,
     released_blobs: Vec<String>,
     backup_delta: crate::backup::state::CommitBackupDelta,
+    /// Whether it changes what Locker can fill.
+    fills: bool,
 }
 
 /// What the hook fills and the guard reads: the tables and the row count.
@@ -592,11 +594,18 @@ impl Vault {
                 .cloned()
                 .collect();
             let backup_delta = crate::backup::state::capture_commit_delta(&connection)?;
+            let fills = match &self.fill_watch {
+                Some(watch) if watch.watches() => {
+                    changes_what_fills(&connection, &census, &touched_rows)?
+                }
+                _ => false,
+            };
             Ok(PreparedCommit {
                 value,
                 settled_entities,
                 released_blobs,
                 backup_delta,
+                fills,
             })
         })();
 
@@ -609,10 +618,18 @@ impl Vault {
                 settled_entities,
                 released_blobs,
                 backup_delta,
+                fills,
             }) => {
-                if let Err(error) = crate::stage::reached(crate::stage::Stage::BeforeCommit) {
+                let watch = self.fill_watch.as_ref().filter(|_| fills);
+                if let Err(error) = watch
+                    .map_or(Ok(()), |watch| watch.changing())
+                    .and_then(|()| crate::stage::reached(crate::stage::Stage::BeforeCommit))
+                {
                     let _ = self.connection().execute_batch("ROLLBACK");
                     let _ = hook.take(&census);
+                    if let Some(watch) = watch {
+                        watch.settled(&self.connection());
+                    }
                     return Err(error);
                 }
                 if let Err(error) = self.connection().execute_batch("COMMIT") {
@@ -623,6 +640,9 @@ impl Vault {
                     // transaction within a transaction" and the vault would write nothing again.
                     let _ = self.connection().execute_batch("ROLLBACK");
                     let _ = hook.take(&census);
+                    if let Some(watch) = watch {
+                        watch.settled(&self.connection());
+                    }
                     return Err(VaultError::from_sqlite("committing", error));
                 }
                 // The SQL claim was collected inside the transaction, but removing its file is
@@ -642,10 +662,14 @@ impl Vault {
                 // before it would be a screen redrawn from a transaction that
                 // could still roll back.
                 let tally = hook.take(&census)?;
+                if let Some(watch) = watch {
+                    watch.settled(&self.connection());
+                }
                 // The index file is written from what the commit queued. The hook is off, so
                 // none of it is a screen's change, and it never fails a commit that is durable.
                 if let Ok(state) = self.ledgers.take()
-                    && let Err(error) = state.apply_backup_delta(&backup_delta)
+                    && let Err(error) =
+                        state.apply_backup_delta_with_store(&backup_delta, self.blobs())
                 {
                     tracing::warn!(%error,"backup ledger will reconcile");
                 }
@@ -662,7 +686,11 @@ impl Vault {
                 })
             }
             Err(error) => {
-                let rollback = self.connection().execute_batch("ROLLBACK");
+                let rollback = if self.connection().is_autocommit() {
+                    Ok(())
+                } else {
+                    self.connection().execute_batch("ROLLBACK")
+                };
                 // A ROLLBACK REPORTS NOTHING. The hook fired for every row the
                 // body wrote and none of those rows exists any more, so the
                 // census is dropped rather than returned.
@@ -843,6 +871,38 @@ impl Drop for HookGuard<'_> {
     fn drop(&mut self) {
         let _ = self.remove();
     }
+}
+
+const FILLED_FROM: [&str; 3] = ["locker_item", "locker_item_field", "locker_item_passkey"];
+
+/// Whether the open commit changed a table Locker fills from, or the name, version or trash of one of
+/// its items. `before` are the rows the body wrote; the census holds what settling them added.
+fn changes_what_fills(
+    connection: &Connection,
+    census: &Census,
+    before: &[(Action, &'static str, i64)],
+) -> Result<bool> {
+    let entities = {
+        let held = census.lock().map_err(|_| VaultError::Invariant {
+            context: "the commit census was poisoned".to_owned(),
+        })?;
+        if FILLED_FROM.iter().any(|table| held.tables.contains(*table)) {
+            return Ok(true);
+        }
+        let rows: BTreeSet<i64> = before
+            .iter()
+            .chain(&held.touched_rows)
+            .filter(|(_, table, _)| *table == "entity")
+            .map(|(_, _, row)| *row)
+            .collect();
+        serde_json::json!(rows).to_string()
+    };
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM json_each(?1) one JOIN entity e ON e.n = one.value
+              WHERE e.kind = 'locker_item')",
+        )?
+        .query_row([entities], |row| row.get(0))?)
 }
 
 /// Count this commit as a write when it changed something a screen reads: `vault.writes` one

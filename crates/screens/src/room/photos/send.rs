@@ -1,4 +1,4 @@
-//! Send a copy of one photo or several. A copy says nothing of where it was taken; photos that hold
+//! Share a copy of one photo or several. A copy says nothing of where it was taken; photos that hold
 //! a location ask first, with that choice off.
 
 use std::collections::BTreeSet;
@@ -12,6 +12,7 @@ use super::super::export;
 use super::super::frame::room;
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
 use super::super::selector::Handler;
+use super::gallery;
 use super::{EN, copy_name, format_bytes, originals_at, stored};
 use crate::strings::{fill, photos as words, shared};
 
@@ -34,15 +35,7 @@ impl SendPage {
     }
 }
 
-fn verb(count: usize) -> String {
-    if count > 1 {
-        words::selection_send_copies(EN)
-    } else {
-        words::verb_send_copy(EN)
-    }
-}
-
-/// Send a copy, by way of the location question when any of the photos holds one.
+/// Share a copy, by way of the location question when any of the photos holds one.
 pub(super) fn send(e: &mut Event<'_>, ids: &[String]) -> Outcome {
     if ids.is_empty() {
         return Outcome::default();
@@ -82,10 +75,12 @@ fn hand_over(door: &dyn Door, photos: &[reads::PhotoDetail], asked: Option<bool>
         let Some(original) = originals.remove(&photo.id) else {
             return Outcome::refuse(&shared::original_unavailable(EN));
         };
-        let mut name = copy_name(photo);
-        if !names.insert(name.clone()) {
-            name = format!("{} {name}", items.len() + 1);
-            names.insert(name.clone());
+        let base = centraid_vault::commands::note_portable::file_name(&copy_name(photo));
+        let mut name = base.clone();
+        let mut ordinal = items.len() + 1;
+        while !names.insert(name.to_lowercase()) {
+            name = format!("{ordinal} {base}");
+            ordinal += 1;
         }
         items.push(wire::ShellShareItem {
             name,
@@ -96,7 +91,12 @@ fn hand_over(door: &dyn Door, photos: &[reads::PhotoDetail], asked: Option<bool>
             ..Default::default()
         });
     }
-    export::share_files(items, &verb(photos.len()), asked.is_some())
+    let videos = photos.iter().filter(|photo| photo.form == "video").count();
+    export::share_files(
+        items,
+        &gallery::counted(photos.len(), videos),
+        asked.is_some(),
+    )
 }
 
 impl RoomScreen for SendPage {
@@ -105,7 +105,7 @@ impl RoomScreen for SendPage {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let verb = verb(self.ids.len());
+        let verb = shared::kit_share(EN);
         let choice = blocks::row(
             &mut b.sel,
             "send/location",

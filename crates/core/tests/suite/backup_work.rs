@@ -111,7 +111,7 @@ fn a_native_note_attachment_uses_bounded_priority_quanta_and_keeps_its_reader() 
     let staged = stage(&phone, owned("image/jpeg", &original), &original);
     let note = command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({"title":"Native attachment","body":"A photograph","format":"plain"}),
         "native-attachment-note",
     )["id"]
@@ -453,7 +453,7 @@ fn a_quiet_records_only_wake_reuses_its_checkpoint_and_flushes_the_next_edit() {
     );
     command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({"title":"After a quiet wake","body":"Back up immediately","format":"plain"}),
         "edit-after-quiet-records-wake",
     );
@@ -521,7 +521,7 @@ fn an_edit_after_a_recent_snapshot_is_acknowledged_without_a_settle_gap() {
     let first_nodes = ledger.node_count().expect("cached nodes");
     command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({"title":"After the snapshot","body":"Every edit matters","format":"plain"}),
         "edit-after-snapshot",
     );
@@ -649,7 +649,7 @@ fn a_background_records_flush_keeps_an_incomplete_video_stream_open() {
     assert!(home.held(&vault_id()).contains(&first_name));
     command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({"title":"While the video uploads","body":"this record must be recoverable now","format":"plain"}),
         "edit-mid-video",
     );
@@ -718,7 +718,7 @@ fn partial_native_chunk_leaves_room_for_background_records() {
     );
     command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({"title":"While the source is paused","body":"the next file byte is not needed to back this up","format":"plain"}),
         "edit-paused-video",
     );

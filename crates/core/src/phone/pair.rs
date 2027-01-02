@@ -61,7 +61,7 @@ use std::sync::{Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_gateway::client::pkarr::{
-    default_pkarr_client, pkarr_client_with_relays, resolve_short_code, resolve_short_code_mdns,
+    phone_pkarr_client, resolve_short_code, resolve_short_code_mdns,
 };
 use centraid_gateway::client::{Client, ClientError, HeadState, generate_token};
 use centraid_gateway::rules::code::Refusal;
@@ -200,19 +200,16 @@ fn resolved() -> std::sync::MutexGuard<'static, Option<(ShortCode, PairPayload)>
 
 async fn look_up(code: &ShortCode, pkarr_relays: Option<&[String]>) -> Result<PairPayload> {
     let listed = async {
-        let pkarr = match pkarr_relays {
-            Some([]) => return None,
-            Some(list) => {
-                let refs: Vec<&str> = list.iter().map(String::as_str).collect();
-                pkarr_client_with_relays(&refs)
-            }
-            None => default_pkarr_client(),
+        if matches!(pkarr_relays, Some([])) {
+            return None;
         }
-        .ok()?;
-        tokio::time::timeout(SHORT_CODE_PKARR_TIMEOUT, resolve_short_code(code, &pkarr))
-            .await
-            .ok()?
-            .ok()
+        tokio::time::timeout(SHORT_CODE_PKARR_TIMEOUT, async {
+            let pkarr = phone_pkarr_client(pkarr_relays).await?;
+            resolve_short_code(code, &pkarr).await
+        })
+        .await
+        .ok()?
+        .ok()
     };
     let nearby = {
         let code = *code;

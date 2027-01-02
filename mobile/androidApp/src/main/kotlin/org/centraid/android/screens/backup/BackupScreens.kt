@@ -37,7 +37,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import centraid.core.v1.BackupCard
 import centraid.core.v1.BackupCardAction
 import centraid.core.v1.BackupMarkTone
@@ -90,6 +89,7 @@ import org.centraid.android.kit.kitTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import org.centraid.android.kit.OutlineButton
+import org.centraid.android.kit.kitCard
 import org.centraid.android.theme.centraidColor
 import org.centraid.android.theme.centraidType
 import org.centraid.design.CentraidGeometry
@@ -239,7 +239,7 @@ private fun BackupPage(
         // with Settings when Settings mends it (BackupNotifyOff).
         if (model.notify_off.isNotEmpty()) {
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(horizontal = TextEdge, vertical = 12.dp),
+                Modifier.fillMaxWidth().kitCard().padding(horizontal = TextEdge, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Sentence(model.notify_off, "backup-notify-off", amber = true)
@@ -363,7 +363,7 @@ private fun StatusCard(card: BackupCard, model: BackupHomeData, onEvent: (Backup
         else -> null
     }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(16.dp),
+        Modifier.fillMaxWidth().kitCard().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -545,7 +545,7 @@ private fun Group(heading: String, content: @Composable () -> Unit) {
                 modifier = Modifier.padding(start = TextEdge, top = 12.dp).semantics { heading() },
             )
         }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card)) { content() }
+        Column(Modifier.fillMaxWidth().kitCard()) { content() }
     }
 }
 
@@ -651,7 +651,7 @@ private fun BackupDevicePageView(model: BackupHomeData, device: BackupDevicePage
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(horizontal = TextEdge, vertical = 14.dp),
+                Modifier.fillMaxWidth().kitCard().padding(horizontal = TextEdge, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (row.held.isNotEmpty() || row.standing.isNotEmpty()) HeldLine(row, centraidType("body"), Surface.ink)
@@ -669,8 +669,7 @@ private fun BackupDevicePageView(model: BackupHomeData, device: BackupDevicePage
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
-                        .clip(RoundedCornerShape(CardRadius))
-                        .background(Surface.card)
+                        .kitCard()
                         .clickable(enabled = !device.forgetting) { confirming.value = true }
                         .testTag("backup-forget-" + row.gateway_id),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),

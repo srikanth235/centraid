@@ -1,4 +1,5 @@
 import AVFoundation
+import Observation
 import SwiftUI
 
 typealias PhotoSlideshowSleep = @MainActor (Duration) async throws -> Void
@@ -25,12 +26,17 @@ struct PhotoSectionLayout: Equatable, Sendable, Identifiable {
 /// Where the Library grid stands, for the chrome around it: whether it is scrolled away from the
 /// newest photo at the foot (the band folds to one key and the zoom switch shows), and the date at the
 /// scroll position, which the header's subtitle reads in place of the count.
-final class PhotoScrollState: ObservableObject {
-    @Published var away = false
-    @Published var date = ""
-    @Published var dragging = false
-    @Published var underBar = false
-    var switchHeight: CGFloat = 0
+@Observable
+final class PhotoScrollState {
+    var away = false
+    var date = ""
+    var dragging = false
+    var underBar = false
+    @ObservationIgnored var switchHeight: CGFloat = 0
+
+    func subtitle(fallback: String) -> String {
+        (away || dragging) && !date.isEmpty ? date : fallback
+    }
 }
 
 /// Where the thumb of the scroll indicator stands; read by the indicator alone, so a scroll redraws
@@ -39,10 +45,17 @@ final class PhotoIndicatorModel: ObservableObject {
     @Published var topIndex = 0
     @Published var visible = 0
     var foot: CGFloat?
+    var request = PhotoWindowRequest()
+    var anchor: PhotoGridWindow.Row?
+    var restoring = PhotoViewportRestore.initial
 }
 
 private struct PhotoScrollStateKey: EnvironmentKey {
     static var defaultValue: PhotoScrollState? { nil }
+}
+
+private struct PhotoLibraryFilteredKey: EnvironmentKey {
+    static let defaultValue = false
 }
 
 private struct PhotoHeaderInsetKey: EnvironmentKey {
@@ -58,6 +71,11 @@ private struct OverMediaKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    var photoLibraryFiltered: Bool {
+        get { self[PhotoLibraryFilteredKey.self] }
+        set { self[PhotoLibraryFilteredKey.self] = newValue }
+    }
+
     var photoHeaderInset: CGFloat {
         get { self[PhotoHeaderInsetKey.self] }
         set { self[PhotoHeaderInsetKey.self] = newValue }
@@ -90,14 +108,6 @@ struct PhotoSectionTopsKey: PreferenceKey {
     }
 }
 
-/// The grid's foot edge in the scroll's own space; absent while the foot is far off.
-struct PhotoFootKey: PreferenceKey {
-    static var defaultValue: CGFloat? { nil }
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-        value = nextValue() ?? value
-    }
-}
-
 enum PickMark { case none, open, chosen, existing }
 
 enum PhotoGridMath {
@@ -124,7 +134,6 @@ enum PhotoGridMath {
     static let minZoomScale: CGFloat = 1
     static let maxZoomScale: CGFloat = 4
     static let doubleTapZoomScale: CGFloat = 2.5
-    static let foot = "photo-grid-foot"
     static let dismissPull: CGFloat = 120
     /// The room left for the subtitle line the grid scrolls under at its first row.
     static let headerInset: CGFloat = 30
@@ -148,6 +157,10 @@ enum PhotoGridMath {
         return min(max(CGFloat(aspectMilli) / 1000, 0.45), 2.5)
     }
 
+    static func side(containerWidth: CGFloat, columns: Int) -> CGFloat {
+        (containerWidth - tileGap * CGFloat(columns - 1)) / CGFloat(columns)
+    }
+
     static func squareRows(
         tiles: [Centraid_Core_V1_RoomPhotoTile],
         containerWidth: CGFloat,
@@ -156,7 +169,7 @@ enum PhotoGridMath {
     ) -> [PhotoSquareRow] {
         guard containerWidth > 0, !tiles.isEmpty else { return [] }
         let columns = columns(for: zoom)
-        let side = ((containerWidth - tileGap * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down)
+        let side = side(containerWidth: containerWidth, columns: columns)
         return stride(from: 0, to: tiles.count, by: columns).map { start in
             let items = tiles[start..<min(start + columns, tiles.count)].enumerated().map { offset, tile in
                 let index = start + offset
@@ -181,7 +194,7 @@ enum PhotoGridMath {
         viewport: CGFloat
     ) -> [PhotoSectionLayout] {
         let columns = columns(for: zoom)
-        let side = ((containerWidth - tileGap * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down)
+        let side = side(containerWidth: containerWidth, columns: columns)
         let flat = sections.flatMap { section in section.tiles.map { (tile: $0, date: section.date) } }
         var ranges: [Range<Int>] = []
         var start = 0
@@ -212,6 +225,10 @@ enum PhotoGridMath {
                 rows: [PhotoSquareRow(id: id, items: items)]
             )
         }
+    }
+
+    static func packingSize(previous: CGSize, measured: CGSize, selecting: Bool) -> CGSize {
+        selecting && previous.width == measured.width && previous.height > 0 ? previous : measured
     }
 
     static func buildSections(
@@ -268,9 +285,67 @@ enum PhotoGridMath {
     }
 
     static func unresolvedPhotoReferences(_ references: [String], resolved: Set<String>) -> [String] {
-        Set(references.filter(RoomStore.isOpaquePhotoReference))
-            .subtracting(resolved)
-            .sorted()
+        var seen = Set<String>()
+        return references.filter { ref in
+            !resolved.contains(ref) && seen.insert(ref).inserted && PhotoContentLocation.isOpaque(ref)
+        }
+    }
+}
+
+struct PhotoGridReferences: Equatable {
+    let scope: String
+    let inViewer: Bool
+    let ids: [String]
+    let coming: Set<String>
+
+    init(grid: Centraid_Core_V1_RoomPhotoGrid, scope: String) {
+        self.scope = scope
+        inViewer = grid.hasViewer
+        if grid.hasViewer {
+            let current = grid.viewer.current
+            ids = (current.hasThumb ? [current.thumb.ref] : []) + grid.viewer.strip.map(\.thumb.ref)
+            coming = !grid.viewer.originalNote.isEmpty && current.hasThumb ? [current.thumb.ref] : []
+        } else {
+            var refs = [String]()
+            var placeholders = Set<String>()
+            for section in grid.sections {
+                for tile in section.tiles where tile.hasThumb {
+                    refs.append(tile.thumb.ref)
+                    if tile.originalComing { placeholders.insert(tile.thumb.ref) }
+                }
+            }
+            ids = refs
+            coming = placeholders
+        }
+    }
+
+    func reusablePaths(
+        _ paths: [String: PhotoContentLocation],
+        from previous: Self?
+    ) -> [String: PhotoContentLocation] {
+        guard let previous, scope == previous.scope, inViewer == previous.inViewer, !paths.isEmpty else { return [:] }
+        let invalid = previous.coming.symmetricDifference(coming)
+        let keep = Set(ids).subtracting(invalid)
+        return paths.filter { keep.contains($0.key) }
+    }
+
+    @MainActor
+    func load(
+        resolved: Set<String>,
+        startingAt index: Int,
+        resolve: @MainActor ([String]) async -> [String: PhotoContentLocation],
+        publish: ([String: PhotoContentLocation]) -> Void
+    ) async {
+        let size = PhotoContentLocation.batchSize
+        let start = max(0, min(index, ids.count - size))
+        let ordered = start == 0 ? ids : Array(ids[start...] + ids[..<start])
+        let missing = PhotoGridMath.unresolvedPhotoReferences(ordered, resolved: resolved)
+        for offset in stride(from: 0, to: missing.count, by: size) {
+            guard !Task.isCancelled else { return }
+            let loaded = await resolve(Array(missing[offset..<min(offset + size, missing.count)]))
+            guard !Task.isCancelled else { return }
+            if !loaded.isEmpty { publish(loaded) }
+        }
     }
 }
 
@@ -279,31 +354,35 @@ struct PhotoGridCanvasView: View {
     let grid: Centraid_Core_V1_RoomPhotoGrid
     let callbacks: RoomCallbacks
     let slideshowSleep: PhotoSlideshowSleep
+    private let contentLoadID: PhotoGridReferences
+    private let place: String
 
     init(
         grid: Centraid_Core_V1_RoomPhotoGrid,
         callbacks: RoomCallbacks,
+        place: String = "",
         slideshowSleep: @escaping PhotoSlideshowSleep = { duration in
             try await Task.sleep(for: duration)
         }
     ) {
         self.grid = grid
         self.callbacks = callbacks
+        self.place = place
         self.slideshowSleep = slideshowSleep
+        contentLoadID = PhotoGridReferences(grid: grid, scope: callbacks.photoScope)
     }
 
-    @State private var containerWidth: CGFloat = 0
-    @State private var layoutZoom: Centraid_Core_V1_RoomPhotoZoom = .unspecified
-    @State private var sectionLayouts: [PhotoSectionLayout] = []
-    @State private var contentPaths: [String: PhotoContentLocation] = [:]
-    @State private var resolvedComing: Set<String> = []
-    @State private var resolvedInViewer = false
+    @State private var packingSize: CGSize = .zero
+    @State private var window = PhotoGridWindow()
+    @State private var loadedPaths: [String: PhotoContentLocation] = [:]
+    @State private var resolvedFor: PhotoGridReferences?
     @State private var pendingIndex: Int?
-    @State private var topSectionID = ""
     @State private var pagedFor = ""
     @State private var returning = false
-    @StateObject private var indicator = PhotoIndicatorModel()
+    @State private var indicator = PhotoIndicatorModel()
+    @State private var needsScrubber = false
     @State private var places = PhotoTilePlaces()
+    @GestureState private var holding = false
     @State private var run: PhotoRunDrag?
     @State private var runDeclined = false
 
@@ -320,32 +399,32 @@ struct PhotoGridCanvasView: View {
                     contentPaths: contentPaths,
                     slideshowSleep: slideshowSleep
                 )
-            } else if grid.inPage {
-                inlineGrid
             } else {
-                gridContent
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("photo-grid")
+                Group {
+                    if grid.inPage {
+                        inlineGrid
+                    } else {
+                        gridContent
+                    }
+                }
+                .simultaneousGesture(runGesture, including: grid.selecting ? .all : .subviews)
+                .coordinateSpace(name: "photo-grid")
+                .background { if grid.selecting || holding { PhotoPlaceView.Ground(places: places) } }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("photo-grid")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: grid.inPage ? nil : .infinity)
         .task(id: contentLoadID) {
-            let inViewer = grid.hasViewer
-            guard let resolve = inViewer ? callbacks.photoPaths : callbacks.photoTilePaths ?? callbacks.photoPaths
+            guard !Task.isCancelled,
+                  let resolve = grid.hasViewer ? callbacks.photoPaths : callbacks.photoTilePaths ?? callbacks.photoPaths
             else { return }
-            let refs = Set(photoReferences.filter(RoomStore.isOpaquePhotoReference))
-            let coming = comingReferences
-            // A tile's stand-in is the thumbnail and the viewer's the preview, so a stand-in resolved in one
-            // is asked for again in the other.
-            let landed = resolvedInViewer == inViewer ? resolvedComing.subtracting(coming) : resolvedComing
-            resolvedInViewer = inViewer
-            resolvedComing = coming
-            contentPaths = contentPaths.filter { refs.contains($0.key) && !landed.contains($0.key) }
-            let unresolved = PhotoGridMath.unresolvedPhotoReferences(Array(refs), resolved: Set(contentPaths.keys))
-            guard !unresolved.isEmpty else { return }
-            let loaded = await resolve(unresolved)
-            guard !Task.isCancelled else { return }
-            contentPaths.merge(loaded) { _, new in new }
+            loadedPaths = contentLoadID.reusablePaths(loadedPaths, from: resolvedFor)
+            resolvedFor = contentLoadID
+            await contentLoadID.load(resolved: Set(loadedPaths.keys), startingAt: firstReference, resolve: resolve) { batch in
+                guard resolvedFor == contentLoadID else { return }
+                loadedPaths.merge(batch) { _, new in new }
+            }
         }
     }
 
@@ -359,48 +438,26 @@ struct PhotoGridCanvasView: View {
                     PhotoGridMath.buildSections(grid.sections, containerWidth: geo.size.width, zoom: activeZoom)
                         .flatMap(\.rows)
                 ) { row in
-                    HStack(spacing: PhotoGridMath.tileGap) {
-                        ForEach(row.items) { item in
-                            PhotoTileView(
-                                item: item,
-                                imageLocation: imageLocation(for: item.tile.thumb.ref),
-                                places: nil,
-                                selecting: grid.selecting,
-                                onTap: callbacks.tap
-                            )
-                        }
-                    }
+                    photoTiles(row.items)
                 }
             }
         }
         .aspectRatio(CGFloat(columns) / CGFloat(lines), contentMode: .fit)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.bottom, 8)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("photo-grid")
     }
 
-    private var photoReferences: [String] {
-        if grid.hasViewer {
-            let current = grid.viewer.current.hasThumb ? [grid.viewer.current.thumb.ref] : []
-            return current + grid.viewer.strip.map(\.thumb.ref)
-        }
-        return grid.sections.flatMap(\.tiles).compactMap { $0.hasThumb ? $0.thumb.ref : nil }
+    private var firstReference: Int {
+        guard grid.library, !grid.hasViewer else { return 0 }
+        let count = contentLoadID.ids.count
+        let older = max(0, Int(grid.scrubber.total) - Int(grid.newerCount) - count)
+        if let pendingIndex { return pendingIndex - older }
+        return grid.newerCount == 0 ? count : indicator.topIndex - older
     }
 
-    /// The refs whose original is still coming back, so the path drawn for them is the preview standing
-    /// in. A ref that leaves this set is resolved again, which is how the original replaces its preview.
-    private var comingReferences: Set<String> {
-        if grid.hasViewer {
-            let current = grid.viewer.current
-            return !grid.viewer.originalNote.isEmpty && current.hasThumb ? [current.thumb.ref] : []
-        }
-        return Set(grid.sections.flatMap(\.tiles).compactMap { $0.originalComing && $0.hasThumb ? $0.thumb.ref : nil })
-    }
-
-    private var contentLoadID: String {
-        let coming = comingReferences.sorted().joined(separator: "|")
-        return "\(callbacks.photoScope)|\(grid.hasViewer)|\(photoReferences.sorted().joined(separator: "|"))|\(coming)"
+    private var contentPaths: [String: PhotoContentLocation] {
+        guard let resolvedFor, resolvedFor.scope == contentLoadID.scope,
+              resolvedFor.inViewer == contentLoadID.inViewer else { return [:] }
+        return loadedPaths
     }
 
     private func imageLocation(for reference: String) -> PhotoContentLocation? {
@@ -410,6 +467,7 @@ struct PhotoGridCanvasView: View {
     }
 
     static func localFilePath(_ reference: String) -> String? {
+        guard !reference.isEmpty, UUID(uuidString: reference) == nil else { return nil }
         let url: URL
         if let candidate = URL(string: reference), candidate.isFileURL {
             url = candidate
@@ -431,161 +489,177 @@ struct PhotoGridCanvasView: View {
         emitZoom(order[next])
     }
 
-    private var loadedCount: Int {
-        sectionLayouts.reduce(0) { $0 + $1.rows.reduce(0) { $0 + $1.items.count } }
-    }
-
-    private var libraryTotal: Int {
-        grid.hasScrubber ? Int(grid.scrubber.total) : loadedCount
-    }
-
     @Environment(\.pagePlace) private var pagePlace
     @Environment(\.photoHeaderInset) private var measuredHeaderInset
     private var headerInset: CGFloat { grid.library ? measuredHeaderInset : 0 }
 
+    private func photoTiles(_ items: [PhotoSquareItem]) -> some View {
+        return HStack(spacing: PhotoGridMath.tileGap) {
+            ForEach(items) { item in
+                PhotoTileView(
+                    item: item,
+                    imageLocation: imageLocation(for: item.tile.thumb.ref),
+                    places: grid.selecting || holding ? places : nil,
+                    selecting: grid.selecting,
+                    holding: $holding,
+                    onTap: callbacks.tap,
+                    onSelect: selectAction(for: item.tile)
+                )
+            }
+        }
+    }
+
+    private func photoRow(_ row: PhotoGridWindow.Row) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !row.heading.isEmpty {
+                Text(row.heading)
+                    .kitType(row.note ? .meta : .section)
+                    .foregroundStyle(row.note ? Surface.meta : Surface.ink)
+                    .lineLimit(row.note ? 2 : 1)
+                    .minimumScaleFactor(row.note ? 1 : 0.5)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .visualEffect { [library = grid.library, headerInset] content, place in
+                        content.opacity(library
+                            ? PhotoGridMath.headingOpacity(top: place.frame(in: .named("photo-scroll")).minY, under: headerInset)
+                            : 1)
+                    }
+                    .padding(.top, row.note ? 0 : 24)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            photoTiles(row.items)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if grid.library && !window.uniform {
+                    GeometryReader { marker in
+                        Color.clear.preference(
+                            key: PhotoSectionTopsKey.self,
+                            value: [row.id: marker.frame(in: .named("photo-scroll")).minY]
+                        )
+                    }
+                }
+            }
+        }
+        .padding(.top, row.heading.isEmpty ? PhotoGridMath.tileGap : 0)
+        .id(row.id)
+    }
+
+    @ViewBuilder private var gridRows: some View {
+        if grid.library, !grid.nextPageFailed.isEmpty {
+            NextPageFailed(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
+        }
+        ForEach(window.rows) { row in
+            photoRow(row)
+        }
+        if !grid.library {
+            NextPageFoot(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
+        }
+    }
+
+    private func scrollContent(height: CGFloat) -> some View {
+        Group {
+            if grid.library, window.zoom == .months || window.zoom == .years,
+               !window.windowed, grid.nextPageSelectorID.isEmpty, window.loaded.count <= 50 {
+                VStack(alignment: .leading, spacing: 0) { gridRows }
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) { gridRows }
+            }
+        }
+        .padding(.top, window.leadingHeight)
+        .padding(.bottom, grid.library ? window.trailingHeight : 72)
+        .keepsPlace(place, underBar: grid.library)
+        .onGeometryChange(for: CGFloat.self) { content in
+            content.frame(in: .named("photo-scroll")).maxY
+        } action: { foot in
+            guard grid.library else { return }
+            indicator.foot = foot
+            let away = PhotoGridMath.away(
+                foot: foot,
+                viewport: height,
+                switchHeight: scrollState?.away == true ? scrollState?.switchHeight ?? 0 : 0
+            )
+            if scrollState?.away != away { scrollState?.away = away }
+        }
+        .onGeometryChange(for: Bool.self) { [window, headerInset] content in
+            window.needsScrubber(contentHeight: content.size.height, viewport: height - headerInset)
+        } action: { needed in
+            needsScrubber = needed
+        }
+        .onGeometryChange(for: Bool.self) { [headerInset] content in
+            content.frame(in: .named("photo-scroll")).minY < headerInset - 1
+        } action: { under in
+            guard grid.library else { return }
+            scrollState?.underBar = under
+        }
+        .onGeometryChange(for: Range<Int>?.self) { [window, headerInset] content in
+            window.visibleRange(top: content.frame(in: .named("photo-scroll")).minY, inset: headerInset, height: height)
+        } action: { range in
+            if let range { followScroll(range) }
+        }
+    }
+
     private var gridContent: some View {
         GeometryReader { geo in
             ScrollViewReader { proxy in
-            ZStack(alignment: .bottom) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if grid.library, !grid.nextPageFailed.isEmpty {
-                            NextPageFailed(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
-                        }
-                        ForEach(sectionLayouts) { section in
-                            VStack(alignment: .leading, spacing: 6) {
-                                if !section.heading.isEmpty {
-                                    Text(section.heading)
-                                        .kitType(section.note ? .meta : .section)
-                                        .foregroundStyle(section.note ? Surface.meta : Surface.ink)
-                                        .lineLimit(section.note ? 2 : 1)
-                                        .minimumScaleFactor(section.note ? 1 : 0.5)
-                                        .padding(.horizontal, CentraidGeometry.pageMargin)
-                                        .visualEffect { [library = grid.library, headerInset] content, place in
-                                            content.opacity(library
-                                                ? PhotoGridMath.headingOpacity(top: place.frame(in: .named("photo-scroll")).minY, under: headerInset)
-                                                : 1)
-                                        }
-                                        .padding(.top, section.note ? 0 : 24)
-                                        .accessibilityAddTraits(.isHeader)
-                                }
-                                VStack(alignment: .leading, spacing: PhotoGridMath.tileGap) {
-                                    ForEach(section.rows) { row in
-                                        HStack(spacing: PhotoGridMath.tileGap) {
-                                            ForEach(row.items) { item in
-                                                PhotoTileView(
-                                                    item: item,
-                                                    imageLocation: imageLocation(for: item.tile.thumb.ref),
-                                                    places: grid.selecting ? places : nil,
-                                                    selecting: grid.selecting,
-                                                    onTap: callbacks.tap
-                                                )
-                                            }
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                }
-                            }
-                            .padding(.top, section.heading.isEmpty ? PhotoGridMath.tileGap : 0)
-                            .id(section.id)
-                            .background(GeometryReader { marker in
-                                Color.clear.preference(
-                                    key: PhotoSectionTopsKey.self,
-                                    value: grid.library ? [section.id: marker.frame(in: .named("photo-scroll")).minY] : [:]
-                                )
-                            })
-                        }
-                        if !grid.library {
-                            NextPageFoot(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
-                        }
-                        Color.clear
-                            .frame(height: 0)
-                            .id(PhotoGridMath.foot)
-                            .background(GeometryReader { marker in
-                                Color.clear.preference(
-                                    key: PhotoFootKey.self,
-                                    value: marker.frame(in: .named("photo-scroll")).minY
-                                )
-                            })
+                ZStack(alignment: .bottom) {
+                    ScrollView {
+                        scrollContent(height: geo.size.height)
                     }
-                    .padding(.bottom, grid.library ? 0 : 72)
-                    .keepsPlace(underBar: grid.library)
-                    .onGeometryChange(for: Bool.self) { [headerInset] content in
-                        content.frame(in: .named("photo-scroll")).minY < headerInset - 1
-                    } action: { under in
-                        guard grid.library else { return }
-                        scrollState?.underBar = under
+                    .coordinateSpace(name: "photo-scroll")
+                    .scrollIndicators(grid.library && grid.hasScrubber && !grid.selecting ? .hidden : .automatic)
+                    .modifier(PhotoLibraryScroll(library: grid.library, inset: headerInset, fromFoot: !returning))
+                    .onPreferenceChange(PhotoSectionTopsKey.self) { tops in
+                        guard grid.library, !window.uniform,
+                              let range = window.visibleRange(tops: tops, inset: headerInset, height: geo.size.height)
+                        else { return }
+                        followScroll(range)
+                    }
+                    .onDisappear {
+                        scrollState?.away = false
+                        scrollState?.underBar = false
+                        scrollState?.date = ""
+                        scrollState?.dragging = false
+                        indicator.request = PhotoWindowRequest()
+                        indicator.anchor = nil
+                        indicator.restoring = .initial
+                        pendingIndex = nil
+                    }
+                    .simultaneousGesture(
+                        MagnifyGesture().onEnded { stepZoom(by: $0.magnification) }
+                    )
+                    .scrollDisabled(run != nil || holding)
+                    .modifier(PhotoFootEdge(library: grid.library))
+
+                    if grid.library, grid.hasScrubber, !grid.selecting, needsScrubber {
+                        PhotoScrollIndicator(
+                            model: indicator,
+                            total: window.total,
+                            a11yLabel: grid.scrubber.a11YLabel,
+                            onDragging: { scrollState?.dragging = $0 },
+                            onPosition: { index in scrub(to: index, proxy: proxy) }
+                        )
+                        .padding(.top, headerInset + 8)
+                        .padding(.bottom, 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                     }
                 }
-                .coordinateSpace(name: "photo-scroll")
-                .scrollIndicators(grid.library && grid.hasScrubber && !grid.selecting ? .hidden : .automatic)
-                .modifier(PhotoLibraryScroll(library: grid.library, inset: headerInset, fromFoot: !returning))
-                .onPreferenceChange(PhotoFootKey.self) { foot in
-                    guard grid.library else { return }
-                    indicator.foot = foot
-                    let away = PhotoGridMath.away(
-                        foot: foot,
-                        viewport: geo.size.height,
-                        switchHeight: scrollState?.away == true ? scrollState?.switchHeight ?? 0 : 0
-                    )
-                    if scrollState?.away != away { scrollState?.away = away }
+                .onChange(of: geo.size.height) { old, _ in
+                    if grid.library, window.loaded.upperBound == window.total, let newest = window.rows.last,
+                       let foot = indicator.foot, foot <= old + 1 {
+                        proxy.scrollTo(newest.id, anchor: .bottom)
+                    }
                 }
-                .onPreferenceChange(PhotoSectionTopsKey.self) { tops in
-                    followScroll(tops: tops, viewport: geo.size.height)
+                .onChange(of: headerInset) { old, new in
+                    if grid.library, window.loaded.upperBound == window.total, let newest = window.rows.last,
+                       let foot = indicator.foot, foot <= geo.size.height + abs(new - old) + 1 {
+                        proxy.scrollTo(newest.id, anchor: .bottom)
+                    }
                 }
-                .onDisappear {
-                    scrollState?.away = false
-                    scrollState?.underBar = false
-                    scrollState?.date = ""
+                .onChange(of: window) { old, _ in
+                    windowChanged(from: old, proxy: proxy)
                 }
-                .simultaneousGesture(
-                    MagnifyGesture().onEnded { stepZoom(by: $0.magnification) }
-                )
-                .scrollDisabled(run != nil)
-                .simultaneousGesture(runGesture, including: grid.selecting ? .all : .subviews)
-                .background { if grid.selecting { PhotoPlaceView.Ground(places: places) } }
-                .modifier(PhotoFootEdge(library: grid.library))
-
-                if grid.library, grid.hasScrubber, !grid.selecting {
-                    PhotoScrollIndicator(
-                        model: indicator,
-                        total: libraryTotal,
-                        loaded: loadedCount,
-                        a11yLabel: grid.scrubber.a11YLabel,
-                        onDragging: { scrollState?.dragging = $0 },
-                        onPosition: { index in scrub(to: index, proxy: proxy) }
-                    )
-                    .padding(.top, headerInset + 8)
-                    .padding(.bottom, 8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                }
-
-            }
-            .onChange(of: geo.size.height) { old, _ in
-                if grid.library, let foot = indicator.foot, foot <= old + 1 {
-                    proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom)
-                }
-            }
-            .onChange(of: headerInset) { old, new in
-                if grid.library, let foot = indicator.foot, foot <= geo.size.height + abs(new - old) + 1 {
-                    proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom)
-                }
-            }
-            .onChange(of: sectionLayouts) { old, new in
-                if grid.library, old.isEmpty, !returning {
-                    Task { proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom) }
-                }
-                if let target = pendingIndex, let id = sectionID(forLibraryIndex: target, in: new) {
-                    pendingIndex = nil
-                    proxy.scrollTo(id, anchor: .top)
-                } else if grid.library, let oldFirst = old.first?.id, let newFirst = new.first?.id,
-                          oldFirst != newFirst, !topSectionID.isEmpty {
-                    proxy.scrollTo(topSectionID, anchor: .top)
-                }
-            }
             }
             .onAppear {
-                returning = pagePlace?.kept("") != nil
+                returning = pagePlace?.kept(place) != nil
                 updateLayout(geo.size)
             }
             .onChange(of: geo.size) { _, size in
@@ -597,110 +671,136 @@ struct PhotoGridCanvasView: View {
         }
     }
 
-    private func followScroll(tops: [String: CGFloat], viewport: CGFloat) {
-        guard grid.library, !sectionLayouts.isEmpty else { return }
-        let counts = sectionLayouts.map { $0.rows.reduce(0) { $0 + $1.items.count } }
-        let heights = sectionLayouts.map { layout in
-            layout.rows.reduce(CGFloat(0)) { $0 + ($1.items.first?.side ?? 0) + PhotoGridMath.tileGap }
-                + (layout.heading.isEmpty ? 0 : 40)
-        }
-        let realized = sectionLayouts.indices.compactMap { index in
-            tops[sectionLayouts[index].id].map { (index: index, top: $0) }
-        }
-        let at = PhotoIndicatorMath.sectionAtTop(
-            tops: realized.map { ($0.index, $0.top) },
-            inset: headerInset
-        )
-        guard let at else { return }
-        let top = tops[sectionLayouts[at].id] ?? 0
-        let within = PhotoIndicatorMath.within(top: top, inset: headerInset, height: heights[at])
-        let index = counts.prefix(at).reduce(0, +) + Int(CGFloat(counts[at]) * within)
-        let side = sectionLayouts[at].rows.first?.items.first?.side ?? 1
-        let visible = PhotoGridMath.columns(for: activeZoom) * Int((viewport / max(side + PhotoGridMath.tileGap, 1)).rounded(.up))
+    private func followScroll(_ visible: Range<Int>) {
+        guard grid.library, !visible.isEmpty, indicator.anchor == nil else { return }
+        let tracking = indicator.restoring.trackingScroll
+        guard indicator.restoring.accepts(visible, loaded: window.loaded) else { return }
+        let index = visible.lowerBound
         if indicator.topIndex != index { indicator.topIndex = index }
-        if indicator.visible != visible { indicator.visible = visible }
-        let section = sectionLayouts[at]
-        if topSectionID != section.id { topSectionID = section.id }
-        if scrollState?.date != section.date { scrollState?.date = section.date }
-        if !grid.nextPageSelectorID.isEmpty, grid.nextPageFailed.isEmpty, at == 0, top > -viewport,
-           pagedFor != grid.nextPageSelectorID {
+        if indicator.visible != visible.count { indicator.visible = visible.count }
+        if let row = window.row(containing: index), scrollState?.date != row.date { scrollState?.date = row.date }
+        // The grouped stack measures its headings after the first layout of the target row.
+        if !tracking, window.windowed, !window.uniform { return }
+        guard pendingIndex == nil, run == nil, !holding, scrollState?.dragging != true, grid.nextPageFailed.isEmpty else { return }
+        indicator.request.observe(visible)
+        if let target = window.request(for: visible) {
+            requestWindow(at: target)
+        } else if !grid.hasScrubber, !grid.nextPageSelectorID.isEmpty,
+                  index == 0, pagedFor != grid.nextPageSelectorID {
             pagedFor = grid.nextPageSelectorID
             callbacks.tap(grid.nextPageSelectorID)
         }
     }
 
-    private func sectionID(forLibraryIndex target: Int, in layouts: [PhotoSectionLayout]) -> String? {
-        let counts = layouts.map { $0.rows.reduce(0) { $0 + $1.items.count } }
-        let unloaded = max(libraryTotal - counts.reduce(0, +), 0)
-        guard target >= unloaded else { return layouts.first?.id }
-        var local = target - unloaded
-        for (index, count) in counts.enumerated() {
-            if local < count { return layouts[index].id }
-            local -= count
+    private func windowChanged(from old: PhotoGridWindow, proxy: ScrollViewProxy) {
+        guard grid.library else { return }
+        let replay = indicator.request.finish(from: old, to: window)
+        let anchor = indicator.anchor
+        indicator.anchor = nil
+        if !grid.hasScrubber {
+            pendingIndex = nil
+            indicator.request = PhotoWindowRequest()
+        } else if !window.windowed, !grid.nextPageSelectorID.isEmpty, grid.nextPageFailed.isEmpty {
+            if pendingIndex == nil {
+                pendingIndex = window.total - 1
+                if let newest = window.rows.last { proxy.scrollTo(newest.id, anchor: .bottom) }
+            }
+            requestWindow(at: pendingIndex ?? 0)
+            return
         }
-        return layouts.last?.id
+        if let target = pendingIndex {
+            scrub(to: target, proxy: proxy)
+        } else if old.rows.isEmpty {
+            if !returning, let newest = window.rows.last { proxy.scrollTo(newest.id, anchor: .bottom) }
+        } else if let anchor, let row = window.restoring(anchor) {
+            indicator.restoring = .row(row.indices)
+            proxy.scrollTo(row.id, anchor: old.zoom == window.zoom ? .top : .center)
+        } else if let replay {
+            followScroll(replay)
+        } else if let row = window.row(containing: indicator.topIndex), scrollState?.date != row.date {
+            scrollState?.date = row.date
+        }
     }
 
     private func updateLayout(_ size: CGSize) {
-        let width = size.width > 0 ? size.width : containerWidth
+        let width = size.width > 0 ? size.width : packingSize.width
         guard width > 0 else { return }
-        containerWidth = width
-        sectionLayouts = PhotoGridMath.buildSections(
+        let measured = CGSize(width: width, height: size.height - headerInset)
+        let packing = PhotoGridMath.packingSize(previous: packingSize, measured: measured, selecting: grid.selecting)
+        packingSize = packing
+        let sections = PhotoGridMath.buildSections(
             grid.sections,
             containerWidth: width,
             zoom: activeZoom,
             library: grid.library,
-            viewport: grid.nextPageSelectorID.isEmpty ? size.height - headerInset : 0
+            viewport: grid.nextPageSelectorID.isEmpty ? packing.height : 0
         )
-        layoutZoom = activeZoom
+        let next = PhotoGridWindow(
+            sections: sections,
+            total: grid.hasScrubber ? Int(grid.scrubber.total) : 0,
+            newer: grid.hasNewerCount ? Int(grid.newerCount) : nil,
+            zoom: activeZoom
+        )
+        if grid.library, indicator.anchor == nil,
+           next.zoom != window.zoom || (!next.uniform && next.rows.first?.id != window.rows.first?.id) {
+            let offset = next.zoom == window.zoom ? 0 : indicator.visible / 2
+            indicator.anchor = window.row(containing: indicator.topIndex + offset)
+                ?? window.row(containing: indicator.topIndex)
+        }
+        window = next
     }
 
     private func scrub(to index: Int, proxy: ScrollViewProxy) {
-        let target = min(max(index, 0), max(libraryTotal - 1, 0))
-        let unloaded = max(libraryTotal - loadedCount, 0)
-        if target >= unloaded, let id = sectionID(forLibraryIndex: target, in: sectionLayouts) {
-            pendingIndex = nil
-            proxy.scrollTo(id, anchor: .top)
+        guard window.total > 0 else { return }
+        let target = min(max(index, 0), window.total - 1)
+        guard !indicator.request.inFlight, let row = window.row(containing: target) else {
+            pendingIndex = target
+            requestWindow(at: target)
             return
         }
-        pendingIndex = target
-        var scrubbed = Centraid_Core_V1_RoomPhotoScrubbed()
-        scrubbed.position = UInt32(max(libraryTotal - target, 0))
+        pendingIndex = nil
+        indicator.restoring = window.uniform ? .initial : .row(row.indices)
+        if target == window.total - 1 {
+            proxy.scrollTo(row.id, anchor: .bottom)
+        } else {
+            proxy.scrollTo(row.id, anchor: target == 0 ? .top : .center)
+        }
+    }
+
+    private func requestWindow(at index: Int) {
+        guard grid.hasScrubber, indicator.request.begin() else { return }
         var event = Centraid_Core_V1_RoomCanvasEvent()
         event.selectorID = "photo-grid-scrub"
-        event.kind = .photoScrub(scrubbed)
+        event.kind = .photoScrub(window.scrub(to: index))
         callbacks.canvas(event)
     }
 
-    private var flatTiles: [PhotoSquareItem] {
-        sectionLayouts.flatMap { $0.rows.flatMap(\.items) }
-    }
-
     private var runGesture: some Gesture {
-        DragGesture(minimumDistance: 10)
+        let selected: Set<String> = grid.selecting
+            ? Set(grid.sections.lazy.flatMap(\.tiles).filter(\.selected).map(\.thumb.ref))
+            : []
+        return DragGesture(minimumDistance: 10)
             .onChanged { value in
                 if run == nil {
                     guard !runDeclined else { return }
-                    let flat = flatTiles
                     guard abs(value.translation.width) >= abs(value.translation.height),
                           let startID = places.photo(at: value.startLocation),
-                          let start = flat.firstIndex(where: { $0.tile.thumb.ref == startID })
+                          let start = contentLoadID.ids.firstIndex(of: startID)
                     else {
                         runDeclined = true
                         return
                     }
                     run = PhotoRunDrag(
-                        ids: flat.map { $0.tile.thumb.ref },
+                        ids: contentLoadID.ids,
                         start: start,
-                        target: !flat[start].tile.selected
+                        target: !selected.contains(startID)
                     )
                 }
                 guard var current = run,
                       let id = places.photo(at: value.location),
                       let index = current.ids.firstIndex(of: id)
                 else { return }
-                let selected = Dictionary(uniqueKeysWithValues: flatTiles.map { ($0.tile.thumb.ref, $0.tile.selected) })
-                let sends = current.advance(to: index) { selected[$0] ?? false }
+                let sends = current.advance(to: index) { selected.contains($0) }
                 run = current
                 for send in sends { emitRun(send.ids, picked: send.picked) }
             }
@@ -710,12 +810,28 @@ struct PhotoGridCanvasView: View {
             }
     }
 
-    private func emitRun(_ ids: [String], picked: Bool) {
+    private func selectAction(for tile: Centraid_Core_V1_RoomPhotoTile) -> ((DragGesture.Value?) -> Void)? {
+        guard !grid.selecting, !grid.selectSelectorID.isEmpty,
+              !tile.existing, !tile.selectorID.isEmpty, !tile.thumb.ref.isEmpty
+        else { return nil }
+        return { drag in
+            let ids = PhotoRunMath.held(
+                ids: contentLoadID.ids,
+                tile: tile.thumb.ref,
+                start: drag.flatMap { places.photo(at: $0.startLocation) },
+                end: drag.flatMap { places.photo(at: $0.location) },
+                translation: drag?.translation ?? .zero
+            )
+            if !ids.isEmpty { emitRun(ids, picked: true, selector: grid.selectSelectorID) }
+        }
+    }
+
+    private func emitRun(_ ids: [String], picked: Bool, selector: String = "photo-grid-run") {
         var picks = Centraid_Core_V1_RoomPhotoRunPicked()
         picks.photoIds = ids
         picks.picked = picked
         var event = Centraid_Core_V1_RoomCanvasEvent()
-        event.selectorID = "photo-grid-run"
+        event.selectorID = selector
         event.kind = .photoRun(picks)
         callbacks.canvas(event)
     }
@@ -735,23 +851,37 @@ private struct PhotoTileView: View {
     let imageLocation: PhotoContentLocation?
     let places: PhotoTilePlaces?
     let selecting: Bool
+    let holding: GestureState<Bool>
     let onTap: (String) -> Void
+    let onSelect: ((DragGesture.Value?) -> Void)?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var movieClock = ""
     private var tile: Centraid_Core_V1_RoomPhotoTile { item.tile }
 
     private var mark: PickMark { PhotoGridMath.pickMark(selecting: selecting, selected: tile.selected, existing: tile.existing) }
 
+    private func activate() {
+        if !tile.selectorID.isEmpty, !tile.existing {
+            onTap(tile.selectorID)
+        }
+    }
+
     var body: some View {
+        let drag = DragGesture(minimumDistance: 0, coordinateSpace: .named("photo-grid"))
+        let hold = onSelect == nil ? nil : LongPressGesture()
+            .sequenced(before: drag.updating(holding) { _, active, _ in active = true })
         ZStack {
             Surface.fill
             if let imageLocation {
                 ContentImage(
                     path: imageLocation.path,
                     assetIdentifier: imageLocation.assetIdentifier,
+                    videoMediaType: imageLocation.videoMediaType,
+                    onVideoDuration: { movieClock = $0 },
                     targetEdge: item.side
                 )
                     .frame(width: item.side, height: item.side)
@@ -762,43 +892,11 @@ private struct PhotoTileView: View {
         .frame(width: item.side, height: item.side)
         .clipped()
         .overlay { if tile.existing { Surface.page.opacity(0.55) } }
-        .overlay(alignment: .bottomLeading) {
-            if tile.starred {
-                CentraidIconView(iconKey: "Star", tint: Color.white, size: 14, solid: true)
-                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
-                    .padding(6)
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            HStack(spacing: 4) {
-                if !tile.durationLabel.isEmpty {
-                    Text(tile.durationLabel)
-                        .kitType(.badge)
-                        .kitHeld()
-                        .kitStrong()
-                        .foregroundStyle(imageLocation == nil ? Surface.meta : Color.white)
-                        .shadow(color: .black.opacity(imageLocation == nil ? 0 : 0.5), radius: 2, y: 1)
-                }
-                if !tile.badge.isEmpty {
-                    Text(tile.badge)
-                        .kitType(.badge)
-                        .kitHeld()
-                        .kitStrong()
-                        .foregroundStyle(Surface.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Surface.card, in: Capsule())
-                }
-                if tile.originalComing {
-                    CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
-                        .frame(width: 22, height: 22)
-                        .background(Surface.card.opacity(0.8), in: Circle())
-                }
-            }
-            .padding(6)
-        }
+        .photoTileMarks(
+            tile,
+            duration: tile.durationLabel.isEmpty && tile.kind == .video ? movieClock : tile.durationLabel,
+            drawn: imageLocation != nil
+        )
         .overlay(alignment: .topTrailing) {
             if mark == .existing {
                 CentraidIconView(iconKey: "Check", tint: Surface.meta, size: 12)
@@ -825,17 +923,23 @@ private struct PhotoTileView: View {
         .contentShape(Rectangle())
         // Not a button: one also fires when a drag that began on it ends near it, which took the first
         // photo of a run out again.
-        .onTapGesture {
-            if !tile.selectorID.isEmpty, !tile.existing {
-                onTap(tile.selectorID)
+        .gesture(hold.exclusively(before: TapGesture()).onEnded { gesture in
+            switch gesture {
+            case .first(.second(true, let drag)): onSelect?(drag)
+            case .first: onSelect?(nil)
+            case .second: activate()
             }
-        }
+        })
         .background {
             if let places { PhotoPlaceView.Tile(ref: tile.thumb.ref, places: places) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenLabel)
         .accessibilityAddTraits(tile.selected ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction(.default, activate)
+        .accessibilityActions {
+            if let onSelect { Button(KitWords.SELECT) { onSelect(nil) } }
+        }
         .modifier(OptionalIdentifier(identifier: tile.selectorID))
     }
 
@@ -867,7 +971,11 @@ private struct PhotoViewerView: View {
     @State private var dragStartOffset: CGSize = .zero
     @State private var dismissDrag: CGFloat = 0
     @State private var chromeHidden = false
-    @State private var video: PhotoVideoModel?
+    @State private var video: MediaPlayback?
+    @StateObject private var live = LivePhotoPlayback()
+    @GestureState private var holdsClip = false
+    @State private var heldClip = false
+    @State private var barFoot: CGFloat = 0
 
     @State private var slideshowPaused = false
     @State private var slideshowHeld = false
@@ -906,9 +1014,20 @@ private struct PhotoViewerView: View {
             ZStack {
                 ground.ignoresSafeArea()
 
+                if !detailsOpen {
+                    mediaStage(in: wholeScreen(geo))
+                        .ignoresSafeArea()
+                        .offset(y: dismissDrag)
+                        .opacity(pulledOpacity)
+                }
                 VStack(spacing: 0) {
                     if !viewer.slideshow, !viewer.title.isEmpty, !chromeHidden {
                         viewerBar
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barFoot = $0 }
+                    }
+                    if viewer.hasLive, !viewer.slideshow, !chromeHidden, !detailsOpen {
+                        LivePhotoBar(live: viewer.live, ready: live.ready, onTap: callbacks.tap)
+                            .padding(.top, livePhotoTop(geo))
                     }
                     if detailsOpen {
                         ScrollView {
@@ -920,26 +1039,38 @@ private struct PhotoViewerView: View {
                             }
                         }
                     } else {
-                        mediaStage(in: geo.size)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .offset(y: dismissDrag)
-
-                        videoTransport
-
-                        if PhotoGridMath.showsStrip(chromeHidden: chromeHidden, detailsOpen: detailsOpen, slideshow: viewer.slideshow, neighbours: viewer.strip.count) {
-                            PhotoStrip(
-                                items: viewer.strip,
-                                contentPaths: contentPaths,
-                                onPage: emitPage
-                            )
-                            .padding(.bottom, 8)
+                        Spacer(minLength: 0)
+                    }
+                    VStack(spacing: 8) {
+                        if !detailsOpen {
+                            videoTransport
+                                .bandGround(Capsule(), solid: "bgElev")
+                                .padding(.horizontal, CentraidGeometry.pageMargin)
+                            if PhotoGridMath.showsStrip(chromeHidden: chromeHidden, detailsOpen: detailsOpen, slideshow: viewer.slideshow, neighbours: viewer.strip.count) {
+                                PhotoStrip(
+                                    items: viewer.strip,
+                                    contentPaths: contentPaths,
+                                    onPage: emitPage
+                                )
+                            }
+                        }
+                        if !viewer.slideshow, !chromeHidden {
+                            if viewer.hasLive, live.ready, !detailsOpen, !viewer.live.holdHint.isEmpty {
+                                Text(viewer.live.holdHint)
+                                    .multilineTextAlignment(.center)
+                                    .kitType(.meta)
+                                    .foregroundStyle(Surface.meta)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                    .bandGround(Capsule(), solid: "bgElev")
+                                    .accessibilityHidden(true)
+                            }
+                            viewerFooter
                         }
                     }
-                    if !viewer.slideshow, !chromeHidden {
-                        viewerFooter
-                    }
+                    .pageToolbar()
                 }
-                .opacity(1 - min(dismissDrag / 600, 0.4))
+                .opacity(pulledOpacity)
             }
             .environment(\.colorScheme, viewer.slideshow ? .dark : scheme)
             .statusBarHidden(barsHidden)
@@ -956,17 +1087,31 @@ private struct PhotoViewerView: View {
                       let resolve = callbacks.videoSource
                 else { return }
                 let location = await resolve(currentRef)
-                let item = if let location { await PhotoVideoModel.playerItem(for: location) } else { nil as AVPlayerItem? }
+                let item = if let location { await MediaPlayback.playerItem(for: location) } else { nil as AVPlayerItem? }
                 guard !Task.isCancelled else { return }
                 guard let item else {
                     callbacks.tap("viewer/original-unavailable")
                     return
                 }
-                video = PhotoVideoModel(item: item)
+                video = MediaPlayback(item: item)
             }
-            .onDisappear { releaseVideo() }
+            .task(id: liveClipRef) {
+                live.close()
+                guard !liveClipRef.isEmpty, let find = callbacks.liveClip else { return }
+                let clip = await find(viewer.live.motionRef)
+                guard !Task.isCancelled else { return }
+                live.load(clip)
+                live.setSound(viewer.live.soundOn)
+                live.show(plays: viewer.live.plays)
+            }
+            .onChange(of: viewer.live.plays) { _, plays in live.show(plays: plays) }
+            .onChange(of: viewer.live.soundOn) { _, on in live.setSound(on) }
+            .onChange(of: holdsClip) { _, on in holdClip(on) }
+            .onDisappear {
+                releaseVideo()
+                live.close()
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-                video?.pause()
                 slideshowPaused = true
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -988,8 +1133,44 @@ private struct PhotoViewerView: View {
     @ViewBuilder
     private var videoTransport: some View {
         if let video, showsTransport {
-            PhotoVideoTransport(video: video)
+            MediaTransport(playback: video, identifier: "photo-video")
                 .padding(.vertical, 4)
+        }
+    }
+
+    private var pulledOpacity: Double { 1 - min(dismissDrag / 600, 0.4) }
+
+    private func wholeScreen(_ geo: GeometryProxy) -> CGSize {
+        let edges = geo.safeAreaInsets
+        return CGSize(
+            width: geo.size.width + edges.leading + edges.trailing,
+            height: geo.size.height + edges.top + edges.bottom
+        )
+    }
+
+    private var liveClipRef: String {
+        viewer.hasLive && !viewer.slideshow && !viewer.live.motionRef.isEmpty ? "\(currentRef)|\(viewer.live.motionRef)" : ""
+    }
+
+    /// On the photo's own top edge, or under the bar when the photo reaches behind it.
+    private func livePhotoTop(_ geo: GeometryProxy) -> CGFloat {
+        let screen = wholeScreen(geo)
+        let aspect = PhotoGridMath.aspectRatio(for: viewer.current.aspectMilli)
+        let photoTop = (screen.height - min(screen.height, screen.width / aspect)) / 2
+        return max(0, photoTop + 8 - geo.safeAreaInsets.top - barFoot)
+    }
+
+    private func holdClip(_ on: Bool) {
+        if on {
+            heldClip = true
+            live.hold(true)
+            return
+        }
+        live.hold(false)
+        // The finger that lets go also ends a tap, which would hide the bars.
+        Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            heldClip = false
         }
     }
 
@@ -1015,15 +1196,23 @@ private struct PhotoViewerView: View {
             ZStack {
                 if isVideo { Color.black } else { Surface.fill }
                 if let video {
-                    PhotoVideoSurface(player: video.player)
+                    MediaVideoSurface(player: video.player)
                 } else if let imageLocation {
                     ContentImage(
                         path: imageLocation.path,
                         assetIdentifier: imageLocation.assetIdentifier,
-                        targetEdge: max(size.width, size.height)
+                        videoMediaType: imageLocation.videoMediaType,
+                        targetEdge: max(size.width, size.height),
+                        fit: true
                     )
                 } else if viewer.hasCurrent {
-                    CentraidIconView(iconKey: mediaIcon(viewer.current.kind), tint: Surface.meta, size: 36)
+                    CentraidIconView(iconKey: viewer.current.kind.placeholderIcon, tint: Surface.meta, size: 36)
+                }
+                if viewer.hasLive, live.ready {
+                    MediaVideoSurface(player: live.player, gravity: .resizeAspectFill)
+                        .opacity(live.moving ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: live.moving)
+                        .accessibilityHidden(true)
                 }
             }
             .aspectRatio(aspect, contentMode: .fit)
@@ -1033,12 +1222,14 @@ private struct PhotoViewerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .contentShape(Rectangle())
-            .accessibilityLabel(alt.isEmpty ? KitWords.PHOTO_KIND_PHOTO : alt)
+            .accessibilityLabel(alt.isEmpty ? (isVideo ? KitWords.PHOTO_KIND_VIDEO : KitWords.PHOTO_KIND_PHOTO) : alt)
             .accessibilityValue(position)
             .accessibilityIdentifier("viewer/media")
             .accessibilityActions {
                 if viewer.slideshow {
                     Button(slideshowHeld ? KitWords.PLAY : KitWords.PAUSE) { slideshowHeld.toggle() }
+                } else if viewer.hasLive, viewer.live.hasPlay, live.ready {
+                    Button(viewer.live.play.label) { callbacks.tap(viewer.live.play.selectorID) }
                 }
             }
             .onTapGesture(count: 2) {
@@ -1049,7 +1240,7 @@ private struct PhotoViewerView: View {
                     slideshowHeld.toggle()
                     return
                 }
-                guard !detailsOpen else { return }
+                guard !detailsOpen, !heldClip else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { chromeHidden.toggle() }
             }
             .gesture(
@@ -1065,8 +1256,17 @@ private struct PhotoViewerView: View {
                     }
             )
             .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.3, maximumDistance: 12)
+                    .sequenced(before: DragGesture(minimumDistance: 0))
+                    .updating($holdsClip) { value, held, _ in
+                        if case .second(true, _) = value { held = true }
+                    },
+                including: live.ready && !detailsOpen && !viewer.slideshow ? .all : .subviews
+            )
+            .simultaneousGesture(
                 DragGesture(minimumDistance: 16)
                     .onChanged { value in
+                        guard !heldClip else { return }
                         if zoomScale <= 1.01, !viewer.slideshow, !detailsOpen,
                            value.translation.height > 0,
                            value.translation.height > abs(value.translation.width) {
@@ -1081,6 +1281,7 @@ private struct PhotoViewerView: View {
                         }
                     }
                     .onEnded { value in
+                        guard !heldClip else { return }
                         let pulled = dismissDrag
                         if reduceMotion {
                             dismissDrag = 0
@@ -1109,23 +1310,10 @@ private struct PhotoViewerView: View {
                         }
                     }
             )
-            if let video, !video.playing {
-                playKey("photo-video-play") { video.toggle() }
-            } else if viewer.slideshow, slideshowHeld {
-                playKey("photo-slideshow-play") { slideshowHeld = false }
+            if viewer.slideshow, slideshowHeld {
+                MediaPlayKey(identifier: "photo-slideshow-play") { slideshowHeld = false }
             }
         }
-    }
-
-    private func playKey(_ identifier: String, _ play: @escaping () -> Void) -> some View {
-        Button(action: play) {
-            CentraidIconView(iconKey: "Play", tint: .white, size: 28)
-                .frame(width: 64, height: 64)
-                .background(Theme.color("stage", scheme).opacity(0.5), in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(KitWords.PLAY)
-        .accessibilityIdentifier(identifier)
     }
 
     /// The toolbar in three groups, as iOS Photos draws it: the first verb alone in a circle at the
@@ -1134,49 +1322,15 @@ private struct PhotoViewerView: View {
     private var viewerFooter: some View {
         let verbs = viewer.toolbar
         let middle = verbs.count > 2 ? Array(verbs.dropFirst().dropLast()) : []
-        return VStack(spacing: 6) {
-            if !detailsOpen, viewer.hasCurrent, !viewer.current.caption.isEmpty {
-                Text(viewer.current.caption)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
+        return VStack(spacing: 8) {
+            if showsNotes, detailsOpen {
+                viewerNotes.padding(.horizontal, CentraidGeometry.pageMargin)
+            } else if showsNotes {
+                viewerNotes
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .bandGround(RoundedRectangle(cornerRadius: 16, style: .continuous), solid: "bgElev")
                     .padding(.horizontal, CentraidGeometry.pageMargin)
-            }
-            if !viewer.originalNote.isEmpty {
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                    : AnyLayout(HStackLayout(spacing: 12))
-                layout {
-                    Text(viewer.originalNote)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if viewer.hasOriginalLoad {
-                        Button { callbacks.tap(viewer.originalLoad.selectorID) } label: {
-                            Text(viewer.originalLoad.label)
-                                .kitType(.meta)
-                                .kitStrong()
-                                .foregroundStyle(Surface.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier(viewer.originalLoad.selectorID)
-                    }
-                }
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-            }
-            if !viewer.originalError.isEmpty {
-                Text(viewer.originalError)
-                    .kitType(.meta)
-                    .foregroundStyle(StateColor.red.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .accessibilityIdentifier("photo-viewer-original-error")
             }
             HStack(spacing: 12) {
                 if let lead = verbs.first {
@@ -1205,51 +1359,104 @@ private struct PhotoViewerView: View {
         }
     }
 
+    private var caption: String {
+        !detailsOpen && viewer.hasCurrent ? viewer.current.caption : ""
+    }
+
+    private var showsNotes: Bool {
+        !caption.isEmpty || !viewer.originalNote.isEmpty || !viewer.originalError.isEmpty
+            || (viewer.hasLive && !viewer.live.note.isEmpty)
+    }
+
+    private var viewerNotes: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !caption.isEmpty {
+                Text(caption)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.ink)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !viewer.originalNote.isEmpty {
+                awayNote(viewer.originalNote, get: viewer.hasOriginalLoad ? viewer.originalLoad : nil)
+            }
+            if !viewer.originalError.isEmpty {
+                Text(viewer.originalError)
+                    .kitType(.meta)
+                    .foregroundStyle(StateColor.red.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("photo-viewer-original-error")
+            }
+            if viewer.hasLive, !viewer.live.note.isEmpty {
+                awayNote(viewer.live.note, get: viewer.live.hasGet ? viewer.live.get : nil)
+            }
+            if viewer.hasLive, !viewer.live.error.isEmpty {
+                Text(viewer.live.error)
+                    .kitType(.meta)
+                    .foregroundStyle(StateColor.red.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// What is not on this phone, with the key that brings it.
+    private func awayNote(_ note: String, get: Centraid_Core_V1_RoomAction?) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Text(note)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let get {
+                Button { callbacks.tap(get.selectorID) } label: {
+                    Text(get.label)
+                        .kitType(.meta)
+                        .kitStrong()
+                        .foregroundStyle(Surface.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(get.selectorID)
+            }
+        }
+    }
+
     private func toolbarCircle(_ verb: Centraid_Core_V1_RoomPhotoVerb) -> some View {
         toolbarKey(verb)
             .frame(width: 56, height: 56)
             .bandGround(Circle(), solid: "bgElev", interactive: true)
     }
 
-    /// PhotoViewer's own bar: Close at the leading edge, the day and "07:48 · place" centred, the menu
+    private func barKey(_ icon: String) -> some View {
+        CentraidIconView(iconKey: icon, tint: Surface.ink, size: 18)
+            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            .contentShape(Circle())
+            .bandGround(Circle(), solid: "bg", interactive: true)
+    }
+
+    /// PhotoViewer's own bar: Back at the leading edge, the day and "07:48 · place" centred, the menu
     /// at the trailing edge.
     private var viewerBar: some View {
         HStack(spacing: 8) {
-            KitIconKey(
-                iconKey: "ChevronLeft",
-                label: KitWords.DISMISS,
-                round: true,
-                glass: true,
-                identifier: viewer.closeSelectorID.isEmpty ? "photo-viewer-close" : viewer.closeSelectorID,
-                action: { callbacks.tap(viewer.closeSelectorID) }
-            )
+            Button { callbacks.tap(viewer.closeSelectorID) } label: { barKey("ChevronLeft") }
+                .buttonStyle(.plain)
+                .accessibilityLabel(KitWords.BACK)
+                .accessibilityIdentifier(viewer.closeSelectorID.isEmpty ? "photo-viewer-close" : viewer.closeSelectorID)
             Spacer(minLength: 0)
-            VStack(spacing: 1) {
-                Text(viewer.title)
-                    .kitType(.key)
-                    .foregroundStyle(Surface.ink)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                if !viewer.subtitle.isEmpty {
-                    Text(viewer.subtitle)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .bandGround(Capsule(), solid: "bgElev")
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("photo-viewer-date")
+            if !detailsOpen { datePill }
             Spacer(minLength: 0)
             if viewer.hasMenu, !viewer.menu.sections.isEmpty {
                 Menu {
                     RoomMenuContent(menu: viewer.menu, onTap: callbacks.tap)
                 } label: {
-                    CentraidIconView(iconKey: "MoreHoriz", tint: Surface.ink, size: 18)
-                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                        .bandGround(Circle(), solid: "bg", interactive: true)
+                    barKey("MoreHoriz")
                 }
                 .accessibilityLabel(KitWords.BAND_MORE)
                 .accessibilityIdentifier(viewer.menu.selectorID.isEmpty ? "photo-viewer-menu" : viewer.menu.selectorID)
@@ -1261,6 +1468,31 @@ private struct PhotoViewerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 8)
+    }
+
+    private var datePill: some View {
+        VStack(spacing: 1) {
+            Text(viewer.title)
+                .kitType(.key)
+                .foregroundStyle(Surface.ink)
+                .kitLineLimit()
+                .minimumScaleFactor(0.7)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if !viewer.subtitle.isEmpty {
+                Text(viewer.subtitle)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        // The corner stays shallow enough for the top line when the date wraps.
+        .bandGround(RoundedRectangle(cornerRadius: 24, style: .continuous), solid: "bgElev")
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("photo-viewer-date")
     }
 
     private func toolbarKey(_ verb: Centraid_Core_V1_RoomPhotoVerb) -> some View {
@@ -1315,15 +1547,6 @@ private struct PhotoViewerView: View {
         event.kind = .photoPage(paged)
         callbacks.canvas(event)
     }
-
-    private func mediaIcon(_ kind: Centraid_Core_V1_RoomMediaKind) -> String {
-        switch kind {
-        case .video: return "Video"
-        case .scan: return "Camera"
-        case .file: return "FileText"
-        case .image, .unspecified, .UNRECOGNIZED: return "Image"
-        }
-    }
 }
 
 /// The Library's scroll: it opens at the foot where the newest photo is, scrolls under the header,
@@ -1365,6 +1588,49 @@ private struct PhotoFootEdge: ViewModifier {
             content.clearBottomScrollEdge()
         } else {
             content.softBottomScrollEdge()
+        }
+    }
+}
+
+extension View {
+    /// The star, a video's length and what else a photo's tile says in its lower corners.
+    func photoTileMarks(_ tile: Centraid_Core_V1_RoomPhotoTile, duration: String, drawn: Bool) -> some View {
+        overlay(alignment: .bottomLeading) {
+            if tile.starred {
+                CentraidIconView(iconKey: "Star", tint: Color.white, size: 14, solid: true)
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                    .padding(6)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 4) {
+                if !duration.isEmpty {
+                    Text(duration)
+                        .kitType(.badge)
+                        .kitHeld()
+                        .kitStrong()
+                        .foregroundStyle(drawn ? Color.white : Surface.meta)
+                        .shadow(color: .black.opacity(drawn ? 0.5 : 0), radius: 2, y: 1)
+                }
+                if !tile.badge.isEmpty {
+                    Text(tile.badge)
+                        .kitType(.badge)
+                        .kitHeld()
+                        .kitStrong()
+                        .foregroundStyle(Surface.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Surface.card, in: Capsule())
+                }
+                if tile.originalComing {
+                    CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
+                        .frame(width: 22, height: 22)
+                        .background(Surface.card.opacity(0.8), in: Circle())
+                }
+            }
+            .padding(6)
         }
     }
 }

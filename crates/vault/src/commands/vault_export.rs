@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `Notes/` | the Markdown tree, a folder per notebook; a journal entry is a note with its day in the front matter | [`note::markdown_entries`] |
 //! | `Notes/<stem>.assets/` | each note's images and files beside it, where its Markdown links to them, streamed from the content store | [`stream_note_assets`] |
+//! | `Connections.json` | live links, tags, attachments and other relationships by item ID | [`connections`] |
 //! | `People/people.vcf` | everyone, including the member, as vCards | [`person::vcard_file_for_vault`] |
 //! | `Calendar/calendar.ics` | every event | [`event_portable::calendar_text`] |
 //! | `Reminders/reminders.ics` | every reminder | [`task_portable::reminders_text`] |
@@ -32,17 +33,17 @@
 //! them with the reason; `Left out.txt` in the archive names every one. It writes nothing to the
 //! vault.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::bytes::BlobStore;
+use crate::bytes::{BlobStore, Located};
 use crate::commands::document::no_store;
 use crate::commands::document_portable::{
-    LeftOut, add_left_out, clear, left_out_json, live_documents, live_folders, unique,
+    LeftOut, add_left_out, clear, left_out_json, live_documents, vault_folders,
 };
 use crate::commands::health_portable::{measurements, readings, workouts};
 use crate::commands::photo_portable::{Item as PhotoItem, live_photos};
@@ -51,6 +52,7 @@ use crate::commands::{
     task_portable, txn_portable,
 };
 use crate::error::{Result, VaultError};
+use crate::portable::ArchivePaths;
 use crate::portable::zip::ZipWriter;
 
 /// Why an original changed after the export snapshot was taken.
@@ -92,6 +94,7 @@ pub struct VaultExportSnapshot {
 struct SnapshottedAsset {
     archive_path: String,
     size: u64,
+    hash: String,
     source: std::result::Result<std::path::PathBuf, &'static str>,
 }
 
@@ -121,12 +124,36 @@ impl VaultExportSnapshot {
         blobs: &(dyn BlobStore + Send + Sync),
         exported_at: &str,
     ) -> Result<Self> {
-        use crate::bytes::Located;
-
         let mut entries = vec![("README.txt".to_owned(), README.as_bytes().to_vec())];
         // A journal entry is a note with a day: it is in `Notes/` with the front matter that
         // says which day.
         let notes = note::markdown_entries(connection, None)?;
+        let mut photo_paths = ArchivePaths::default();
+        let photos: Vec<_> = live_photos(connection, None)?
+            .into_iter()
+            .map(|item| {
+                let archive_path = photo_paths.file(&format!("Photos/{}", photo_path(&item)));
+                let source = match blobs.locate(&item.blob) {
+                    Ok(Located::Store(path)) => PhotoSource::Store(path),
+                    Ok(Located::OsLibrary(os_ref)) => PhotoSource::Os(os_ref),
+                    Ok(Located::Nowhere) => {
+                        PhotoSource::Missing(crate::commands::document_portable::NOT_HERE)
+                    }
+                    Err(_) => PhotoSource::Missing(crate::commands::document_portable::UNREADABLE),
+                };
+                SnapshottedPhoto {
+                    item,
+                    archive_path,
+                    source,
+                }
+            })
+            .collect();
+        if let Some(widgets) = super::widget::export(connection)? {
+            entries.push(("Widgets.jsonl".to_owned(), widgets));
+        }
+        if let Some(links) = connections(connection, &notes, &photos)? {
+            entries.push(("Connections.json".to_owned(), links));
+        }
         let note_assets = notes
             .assets
             .into_iter()
@@ -138,6 +165,7 @@ impl VaultExportSnapshot {
                     Ok(_) => Err(crate::commands::document_portable::NOT_HERE),
                     Err(_) => Err(crate::commands::document_portable::UNREADABLE),
                 },
+                hash: asset.hash,
             })
             .collect();
         entries.extend(
@@ -163,38 +191,46 @@ impl VaultExportSnapshot {
             &mut ledger_json,
         )?;
         entries.push(("Money/ledger.json".to_owned(), ledger_json));
-        let (daily, _) = measurements(connection, None)?;
-        entries.push(("Health/Daily totals.csv".to_owned(), daily.into_bytes()));
+        let journal = super::health_log::export(connection)?;
+        if !journal.is_empty() {
+            entries.push(("Health/Entries.jsonl".to_owned(), journal));
+        }
         let (moves, _, _) = workouts(connection, None)?;
         entries.push(("Health/Workouts.csv".to_owned(), moves.into_bytes()));
-        let (spot, _) = readings(connection, None)?;
-        entries.push(("Health/Readings.csv".to_owned(), spot.into_bytes()));
-
-        let folders = live_folders(connection)?;
-        let documents = live_documents(connection)?;
-        let mut used_photo_paths = BTreeSet::new();
-        let photos = live_photos(connection, None)?
-            .into_iter()
-            .map(|item| {
-                let archive_path = unique(
-                    &mut used_photo_paths,
-                    format!("Photos/{}", photo_path(&item)),
-                );
-                let source = match blobs.locate(&item.blob) {
-                    Ok(Located::Store(path)) => PhotoSource::Store(path),
-                    Ok(Located::OsLibrary(os_ref)) => PhotoSource::Os(os_ref),
-                    Ok(Located::Nowhere) => {
-                        PhotoSource::Missing(crate::commands::document_portable::NOT_HERE)
-                    }
-                    Err(_) => PhotoSource::Missing(crate::commands::document_portable::UNREADABLE),
-                };
-                SnapshottedPhoto {
-                    item,
-                    archive_path,
-                    source,
+        let mut people = connection.prepare_cached(
+            "SELECT p.id, e.title, p.id = v.self_id
+               FROM vault v JOIN person p JOIN entity e ON e.id = p.id
+              WHERE v.id = 1 AND e.deleted_at IS NULL
+                AND (p.id = v.self_id
+                  OR EXISTS (SELECT 1 FROM measurement m WHERE m.person_id = p.id)
+                  OR EXISTS (SELECT 1 FROM reading r WHERE r.person_id = p.id))
+              ORDER BY p.id",
+        )?;
+        let mut people = people.query([])?;
+        while let Some(person) = people.next()? {
+            let id: [u8; 16] = person.get(0)?;
+            let owner: bool = person.get(2)?;
+            let folder = if owner {
+                "Health".to_owned()
+            } else {
+                let title = super::note_portable::file_stem(&person.get::<_, String>(1)?);
+                format!(
+                    "Health/People/{title} ({})",
+                    crate::id::format_id_bytes(&id)?
+                )
+            };
+            for (name, (csv, count)) in [
+                ("Daily totals", measurements(connection, id, None)?),
+                ("Readings", readings(connection, id, None)?),
+            ] {
+                if owner || count > 0 {
+                    entries.push((format!("{folder}/{name}.csv"), csv.into_bytes()));
                 }
-            })
-            .collect();
+            }
+        }
+
+        let folders = vault_folders(connection)?;
+        let documents = live_documents(connection)?;
         Ok(Self {
             entries,
             folders,
@@ -203,6 +239,102 @@ impl VaultExportSnapshot {
             note_assets,
         })
     }
+}
+
+#[derive(serde::Serialize)]
+struct ConnectedItem {
+    kind: String,
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blake3: Option<String>,
+}
+
+fn connections(
+    connection: &rusqlite::Connection,
+    notes: &note::Archive,
+    photos: &[SnapshottedPhoto],
+) -> Result<Option<Vec<u8>>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT a.id, a.kind, a.title, da.blob, b.id, b.kind, b.title, db.blob,
+                x.rel, x.position, label.title, x.from_filing, x.from_text, x.anchor
+           FROM edge x
+           JOIN entity a ON a.id = x.from_id
+           JOIN entity b ON b.id = x.to_id
+           LEFT JOIN entity label ON label.id = x.label_id
+           LEFT JOIN document da ON da.id = a.id
+           LEFT JOIN document db ON db.id = b.id
+          WHERE a.deleted_at IS NULL AND b.deleted_at IS NULL AND label.deleted_at IS NULL
+            AND a.kind <> 'locker_item' AND b.kind <> 'locker_item'
+            AND (x.rel <> 'linked' OR x.from_id < x.to_id)
+          ORDER BY x.from_id, x.rel, x.to_id, x.label_key",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut items = BTreeMap::new();
+    let mut output = br#"{"schema":"centraid.connections.v1","links":["#.to_vec();
+    let as_json = |source| VaultError::Json {
+        context: "vault.export_all".to_owned(),
+        source,
+    };
+    while let Some(row) = rows.next()? {
+        if !items.is_empty() {
+            output.push(b',');
+        }
+        let from = crate::id::get_id(row, 0)?;
+        let to = crate::id::get_id(row, 4)?;
+        for (id, offset) in [(&from, 0), (&to, 4)] {
+            if let std::collections::btree_map::Entry::Vacant(entry) = items.entry(id.clone()) {
+                entry.insert(ConnectedItem {
+                    kind: row.get(offset + 1)?,
+                    title: row.get(offset + 2)?,
+                    file: None,
+                    blake3: row
+                        .get::<_, Option<Vec<u8>>>(offset + 3)?
+                        .as_deref()
+                        .map(crate::blob::encode_hash),
+                });
+            }
+        }
+        let mut link = serde_json::json!({
+            "from": from,
+            "to": to,
+            "relation": row.get::<_, String>(8)?,
+        });
+        if let Some(position) = row.get::<_, Option<f64>>(9)? {
+            link["position"] = position.into();
+        }
+        if let Some(label) = row.get::<_, Option<String>>(10)? {
+            link["label"] = label.into();
+        }
+        if row.get::<_, bool>(11)? {
+            link["from_filing"] = true.into();
+        }
+        if row.get::<_, bool>(12)? {
+            link["from_text"] = true.into();
+        }
+        if let Some(anchor) = row.get::<_, Option<String>>(13)? {
+            link["anchor"] = serde_json::from_str(&anchor).map_err(as_json)?;
+        }
+        serde_json::to_writer(&mut output, &link).map_err(as_json)?;
+    }
+    if items.is_empty() {
+        return Ok(None);
+    }
+    for (id, note) in notes.note_ids.iter().zip(&notes.entries) {
+        if let Some(item) = items.get_mut(id) {
+            item.file = Some(format!("Notes/{}", note.path));
+        }
+    }
+    for photo in photos {
+        if let Some(item) = items.get_mut(&photo.item.id) {
+            item.file.get_or_insert_with(|| photo.archive_path.clone());
+        }
+    }
+    output.extend_from_slice(br#"],"items":"#);
+    serde_json::to_writer(&mut output, &items).map_err(as_json)?;
+    output.push(b'}');
+    Ok(Some(output))
 }
 
 /// One whole-vault archive in progress. Its writer and metadata are bounded by the number of
@@ -634,10 +766,7 @@ impl VaultExportArchive {
         let left_out = std::mem::take(&mut self.left_out);
         add_left_out(self.zip_mut()?, &left_out)?;
         let zip = self.zip.take().expect("open export writer");
-        let mut writer = zip.finish()?;
-        let end_pos = writer.stream_position()?;
-        // Truncate any trailing bytes left if a single-pass verified entry rolled back.
-        writer.get_ref().set_len(end_pos)?;
+        zip.finish_file()?;
         if self.cancelled.load(Ordering::SeqCst) {
             return Err(VaultError::Invariant {
                 context: "the whole-vault export was cancelled".to_owned(),
@@ -695,14 +824,20 @@ fn stream_note_assets<W: Write + Seek, R: Read>(
             });
             continue;
         };
-        zip.add(
+        if !zip.add_verified_file(
             &asset.archive_path,
             asset.size,
+            &asset.hash,
             CancelReader {
                 inner: reader,
                 cancelled: Arc::clone(cancelled),
             },
-        )?;
+        )? {
+            left.push(LeftOut {
+                name: asset.archive_path,
+                why: crate::commands::document_portable::UNREADABLE,
+            });
+        }
     }
     Ok(left)
 }
@@ -741,9 +876,11 @@ People: everyone's card, including yours, in people.vcf.
 Calendar: your events as one calendar file (calendar.ics).
 Reminders: your reminders as one calendar file (reminders.ics).
 Money: your transactions as a spreadsheet (transactions.csv) and your full ledger (accounts, categories, budgets, rules, checkpoints, splits and transfers) as ledger.json.
-Health: your daily totals, your workouts and your readings as three spreadsheets.
-Docs: your documents, as the original files, in the folders you made.
+Health includes your daily totals, workouts and readings in spreadsheets and any detailed entries in Entries.jsonl. Other people’s daily totals and readings have separate folders under Health/People.
+Docs: your original files in the folders you made. Files added inside other items are grouped by item under Attachments.
 Photos: your photos, videos, Live Photo motion clips and RAW companions, as the original files, by the year and time they were taken.
+
+Connections.json lists relationships between live items, when present. The links use the IDs in items. Notes and photos name their files, and documents include the BLAKE3 digest of the original.
 
 If a document, a photo or a note's image could not be included, Left out.txt names it and says why.
 
@@ -1059,6 +1196,7 @@ mod archive_tests {
             vec![SnapshottedAsset {
                 archive_path: "Notes/A.assets/pic.png".to_owned(),
                 size: bytes.len() as u64,
+                hash: crate::blob::content_digest(&bytes),
                 source: Ok(path),
             }],
             &Arc::new(AtomicBool::new(false)),

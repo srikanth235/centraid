@@ -5,11 +5,31 @@
 /// or `"off"`.
 pub const DETAILS_KEY: &str = "settings.details";
 
+pub const HIDDEN_CALENDARS_KEY: &str = "view.calendar.hidden";
+
+#[derive(serde::Deserialize)]
+pub struct CalendarVisibility {
+    pub hidden: std::collections::BTreeSet<String>,
+}
+
+impl CalendarVisibility {
+    pub(crate) fn read(store: &Checked<DirStore>) -> crate::error::Result<Self> {
+        let Some(text) = store.get(HIDDEN_CALENDARS_KEY)? else {
+            return Ok(Self {
+                hidden: Default::default(),
+            });
+        };
+        serde_json::from_str(&text).map_err(|_| crate::error::CoreError::Invariant {
+            context: "invalid calendar visibility".to_owned(),
+        })
+    }
+}
+
 pub mod inbox;
+pub mod member_widgets;
 pub mod open_url;
 pub mod registry;
 pub mod store;
-pub mod widget;
 
 pub use registry::{DEVICE_KEYS, KeyDecl, KeyError, Owner, Place, Shape};
 pub use store::{Checked, DeviceStore, DirStore, MemoryStore, StoreError};
@@ -39,9 +59,17 @@ impl crate::handle::HandleState {
         value: Option<&str>,
     ) -> crate::error::Result<()> {
         let store = self.device()?;
-        match value {
-            Some(value) => store.put_core_owned(key, value)?,
-            None => store.delete_core_owned(key)?,
+        let save = || {
+            match value {
+                Some(value) => store.put_core_owned(key, value)?,
+                None => store.delete_core_owned(key)?,
+            }
+            Ok(())
+        };
+        if key == crate::locker_fill::ALLOWED_KEY {
+            self.filling.write_settings(self, value, save)?;
+        } else {
+            save()?;
         }
         self.device_write_effect(key);
         Ok(())
@@ -118,9 +146,14 @@ impl crate::handle::HandleState {
     fn device_write_effect(&self, key: &str) {
         match key {
             DETAILS_KEY => self.notify_push(),
+            key if crate::notify::owns(key) => self.notify_push(),
+            HIDDEN_CALENDARS_KEY => self.refresh_visible_widgets(),
             "settings.appearance" => self.events().invalidate("appearance"),
-            "widget.today" => self.events().invalidate("widget.today"),
-            "widget.health" => self.events().invalidate("widget.health"),
+            "widget.member" => self.events().invalidate("widget.snapshots"),
+            crate::locker_fill::ALLOWED_KEY if self.filling.watches() => {
+                self.settle_filling();
+                self.events().invalidate("locker.fill");
+            }
             _ => {}
         }
     }
@@ -139,15 +172,25 @@ impl crate::handle::HandleState {
                 detail: "the share-in drain names the inbox".to_owned(),
             });
         }
-        let handle = crate::handle::Handle::of(self).ok_or(crate::error::CoreError::Closed)?;
+        let handle = if self.vaults().is_some() {
+            self.foreground_if_shelved()
+                .ok_or(crate::error::CoreError::Unpaired)?
+        } else {
+            crate::handle::Handle::of(self).ok_or(crate::error::CoreError::Closed)?
+        };
+        let owner = handle
+            .vault_hex()
+            .ok_or(crate::error::CoreError::Unpaired)?;
         let filer = inbox::CoreFiler {
             handle: &handle,
+            owner: &owner,
             cancellation: cancellation.clone(),
         };
         let report = inbox::drain(std::path::Path::new(&request.inbox_dir), &filer, || {
             cancellation.check()
         })?;
         Ok(wire::ShareInResponse {
+            notice: report.notice,
             items: report
                 .items
                 .into_iter()
@@ -166,14 +209,9 @@ impl crate::handle::HandleState {
                             .to_owned(),
                         ),
                         Fate::Already => (wire::ShareInFate::Already, String::new()),
-                        Fate::Kept(why) => (
-                            wire::ShareInFate::Kept,
-                            if why == crate::words::share_in_needs_mapping() {
-                                why
-                            } else {
-                                crate::words::share_in_kept().to_owned()
-                            },
-                        ),
+                        Fate::Kept(why) | Fate::Partial(why) => {
+                            (wire::ShareInFate::Kept, why.to_owned())
+                        }
                     };
                     wire::ShareInItem {
                         uuid,

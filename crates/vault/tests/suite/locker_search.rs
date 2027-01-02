@@ -69,7 +69,7 @@ fn every_plain_field_of_every_type_is_found_and_no_secret_is() {
         let passkey = w.mint();
         w.ok(
             "locker.set_passkey",
-            json!({ "item_id": item, "passkey_id": passkey, "rp_id": format!("site{n}.passkeys.test"),
+            json!({ "id": item, "passkey_id": passkey, "rp_id": format!("site{n}.passkeys.test"),
                     "private_key": seal(&w, &passkey, &format!("pkkey{n}x")), "key_id": key_id(&w) }),
         );
         plain_tokens.push(format!("site{n}"));
@@ -122,11 +122,11 @@ fn what_an_item_said_before_is_found_as_plain_text_and_a_changed_secret_leaves_n
     );
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": item, "fields": [plain("username", "secondname")] }),
+        json!({ "id": item, "fields": [plain("username", "secondname")] }),
     );
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": item, "fields": [{
+        json!({ "id": item, "fields": [{
             "field_key": "password", "value": seal(&w, &id_of(&item, "password"), "newsecretword"),
             "key_id": key_id(&w), "changed": true }] }),
     );
@@ -164,7 +164,7 @@ fn password_history_never_leaks_into_search_or_word_lists() {
     w.ok(
         "locker.add_item",
         json!({
-            "item_id": item,
+            "id": item,
             "type": "login",
             "title": "HistorySearch",
             "fields": [

@@ -11,6 +11,7 @@ import UIKit
 enum Surface {
     static let page = Color(CentraidAsset.surfacePage)
     static let card = Color(CentraidAsset.surfaceCard)
+    static var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous) }
     static let sheet = Color(CentraidAsset.surfaceSheet)
     static let sheetCard = Color(CentraidAsset.surfaceSheetCard)
     static let chosen = Color(CentraidAsset.surfaceChosen)
@@ -151,12 +152,12 @@ extension View {
 
     /// A white card on a card page: the card radius, no shadow, no border.
     func kitCard() -> some View {
-        background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+        background(Surface.card, in: Surface.cardShape)
     }
 
     /// A card on a plain list page, where its white needs an edge to be read.
     func kitBorderedCard() -> some View {
-        let shape = RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
+        let shape = Surface.cardShape
         return background(Surface.card, in: shape)
             .overlay(shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
     }
@@ -204,6 +205,7 @@ struct KitPillShape: InsettableShape {
 struct KitPillButton: View {
     let label: String
     var iconKey: String = ""
+    var quiet = false
     let action: () -> Void
 
     private let accent = AppAccent.shell
@@ -219,11 +221,14 @@ struct KitPillButton: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(enabled ? accent.onFill : Surface.meta)
+            .foregroundStyle(enabled ? (quiet ? Surface.ink : accent.onFill) : Surface.meta)
             .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+            .padding(.vertical, quiet ? 0 : 8)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)
-            .background(enabled ? accent.fill : Surface.border, in: KitPillShape())
+            .background(quiet ? Color.clear : (enabled ? accent.fill : Surface.border), in: KitPillShape())
+            .overlay {
+                if quiet { KitPillShape().strokeBorder(Surface.border, lineWidth: 1) }
+            }
             .contentShape(KitPillShape())
         }
         .buttonStyle(.plain)
@@ -540,5 +545,17 @@ extension Font {
             }
         let traits = UITraitCollection(preferredContentSizeCategory: min(category, Theme.textSizeCap).contentSizeCategory)
         return Font(UIFontMetrics(forTextStyle: style).scaledFont(for: .centraid(size, weight: weight), compatibleWith: traits))
+    }
+}
+
+extension Color {
+    /// 0xRRGGBB on white paper, which a dark phone does not turn.
+    init(paper rgb: UInt32) {
+        self.init(
+            .sRGB,
+            red: Double((rgb >> 16) & 0xFF) / 255,
+            green: Double((rgb >> 8) & 0xFF) / 255,
+            blue: Double(rgb & 0xFF) / 255
+        )
     }
 }

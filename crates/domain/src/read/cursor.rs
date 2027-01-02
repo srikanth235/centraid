@@ -147,8 +147,12 @@ pub fn first_page(read: &ReadDecl) -> Vec<Term> {
             (false, super::ParamTy::Text | super::ParamTy::Day) => {
                 Term::Text(char::MAX.to_string())
             }
-            (true, super::ParamTy::Id | super::ParamTy::OptId) => Term::Blob(Vec::new()),
-            (false, super::ParamTy::Id | super::ParamTy::OptId) => Term::Blob(vec![0xff; 17]),
+            (true, super::ParamTy::Id | super::ParamTy::OptId | super::ParamTy::Ids) => {
+                Term::Blob(Vec::new())
+            }
+            (false, super::ParamTy::Id | super::ParamTy::OptId | super::ParamTy::Ids) => {
+                Term::Blob(vec![0xff; 17])
+            }
             (true, super::ParamTy::Hash) => Term::Blob(Vec::new()),
             (false, super::ParamTy::Hash) => Term::Blob(vec![0xff; 33]),
             (true, super::ParamTy::Real) => Term::RealBits(f64::MIN.to_bits()),

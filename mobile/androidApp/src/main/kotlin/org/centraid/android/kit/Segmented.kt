@@ -140,17 +140,12 @@ public fun KitChoice(
             KitText(segments.firstOrNull { it.selected }?.label.orEmpty(), KitType.Row, Surface.ink, Modifier.weight(1f))
             CentraidIcon("ChevronDown", tint = Surface.meta, size = 18.dp)
         }
-        KitMenu(expanded = open, onDismissRequest = { open = false }) {
+        KitChoiceMenu(expanded = open, onDismissRequest = { open = false }) {
             segments.forEach { segment ->
-                KitMenuItem(
-                    text = { KitText(segment.label, KitType.Row, Surface.ink) },
-                    onClick = {
-                        open = false
-                        onPick(segment.id)
-                    },
-                    leadingIcon = { KitMenuCheck(segment.selected) },
-                    modifier = Modifier.testTag("$testTag-${segment.id}"),
-                )
+                KitMenuOption(segment.label, segment.selected, Modifier.testTag("$testTag-${segment.id}")) {
+                    open = false
+                    onPick(segment.id)
+                }
             }
         }
     }

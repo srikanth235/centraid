@@ -23,6 +23,11 @@ impl ReadContext {
         self.tables.extend(read.tables());
     }
 
+    /// Everything `other` read, read here too.
+    pub fn add(&mut self, other: &Self) {
+        self.tables.extend(&other.tables);
+    }
+
     /// Whether a commit that wrote `written` reaches this room.
     #[must_use]
     pub fn intersects<'a>(&self, written: impl IntoIterator<Item = &'a str>) -> bool {

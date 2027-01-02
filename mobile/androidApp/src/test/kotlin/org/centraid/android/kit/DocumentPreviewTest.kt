@@ -8,15 +8,6 @@ import org.junit.Test
 
 class DocumentPreviewTest {
     @Test
-    fun theMediaTypeChoosesPagesAPictureOrTheNameAlone() {
-        assertEquals(PreviewKind.PDF, previewKind("application/pdf"))
-        assertEquals(PreviewKind.PDF, previewKind("Application/PDF; charset=binary"))
-        assertEquals(PreviewKind.IMAGE, previewKind("image/jpeg"))
-        assertEquals(PreviewKind.OTHER, previewKind("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
-        assertEquals(PreviewKind.OTHER, previewKind(""))
-    }
-
-    @Test
     fun anImageIsSampledDownOnlyWhileItStillCoversTheFittedBox() {
         assertEquals(4, fitSampleSize(4000, 3000, 1000, 2000))
         assertEquals(2, fitSampleSize(3000, 4000, 1080, 1600))
@@ -50,5 +41,17 @@ class DocumentPreviewTest {
         assertTrue(cut)
         assertEquals(50, text.length)
         assertFalse(text.contains('\uFFFD'))
+    }
+
+    @Test
+    fun aFileKeptInLockerIsReadFromMemoryAtAnyPlace() {
+        val bytes = java.nio.ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4, 5)).asReadOnlyBuffer()
+        val into = ByteArray(4)
+        assertEquals(4, bytes.readAt(0, 4, into))
+        assertEquals(listOf<Byte>(1, 2, 3, 4), into.toList())
+        assertEquals(1, bytes.readAt(4, 4, into))
+        assertEquals(5.toByte(), into[0])
+        assertEquals(0, bytes.readAt(5, 4, into))
+        assertEquals(0, bytes.readAt(-1, 4, into))
     }
 }

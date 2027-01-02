@@ -1,0 +1,888 @@
+{"family": "contrast_doc_menu_price", "group": "A", "register": "terse", "text": "{cafe} menu: {item}"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "terse", "text": "{item} on {cafe} menu"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "terse", "text": "{cafe} {item} cost?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "terse", "text": "{item} listed at {cafe}"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "terse", "text": "menu price {item} {cafe}"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "plain", "text": "what does {cafe} list {item} for on its menu?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "plain", "text": "does {cafe} carry {item} on the menu?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "plain", "text": "how much is {item} listed at on {cafe}'s menu?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "plain", "text": "is {item} available on {cafe}'s menu right now?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "plain", "text": "check the menu price of {item} at {cafe}"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "plain", "text": "what's the current menu rate for {item} at {cafe}?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "plain", "text": "look up whether {cafe} has {item} on its menu"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "conversational", "text": "friends are picking where to eat tonight, so check what {cafe} charges for {item} on the menu"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "conversational", "text": "before heading down the street, tell me if {cafe} still puts {item} on its menu"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "conversational", "text": "splitting the order ahead of time, so what's {item} priced at over at {cafe}?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "conversational", "text": "comparing two spots for lunch, could you check the listed cost of {item} at {cafe}?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "conversational", "text": "saw their menu saved earlier, check what {cafe} has {item} down for"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "conversational", "text": "someone picky is joining us, so confirm whether {item} shows up on {cafe}'s menu"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "conversational", "text": "thinking about stopping by {cafe}, is {item} on their menu and what does it cost?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "indirect", "text": "curious whether {item} even makes it onto {cafe}'s menu"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "indirect", "text": "wondering what {cafe}'s menu asks for {item} these days"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "indirect", "text": "trying to figure out if {cafe} still sells {item}"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "indirect", "text": "need the going menu figure for {item} over at {cafe}"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "indirect", "text": "not sure whether {item} is still offered at {cafe}"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "indirect", "text": "want to see what ordering {item} at {cafe} runs"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "implicit", "text": "craving {item} from {cafe}, hoping it's on the sheet"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "implicit", "text": "betting {cafe}'s {item} isn't cheap on that saved menu"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "implicit", "text": "still mulling {item} at {cafe} before walking in"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "regional", "text": "any idea what {item} goes for on {cafe}'s rate card?"}
+{"family": "contrast_doc_menu_price", "group": "A", "register": "regional", "text": "reckon {cafe} still does {item} on the menu, mate?"}
+{"family": "contrast_doc_menu_price", "group": "B1", "register": "terse", "text": "{item} availability {cafe}"}
+{"family": "contrast_doc_menu_price", "group": "B1", "register": "plain", "text": "is {item} priced under ten or more on {cafe}'s menu?"}
+{"family": "contrast_doc_menu_price", "group": "B1", "register": "conversational", "text": "checking the saved menu pdf instead of guessing, what's the listed price for {item} at {cafe}?"}
+{"family": "contrast_doc_menu_price", "group": "B1", "register": "indirect", "text": "trying to see what {cafe} puts next to {item} on the menu"}
+{"family": "contrast_doc_menu_price", "group": "B1", "register": "implicit", "text": "{item} on the {cafe} card or did they drop it"}
+{"family": "contrast_doc_menu_price", "group": "B1", "register": "regional", "text": "just check {cafe}'s menu once for the {item} rate"}
+{"family": "contrast_doc_menu_price", "group": "B2", "register": "terse", "text": "rate card {cafe} {item}"}
+{"family": "contrast_doc_menu_price", "group": "B2", "register": "plain", "text": "show the menu entry and price for {item} at {cafe}"}
+{"family": "contrast_doc_menu_price", "group": "B2", "register": "conversational", "text": "before placing a takeout order with the table, see if {cafe}'s menu actually carries {item}"}
+{"family": "contrast_doc_menu_price", "group": "B2", "register": "indirect", "text": "could use the menu sticker price for {item} at {cafe}"}
+{"family": "contrast_doc_menu_price", "group": "B2", "register": "implicit", "text": "hoping {cafe} didn't hike {item} on the new menu"}
+{"family": "contrast_doc_menu_price", "group": "B2", "register": "regional", "text": "have a quick squiz at {cafe}'s board for {item}, thanks"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "terse", "text": "{trip} {day} itinerary"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "terse", "text": "{trip} plan {day}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "terse", "text": "{day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "terse", "text": "{trip} schedule {day}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "terse", "text": "bookings {trip} {day}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "plain", "text": "what's planned for {day} of {trip}?"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "plain", "text": "show the itinerary for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "plain", "text": "pull up the bookings listed under {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "plain", "text": "what are we doing on {day} of {trip}?"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "plain", "text": "read out the schedule for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "plain", "text": "check what's confirmed for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "plain", "text": "which activities sit on {day} of {trip}?"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "conversational", "text": "packing the right shoes tonight, so read me the plan saved for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "conversational", "text": "trying to line up airport transfers, what's written down for {day} of {trip}?"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "conversational", "text": "double-checking hotel checkouts and trains, show everything booked under {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "conversational", "text": "texting the rest of the group soon, summarize what happens on {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "conversational", "text": "before booking dinner reservations, check what's already lined up for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "conversational", "text": "looking at the weather forecast, remind me which stops fall on {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "conversational", "text": "can't keep all the stops straight, walk me through the saved sheet for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "indirect", "text": "need to refresh on where we're headed on {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "indirect", "text": "wondering if any tours got slotted into {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "indirect", "text": "trying to remember how busy {day} of {trip} looks"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "indirect", "text": "want a rundown of the travel sheet for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "indirect", "text": "not sure which hotel applies for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "indirect", "text": "curious whether {day} of {trip} has anything early"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "implicit", "text": "still fuzzy on {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "implicit", "text": "{trip}, {day} — trains or staying put?"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "implicit", "text": "half-remembering a museum on {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "regional", "text": "run us through the rough plan for {day} of {trip}, cheers"}
+{"family": "contrast_doc_trip_plan", "group": "A", "register": "regional", "text": "pull up the {trip} programme for {day} once"}
+{"family": "contrast_doc_trip_plan", "group": "B1", "register": "terse", "text": "{day} rundown {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "B1", "register": "plain", "text": "open the travel plan doc for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "B1", "register": "conversational", "text": "sorting out rail passes before departure, check what's lined up for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "B1", "register": "indirect", "text": "trying to check what stayed on the agenda for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "B1", "register": "implicit", "text": "blanking on {day} for {trip} entirely"}
+{"family": "contrast_doc_trip_plan", "group": "B1", "register": "regional", "text": "give us a shout on what's booked for {day} of {trip}, mate"}
+{"family": "contrast_doc_trip_plan", "group": "B2", "register": "terse", "text": "{trip} stops {day}"}
+{"family": "contrast_doc_trip_plan", "group": "B2", "register": "plain", "text": "list every booking saved for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "B2", "register": "conversational", "text": "got a free afternoon to trade around, tell me what the doc lists for {day} of {trip}"}
+{"family": "contrast_doc_trip_plan", "group": "B2", "register": "indirect", "text": "would help to see how packed {day} of {trip} really is"}
+{"family": "contrast_doc_trip_plan", "group": "B2", "register": "implicit", "text": "something early on {day} of {trip}, forgot what"}
+{"family": "contrast_doc_trip_plan", "group": "B2", "register": "regional", "text": "mind checking {day} of {trip}'s itinerary real quick, folks?"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "terse", "text": "{doc} {topic} clause"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "terse", "text": "{topic} terms {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "terse", "text": "fine print {topic} {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "terse", "text": "{doc} policy: {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "terse", "text": "{topic} section in {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "plain", "text": "check the {topic} clause inside {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "plain", "text": "what rules does {doc} spell out for {topic}?"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "plain", "text": "pull the exact wording on {topic} from {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "plain", "text": "where does {doc} cover {topic}?"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "plain", "text": "read the policy section about {topic} in {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "plain", "text": "what's the fine print on {topic} inside {doc}?"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "plain", "text": "summarize what {doc} states regarding {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "conversational", "text": "before signing anything on the portal, pull up the {topic} clause printed in {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "conversational", "text": "someone on the support line is waiting, read out what {doc} says on {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "conversational", "text": "arguing over a refund email right now, check the exact {topic} wording in {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "conversational", "text": "don't want to guess the deadline, confirm what {doc} stipulates about {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "conversational", "text": "scrolling through twenty dense pages takes forever, find the {topic} section inside {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "conversational", "text": "checking whether penalties kick in yet, quote the {topic} policy listed in {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "conversational", "text": "trying to avoid a surprise charge, look up the {topic} rule inside {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "indirect", "text": "curious how strict {doc} is when it comes to {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "indirect", "text": "wondering if there's an exception for {topic} buried in {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "indirect", "text": "want to verify the {topic} conditions spelled out by {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "indirect", "text": "not sure what {doc} actually guarantees under {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "indirect", "text": "need the exact policy line covering {topic} in {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "indirect", "text": "hoping {doc} lays out a clear rule for {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "implicit", "text": "pretty sure {topic} is tucked in {doc}'s small print"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "implicit", "text": "{topic} dispute — gotta read {doc} closely"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "implicit", "text": "forgot what {doc} allowed for {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "regional", "text": "dig out the {topic} bit from {doc}, would you?"}
+{"family": "contrast_doc_clause_lookup", "group": "A", "register": "regional", "text": "please check the {topic} condition written in {doc} once"}
+{"family": "contrast_doc_clause_lookup", "group": "B1", "register": "terse", "text": "{topic} rule {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "B1", "register": "plain", "text": "find the paragraph covering {topic} inside {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "B1", "register": "conversational", "text": "pushing back on a fee before friday, show the {topic} clause quoted inside {doc}"}
+{"family": "contrast_doc_clause_lookup", "group": "B1", "register": "indirect", "text": "trying to see where {doc} draws the line on {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "B1", "register": "implicit", "text": "{doc} probably buried {topic} on page nine"}
+{"family": "contrast_doc_clause_lookup", "group": "B1", "register": "regional", "text": "give us the exact {topic} sub-clause out of {doc}, cheers"}
+{"family": "contrast_doc_clause_lookup", "group": "B2", "register": "terse", "text": "{doc} {topic} wording"}
+{"family": "contrast_doc_clause_lookup", "group": "B2", "register": "plain", "text": "does {doc} include any clause about {topic}?"}
+{"family": "contrast_doc_clause_lookup", "group": "B2", "register": "conversational", "text": "renewing next week and comparing options, verify how {doc} handles {topic} in writing"}
+{"family": "contrast_doc_clause_lookup", "group": "B2", "register": "indirect", "text": "need to be certain what {doc} promises around {topic}"}
+{"family": "contrast_doc_clause_lookup", "group": "B2", "register": "implicit", "text": "double-checking {topic} inside {doc} before deciding"}
+{"family": "contrast_doc_clause_lookup", "group": "B2", "register": "regional", "text": "pull the {topic} small print from {doc} real quick, thanks"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "terse", "text": "diary note {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "terse", "text": "diary text {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "terse", "text": "journal recap {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "terse", "text": "{when} personal log"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "terse", "text": "diary words {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "plain", "text": "what did i write in my diary {when}?"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "plain", "text": "read back what i put in my journal {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "plain", "text": "show the diary entry i saved {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "plain", "text": "what's in my journal from {when}?"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "plain", "text": "recap whatever i jotted in my diary {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "plain", "text": "pull up the thoughts i logged {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "plain", "text": "check what went into my personal diary {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "conversational", "text": "before adding tonight's reflection, read back what i wrote in the diary {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "conversational", "text": "talking things through with someone later, remind me what my journal recorded {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "conversational", "text": "noticed a pattern with how stressed i felt, check what i typed {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "conversational", "text": "can't remember whether i mentioned that conversation, look over my diary {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "conversational", "text": "comparing how this week is going, show the entry i put down {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "conversational", "text": "feeling a lot clearer now, pull up what i vented about in the journal {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "conversational", "text": "trying to trace what started that headache, read my diary note from {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "indirect", "text": "curious what mood came through in the diary {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "indirect", "text": "wondering if i actually wrote anything down {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "indirect", "text": "trying to recall the story i saved to my journal {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "indirect", "text": "want to revisit the lines i scribbled {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "indirect", "text": "not sure what made it into my diary {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "indirect", "text": "hoping my journal {when} captured that detail"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "implicit", "text": "whatever i rambled about {when} in the diary"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "implicit", "text": "brain's foggy about what i wrote {when}"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "implicit", "text": "the journal page from {when}, need a peek"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "regional", "text": "have a look at what i scribbled {when}, mate"}
+{"family": "contrast_note_diary_past", "group": "A", "register": "regional", "text": "show what i wrote in the diary {when} once"}
+{"family": "contrast_note_diary_past", "group": "B1", "register": "terse", "text": "diary recall {when}"}
+{"family": "contrast_note_diary_past", "group": "B1", "register": "plain", "text": "read out the journal lines i wrote {when}"}
+{"family": "contrast_note_diary_past", "group": "B1", "register": "conversational", "text": "forgot the exact reason i was annoyed, dig up what went into my diary {when}"}
+{"family": "contrast_note_diary_past", "group": "B1", "register": "indirect", "text": "trying to remember how things looked in my journal {when}"}
+{"family": "contrast_note_diary_past", "group": "B1", "register": "implicit", "text": "my own notes from {when} might explain it"}
+{"family": "contrast_note_diary_past", "group": "B1", "register": "regional", "text": "pull up whatever went in the diary {when}, cheers"}
+{"family": "contrast_note_diary_past", "group": "B2", "register": "terse", "text": "{when} journal text"}
+{"family": "contrast_note_diary_past", "group": "B2", "register": "plain", "text": "show whatever i recorded in my diary {when}"}
+{"family": "contrast_note_diary_past", "group": "B2", "register": "conversational", "text": "updating my weekly recap right now, read back the diary page saved {when}"}
+{"family": "contrast_note_diary_past", "group": "B2", "register": "indirect", "text": "would like to skim what ended up in my journal {when}"}
+{"family": "contrast_note_diary_past", "group": "B2", "register": "implicit", "text": "need to reread the entry from {when}"}
+{"family": "contrast_note_diary_past", "group": "B2", "register": "regional", "text": "fetch what i jotted down {when} real quick, thanks"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "terse", "text": "schedule call {p} {when} {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "terse", "text": "book coffee {p} {when} {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "terse", "text": "new meeting {p} {when} {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "terse", "text": "block {time} {when} w/ {p}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "terse", "text": "plan lunch {p} {when} {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "plain", "text": "schedule a call with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "plain", "text": "book coffee with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "plain", "text": "put a meeting with {p} on the calendar {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "plain", "text": "add a lunch plan with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "plain", "text": "set up a quick chat with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "plain", "text": "pencil in a call with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "plain", "text": "create a calendar slot with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "conversational", "text": "we've been meaning to talk properly, so schedule a call with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "conversational", "text": "before the week fills up completely, put coffee with {p} down for {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "conversational", "text": "just locked the time verbally, block {time} {when} to meet up with {p}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "conversational", "text": "want to get it on the books early, plan lunch with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "conversational", "text": "so neither of us double-books, slot in a video call with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "conversational", "text": "trying to stay ahead of next week's rush, book a meeting with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "conversational", "text": "don't let me forget this one, reserve {when} at {time} for a session with {p}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "indirect", "text": "we should get a call with {p} on the calendar {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "indirect", "text": "looking to line up coffee with {p} {when} around {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "indirect", "text": "want to lock in a meeting slot with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "indirect", "text": "better carve out {time} {when} for planning with {p}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "indirect", "text": "need to hold {when} at {time} for seeing {p}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "indirect", "text": "would be good to fix a chat with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "implicit", "text": "coffee with {p}, {when} at {time}, make it official"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "implicit", "text": "{p} {when} {time} — definitely going on the calendar"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "implicit", "text": "grabbing tea with {p} {when} at {time}, slot it"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "regional", "text": "fix up a meeting with {p} {when} at {time} once"}
+{"family": "contrast_future_plan_vs_touch", "group": "A", "register": "regional", "text": "stick a brew with {p} on the calendar {when} at {time}, mate"}
+{"family": "contrast_future_plan_vs_touch", "group": "B1", "register": "terse", "text": "slot {p} {when} {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "B1", "register": "plain", "text": "add a future call with {p} for {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "B1", "register": "conversational", "text": "they asked when i'm next free, so book a proper meetup with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "B1", "register": "indirect", "text": "good time to put a sync with {p} down for {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "B1", "register": "implicit", "text": "lunch with {p}, {when}, {time}, lock it"}
+{"family": "contrast_future_plan_vs_touch", "group": "B1", "register": "regional", "text": "pop a catch-up coffee with {p} down {when} at {time}, cheers"}
+{"family": "contrast_future_plan_vs_touch", "group": "B2", "register": "terse", "text": "plan {p} {when} {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "B2", "register": "plain", "text": "reserve a meeting with {p} for {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "B2", "register": "conversational", "text": "holding that afternoon open for now, add a lunch meeting with {p} {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "B2", "register": "indirect", "text": "let's pencil {p} into the schedule {when} at {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "B2", "register": "implicit", "text": "upcoming chat with {p}, {when} around {time}"}
+{"family": "contrast_future_plan_vs_touch", "group": "B2", "register": "regional", "text": "go ahead and book {p} on my calendar {when} at {time}, real quick"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "terse", "text": "{ev} fit {when} {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "terse", "text": "room for {ev} {when} {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "terse", "text": "clash {ev} {when} {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "terse", "text": "open for {ev} {when} {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "terse", "text": "slot {ev} {when} {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "plain", "text": "would {ev} fit {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "plain", "text": "is there space for {ev} {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "plain", "text": "does {ev} clash with anything {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "plain", "text": "is {when} at {time} open for {ev}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "plain", "text": "could i fit {ev} somewhere {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "plain", "text": "do i have an opening for {ev} {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "plain", "text": "can {ev} go {when} at {time} without a conflict?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "conversational", "text": "before confirming with anyone else, tell me whether {ev} actually fits {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "conversational", "text": "not asking to book it yet, just wondering if {ev} works {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "conversational", "text": "my afternoon looks kinda crowded, would {ev} collide with anything {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "conversational", "text": "still weighing two different slots, is my calendar clear for {ev} {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "conversational", "text": "got asked if i can make it, do i even have room for {ev} {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "conversational", "text": "don't add anything to the schedule, just check whether {ev} fits {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "conversational", "text": "checking options before replying back, would {ev} sit cleanly {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "indirect", "text": "wondering if my schedule can take {ev} {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "indirect", "text": "curious whether {ev} bumps into another plan {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "indirect", "text": "trying to see if {when} at {time} holds up for {ev}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "indirect", "text": "any chance {ev} slots neatly {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "indirect", "text": "not sure whether {ev} clashes with stuff {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "indirect", "text": "would putting {ev} {when} at {time} cause an overlap?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "implicit", "text": "{ev} {when} at {time} — doable or booked solid?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "implicit", "text": "tight day, {ev} feasible {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "implicit", "text": "overlap risk with {ev} {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "regional", "text": "reckon {ev} would fit nicely {when} at {time}, mate?"}
+{"family": "contrast_question_free_vs_book", "group": "A", "register": "regional", "text": "can you check once if {ev} fits {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "B1", "register": "terse", "text": "conflict {ev} {when} {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "B1", "register": "plain", "text": "am i clear to fit {ev} {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "B1", "register": "conversational", "text": "only checking availability for right now, does {ev} overlap anything {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "B1", "register": "indirect", "text": "any chance {when} at {time} is still wide open for {ev}?"}
+{"family": "contrast_question_free_vs_book", "group": "B1", "register": "implicit", "text": "{when} at {time} realistic for {ev}?"}
+{"family": "contrast_question_free_vs_book", "group": "B1", "register": "regional", "text": "would {ev} clash with my diary {when} at {time}, cheers?"}
+{"family": "contrast_question_free_vs_book", "group": "B2", "register": "terse", "text": "{when} {time} ok {ev}?"}
+{"family": "contrast_question_free_vs_book", "group": "B2", "register": "plain", "text": "is there any conflict if {ev} happens {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "B2", "register": "conversational", "text": "haven't committed yet so skip booking, can {ev} comfortably fit {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "B2", "register": "indirect", "text": "trying to figure out if {ev} works {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "B2", "register": "implicit", "text": "breathing room for {ev} {when} at {time}?"}
+{"family": "contrast_question_free_vs_book", "group": "B2", "register": "regional", "text": "does {ev} work out {when} at {time} for real?"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "terse", "text": "{p} now: {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "terse", "text": "{p} new line {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "terse", "text": "{p} new email: {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "terse", "text": "{p} office email {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "terse", "text": "{p} active email: {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "plain", "text": "{p} moved to a new number, {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "plain", "text": "{p}'s current mobile number is {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "plain", "text": "{p} switched phone numbers to {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "plain", "text": "{p}'s updated home line is {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "plain", "text": "{p}'s new work email is {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "plain", "text": "{p} switched to {email} for everything now"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "plain", "text": "{p}'s updated email address is {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "conversational", "text": "just found out their old sim stopped working, {p}'s mobile number is now {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "conversational", "text": "saw it on the bottom of their signature today, {p} uses {phone} as their main line"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "conversational", "text": "for the records before i forget it again, {p}'s fresh phone number is {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "conversational", "text": "turned out that previous number was outdated, {p} goes by {phone} these days"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "conversational", "text": "since changing companies earlier this month, {p}'s new office email is {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "conversational", "text": "their old inbox bounces every time, so {p}'s working email address is {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "conversational", "text": "so the contact card stays accurate, {p}'s primary email switched over to {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "indirect", "text": "turns out {p} doesn't use the old line anymore, it's {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "indirect", "text": "good to have on file, {p}'s real mobile is {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "indirect", "text": "worth keeping straight, {p}'s active email is {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "indirect", "text": "fyi the personal email {p} checks is {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "indirect", "text": "just learned {p} abandoned the old inbox for {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "indirect", "text": "for the records, {p}'s updated email is {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "implicit", "text": "new digits for {p}: {phone}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "implicit", "text": "{p} is on {phone} now instead"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "implicit", "text": "{p}'s inbox moved to {email}"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "regional", "text": "{p}'s new mobile's {phone} now, mate"}
+{"family": "contrast_fact_write_contact", "group": "A", "register": "regional", "text": "{p}'s official email changed to {email} only"}
+{"family": "contrast_fact_write_contact", "group": "B1", "register": "terse", "text": "{p} mobile now {phone}"}
+{"family": "contrast_fact_write_contact", "group": "B1", "register": "plain", "text": "{p}'s current personal email is {email}"}
+{"family": "contrast_fact_write_contact", "group": "B1", "register": "conversational", "text": "writing it down before losing the scrap of paper, {p}'s new number is {phone}"}
+{"family": "contrast_fact_write_contact", "group": "B1", "register": "indirect", "text": "seems {p} prefers everything routed to {email} now"}
+{"family": "contrast_fact_write_contact", "group": "B1", "register": "implicit", "text": "{p}'s spare line became {phone}"}
+{"family": "contrast_fact_write_contact", "group": "B1", "register": "regional", "text": "just for info, {p}'s work email is {email} now"}
+{"family": "contrast_fact_write_contact", "group": "B2", "register": "terse", "text": "{p} email now {email}"}
+{"family": "contrast_fact_write_contact", "group": "B2", "register": "plain", "text": "{p}'s replacement phone number is {phone}"}
+{"family": "contrast_fact_write_contact", "group": "B2", "register": "conversational", "text": "got a quick heads-up after the job change, {p}'s latest email address is {email}"}
+{"family": "contrast_fact_write_contact", "group": "B2", "register": "indirect", "text": "apparently {p}'s fresh phone number is {phone}"}
+{"family": "contrast_fact_write_contact", "group": "B2", "register": "implicit", "text": "latest address on {p}: {email}"}
+{"family": "contrast_fact_write_contact", "group": "B2", "register": "regional", "text": "{p} got a new cell, it's {phone} now"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "terse", "text": "no {item1}, {item2} — {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "terse", "text": "out: {item1} + {item2} ({nt})"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "terse", "text": "{item1}, {item2} empty -> {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "terse", "text": "zero {item1} {item2}, {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "terse", "text": "low {item1} and {item2}, {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "plain", "text": "we're out of {item1} and {item2}, add them to {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "plain", "text": "ran out of {item1} and {item2} for {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "plain", "text": "just finished the last {item1} and {item2}, put both on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "plain", "text": "there's no {item1} or {item2} left, drop them into {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "plain", "text": "all out of {item1} and {item2}, note them under {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "plain", "text": "we need {item1} and {item2} again, stick them on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "plain", "text": "{item1} and {item2} are completely gone, add to {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "conversational", "text": "opened the cupboard just now and saw zero {item1} or {item2}, add both to {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "conversational", "text": "polished off the last of the {item1} and {item2} this morning, put them on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "conversational", "text": "nobody bought spares this week, so we're out of {item1} and {item2} for {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "conversational", "text": "cooking tonight wiped out our {item1} and {item2}, jot them down under {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "conversational", "text": "spotted empty jars of {item1} and {item2} on the shelf, toss them into {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "conversational", "text": "almost forgot before shutting the pantry, we're short on {item1} and {item2} for {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "conversational", "text": "the fridge is bare on {item1} and {item2} right now, pop both onto {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "indirect", "text": "looks like {item1} and {item2} ran dry, belongs on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "indirect", "text": "could do with fresh {item1} and {item2}, worth putting on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "indirect", "text": "nothing left of {item1} or {item2}, should sit on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "indirect", "text": "running dangerously low on {item1} and {item2} for {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "indirect", "text": "down to crumbs of {item1} and {item2}, needs adding to {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "indirect", "text": "we're officially out of {item1} and {item2}, track on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "implicit", "text": "{item1} and {item2} are history — onto {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "implicit", "text": "empty {item1}, empty {item2}, straight to {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "implicit", "text": "fresh out of {item1} and {item2}, {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "regional", "text": "all finished with {item1} and {item2} yaar, add to {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "A", "register": "regional", "text": "proper out of {item1} and {item2}, chuck them on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B1", "register": "terse", "text": "gone: {item1} & {item2}, {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B1", "register": "plain", "text": "we used up the {item1} and {item2}, add both to {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B1", "register": "conversational", "text": "scraped the very last bit of {item1} and {item2} out tonight, note them on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B1", "register": "indirect", "text": "pretty much out of {item1} and {item2}, file under {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B1", "register": "implicit", "text": "no {item1} or {item2} anywhere, {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B1", "register": "regional", "text": "fresh out of {item1} and {item2}, stick 'em on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B2", "register": "terse", "text": "need {item1}, {item2} ({nt})"}
+{"family": "contrast_fact_write_shopping", "group": "B2", "register": "plain", "text": "we're completely out of {item1} and {item2}, log on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B2", "register": "conversational", "text": "just checked the shelf twice and neither {item1} nor {item2} is left, put on {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B2", "register": "indirect", "text": "{item1} and {item2} both ran out, good to save in {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B2", "register": "implicit", "text": "last {item1} and {item2} went tonight — {nt}"}
+{"family": "contrast_fact_write_shopping", "group": "B2", "register": "regional", "text": "out of {item1} and {item2} totally, pop them onto {nt}"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "terse", "text": "{t}: sorted"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "terse", "text": "{t} all done"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "terse", "text": "{t} wrapped up"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "terse", "text": "{t} handled"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "terse", "text": "got {t} done"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "plain", "text": "{t}'s sorted"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "plain", "text": "finished {t} already"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "plain", "text": "i took care of {t} earlier"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "plain", "text": "{t} is finally out of the way"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "plain", "text": "got {t} completely finished"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "plain", "text": "i'm all done with {t} now"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "plain", "text": "{t} has been taken care of"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "conversational", "text": "finally sat down and cleared the whole thing, so {t} is completely handled now"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "conversational", "text": "good news on my end, i actually got {t} wrapped up before heading out"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "conversational", "text": "one less thing hanging over my head, {t} is officially finished already"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "conversational", "text": "no need to chase it anymore, i dealt with {t} a few minutes ago"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "conversational", "text": "thought it would drag all afternoon, yet {t} is already sorted and behind me"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "conversational", "text": "just got back from taking care of it, {t} is completely done for good"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "conversational", "text": "took half an hour longer than planned, still {t} is done and dusted now"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "indirect", "text": "{t} isn't waiting on me anymore"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "indirect", "text": "finally put {t} to bed earlier today"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "indirect", "text": "that whole {t} business is settled now"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "indirect", "text": "no longer need to worry about {t}"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "indirect", "text": "{t} is off my mind at last"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "indirect", "text": "glad to say {t} is behind me"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "implicit", "text": "relief — {t} is history"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "implicit", "text": "{t}, done and dusted"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "implicit", "text": "at last, {t} is over with"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "regional", "text": "{t} is sorted proper, no stress now"}
+{"family": "contrast_fact_write_done", "group": "A", "register": "regional", "text": "got {t} finished off already, all good"}
+{"family": "contrast_fact_write_done", "group": "B1", "register": "terse", "text": "{t} settled"}
+{"family": "contrast_fact_write_done", "group": "B1", "register": "plain", "text": "i already completed {t} today"}
+{"family": "contrast_fact_write_done", "group": "B1", "register": "conversational", "text": "stopped putting it off this morning, and now {t} is finished and squared away"}
+{"family": "contrast_fact_write_done", "group": "B1", "register": "indirect", "text": "managed to wrap {t} up without a hitch"}
+{"family": "contrast_fact_write_done", "group": "B1", "register": "implicit", "text": "{t} is off the plate completely"}
+{"family": "contrast_fact_write_done", "group": "B1", "register": "regional", "text": "finished up {t} only, sorted now"}
+{"family": "contrast_fact_write_done", "group": "B2", "register": "terse", "text": "{t} cleared"}
+{"family": "contrast_fact_write_done", "group": "B2", "register": "plain", "text": "{t} is finished already"}
+{"family": "contrast_fact_write_done", "group": "B2", "register": "conversational", "text": "got through it an hour ago, {t} is fully taken care of now"}
+{"family": "contrast_fact_write_done", "group": "B2", "register": "indirect", "text": "can stop thinking about {t}, it's handled"}
+{"family": "contrast_fact_write_done", "group": "B2", "register": "implicit", "text": "nothing left to do on {t}"}
+{"family": "contrast_fact_write_done", "group": "B2", "register": "regional", "text": "all squared away with {t}, cheers"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "terse", "text": "{amt} cash {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "terse", "text": "paid {amt} cash {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "terse", "text": "cash {amt} spent {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "terse", "text": "gave {amt} cash {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "terse", "text": "{shop} {amt} cash {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "plain", "text": "paid {amt} cash for {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "plain", "text": "gave {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "plain", "text": "spent {amt} in cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "plain", "text": "settled {amt} cash for {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "plain", "text": "dropped {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "plain", "text": "handed over {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "plain", "text": "covered {amt} with cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "conversational", "text": "their card reader was acting up, so i paid {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "conversational", "text": "didn't put it on any bank app, just gave {amt} cash for {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "conversational", "text": "pulled loose bills out of my pocket, then spent {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "conversational", "text": "before forgetting the amount, i handed {amt} cash over to {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "conversational", "text": "it never showed on any statement, because i paid {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "conversational", "text": "there wasn't a digital receipt either, i dropped {amt} cash for {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "conversational", "text": "used notes from my wallet instead, leaving {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "indirect", "text": "my wallet is lighter by {amt} cash from {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "indirect", "text": "went through {amt} cash over at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "indirect", "text": "ended up paying {amt} in straight cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "indirect", "text": "forked out {amt} cash for {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "indirect", "text": "shelled out {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "indirect", "text": "parted with {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "implicit", "text": "paper bills only — {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "implicit", "text": "{amt} cash gone at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "implicit", "text": "straight cash, {amt} for {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "regional", "text": "gave {amt} cash at {shop} {when} yaar"}
+{"family": "contrast_fact_write_cash_spend", "group": "A", "register": "regional", "text": "forked over {amt} hard cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B1", "register": "terse", "text": "cash paid {amt} {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B1", "register": "plain", "text": "i gave {amt} in cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B1", "register": "conversational", "text": "skipped the tap machine entirely, so i settled {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B1", "register": "indirect", "text": "that {shop} stop took {amt} cash out of my pocket {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B1", "register": "implicit", "text": "no card swipe, {amt} cash {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B1", "register": "regional", "text": "paid {amt} straight cash at {shop} {when}, cheers"}
+{"family": "contrast_fact_write_cash_spend", "group": "B2", "register": "terse", "text": "cash out {amt} {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B2", "register": "plain", "text": "i paid {amt} in cash for {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B2", "register": "conversational", "text": "grabbed change at the counter, having paid {amt} cash at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B2", "register": "indirect", "text": "out {amt} cash because of {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B2", "register": "implicit", "text": "wallet cash: {amt} at {shop} {when}"}
+{"family": "contrast_fact_write_cash_spend", "group": "B2", "register": "regional", "text": "laid down {amt} cash money at {shop} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "terse", "text": "log {amt} {shop}; remind {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "terse", "text": "{amt} at {shop} + remind {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "terse", "text": "track {amt} {shop}, nudge {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "terse", "text": "expense {amt} {shop}, alert {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "terse", "text": "{shop} {amt}, reminder {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "plain", "text": "log {amt} for {shop} and remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "plain", "text": "spent {amt} at {shop}, also set a reminder to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "plain", "text": "record {amt} at {shop} and nudge me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "plain", "text": "add {amt} spent at {shop} plus a reminder to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "plain", "text": "note {amt} for {shop} and flag me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "plain", "text": "save {amt} paid at {shop} and remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "plain", "text": "put down {amt} at {shop}, then remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "conversational", "text": "two quick things at once, log {amt} at {shop} and remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "conversational", "text": "just walked out with the bag, record {amt} for {shop} and alert me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "conversational", "text": "spent {amt} at {shop} earlier, also drop a reminder so i {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "conversational", "text": "keep me organized today, enter {amt} for {shop} and remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "conversational", "text": "don't let either slip, save {amt} spent at {shop} and set a nudge to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "conversational", "text": "clearing my head before driving, log {amt} for {shop} and remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "conversational", "text": "put {amt} at {shop} in my spending, and separately remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "indirect", "text": "need {amt} at {shop} tracked, and a prompt to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "indirect", "text": "paid {amt} at {shop} — better remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "indirect", "text": "worth logging {amt} for {shop}, and pinging me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "indirect", "text": "dropped {amt} at {shop}, so give me a nudge to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "indirect", "text": "want {amt} from {shop} noted down, plus a reminder to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "indirect", "text": "bought stuff for {amt} at {shop}, make sure i {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "implicit", "text": "{amt} {shop} logged, and don't let me forget to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "implicit", "text": "{shop} cost {amt} — also {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "implicit", "text": "spent {amt} at {shop}; future me must {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "regional", "text": "stick {amt} for {shop} down and give us a nudge to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "A", "register": "regional", "text": "add {amt} {shop} expense once, and remind to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B1", "register": "terse", "text": "save {amt} {shop} + alert {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B1", "register": "plain", "text": "track {amt} spent at {shop} and set a reminder to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B1", "register": "conversational", "text": "knocking out both tasks together, record {amt} at {shop} and remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B1", "register": "indirect", "text": "i spent {amt} at {shop}, and need a reminder to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B1", "register": "implicit", "text": "{amt} went to {shop}, still gotta {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B1", "register": "regional", "text": "jot {amt} for {shop} down real quick, and remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B2", "register": "terse", "text": "spent {amt} {shop}, remind {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B2", "register": "plain", "text": "enter {amt} for {shop} and also remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B2", "register": "conversational", "text": "doing both in one shot, log {amt} paid at {shop} and remind me to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B2", "register": "indirect", "text": "count {amt} toward {shop}, and drop a reminder to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B2", "register": "implicit", "text": "{shop} {amt} done — reminder needed to {t} {when}"}
+{"family": "contrast_compound_two_step", "group": "B2", "register": "regional", "text": "pop {amt} at {shop} in the books, and nudge me to {t} {when}"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "terse", "text": "general overview: {topic}"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "terse", "text": "{topic} — rules of thumb?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "terse", "text": "basics of {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "terse", "text": "pros cons {topic}"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "terse", "text": "{topic} myths vs facts"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "plain", "text": "what's the general rule of thumb for {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "plain", "text": "how does {topic} usually work in everyday life?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "plain", "text": "what are the biggest misconceptions about {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "plain", "text": "can you summarize the key facts about {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "plain", "text": "why do experts care so much about {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "plain", "text": "what should a beginner know first about {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "plain", "text": "how is {topic} usually measured or tracked?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "conversational", "text": "keeps popping up in finance and travel threads, so how does {topic} actually work?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "conversational", "text": "not looking up any saved records, just wondering what experts recommend around {topic}"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "conversational", "text": "saw conflicting advice on a forum about {topic}, which part actually holds up?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "conversational", "text": "planning to read up properly this weekend, give me the plain version of {topic} first"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "conversational", "text": "before spending time comparing checklists online, what's the practical logic behind {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "conversational", "text": "every guide makes {topic} sound complicated, could you break down the core idea clearly?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "conversational", "text": "people treat {topic} differently across budgets and habits, what actually moves the needle?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "indirect", "text": "curious what most people get wrong about {topic}"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "indirect", "text": "trying to figure out why {topic} matters long term"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "indirect", "text": "would appreciate a straight answer on how {topic} works"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "indirect", "text": "wonder what realistic expectations look like for {topic}"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "indirect", "text": "never figured out whether {topic} is worth worrying over"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "indirect", "text": "looking for unbiased context around {topic}"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "implicit", "text": "{topic} keeps coming up everywhere lately"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "implicit", "text": "still shaky on the whole {topic} debate"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "implicit", "text": "the real story behind {topic}, no fluff"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "regional", "text": "what's the usual knack for handling {topic}, mate?"}
+{"family": "contrast_chat_with_distractors", "group": "A", "register": "regional", "text": "in general, what is the sensible approach to {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "B1", "register": "terse", "text": "key points {topic}"}
+{"family": "contrast_chat_with_distractors", "group": "B1", "register": "plain", "text": "what's a common mistake people make with {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "B1", "register": "conversational", "text": "ignoring any notes or calendars for a minute, what drives {topic} in the real world?"}
+{"family": "contrast_chat_with_distractors", "group": "B1", "register": "indirect", "text": "trying to get a fair sense of {topic} from scratch"}
+{"family": "contrast_chat_with_distractors", "group": "B1", "register": "implicit", "text": "{topic} sounds simpler than it gets explained"}
+{"family": "contrast_chat_with_distractors", "group": "B1", "register": "regional", "text": "give the honest lowdown on {topic}, cheers"}
+{"family": "contrast_chat_with_distractors", "group": "B2", "register": "terse", "text": "{topic} quick primer"}
+{"family": "contrast_chat_with_distractors", "group": "B2", "register": "plain", "text": "why does {topic} matter in practical terms?"}
+{"family": "contrast_chat_with_distractors", "group": "B2", "register": "conversational", "text": "purely as a general question without checking files, how should someone approach {topic}?"}
+{"family": "contrast_chat_with_distractors", "group": "B2", "register": "indirect", "text": "wondering where {topic} usually trips beginners up"}
+{"family": "contrast_chat_with_distractors", "group": "B2", "register": "implicit", "text": "could use straight facts about {topic}"}
+{"family": "contrast_chat_with_distractors", "group": "B2", "register": "regional", "text": "what's the go-to tip for {topic} these days, folks?"}
+{"family": "contrast_tag_task", "group": "A", "register": "terse", "text": "tag {item_ref} {tag}"}
+{"family": "contrast_tag_task", "group": "A", "register": "terse", "text": "label {item_ref} {tag}"}
+{"family": "contrast_tag_task", "group": "A", "register": "terse", "text": "#{tag} on {item_ref}"}
+{"family": "contrast_tag_task", "group": "A", "register": "terse", "text": "add {tag} tag {item_ref}"}
+{"family": "contrast_tag_task", "group": "A", "register": "plain", "text": "Tag {item_ref} with {tag}."}
+{"family": "contrast_tag_task", "group": "A", "register": "plain", "text": "Put the {tag} label on {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "plain", "text": "Attach tag {tag} to {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "plain", "text": "Assign the {tag} tag onto {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "plain", "text": "Mark {item_ref} with the label {tag}."}
+{"family": "contrast_tag_task", "group": "A", "register": "plain", "text": "Give {item_ref} the tag {tag}."}
+{"family": "contrast_tag_task", "group": "A", "register": "plain", "text": "Apply the tag {tag} to {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "plain", "text": "Classify {item_ref} under tag {tag}."}
+{"family": "contrast_tag_task", "group": "A", "register": "conversational", "text": "I'm filtering my vault by topic later, so add the {tag} tag to {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "conversational", "text": "Leave the priority alone, just stick the {tag} tag on {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "conversational", "text": "No need to star it, simply tag {item_ref} as {tag}."}
+{"family": "contrast_tag_task", "group": "A", "register": "conversational", "text": "Grouping related entries tonight — attach the {tag} label onto {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "conversational", "text": "So it shows up when I browse #{tag}, put that tag on {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "conversational", "text": "Tidying up my labels right now, add tag {tag} onto {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "conversational", "text": "Keep everything else unchanged, only apply the {tag} tag to {item_ref}."}
+{"family": "contrast_tag_task", "group": "A", "register": "indirect", "text": "Could you tag {item_ref} as {tag}?"}
+{"family": "contrast_tag_task", "group": "A", "register": "indirect", "text": "Mind adding the {tag} label to {item_ref}?"}
+{"family": "contrast_tag_task", "group": "A", "register": "indirect", "text": "Any chance we can attach tag {tag} to {item_ref}?"}
+{"family": "contrast_tag_task", "group": "A", "register": "indirect", "text": "Think you could slap #{tag} onto {item_ref}?"}
+{"family": "contrast_tag_task", "group": "A", "register": "indirect", "text": "How about labeling {item_ref} with {tag}?"}
+{"family": "contrast_tag_task", "group": "A", "register": "implicit", "text": "{item_ref} belongs under tag {tag}"}
+{"family": "contrast_tag_task", "group": "A", "register": "implicit", "text": "file {item_ref} under the {tag} tag"}
+{"family": "contrast_tag_task", "group": "A", "register": "implicit", "text": "want {item_ref} matching #{tag} searches"}
+{"family": "contrast_tag_task", "group": "A", "register": "implicit", "text": "label needed on {item_ref}: {tag}"}
+{"family": "contrast_tag_task", "group": "A", "register": "regional", "text": "Bung the {tag} tag onto {item_ref}, cheers."}
+{"family": "contrast_tag_task", "group": "A", "register": "regional", "text": "Pop the label {tag} on {item_ref}, kindly."}
+{"family": "contrast_tag_task", "group": "B1", "register": "terse", "text": "tag: {item_ref} -> {tag}"}
+{"family": "contrast_tag_task", "group": "B1", "register": "plain", "text": "Affix the {tag} tag to {item_ref}."}
+{"family": "contrast_tag_task", "group": "B1", "register": "conversational", "text": "Sorting items by label only, stick the {tag} tag onto {item_ref}."}
+{"family": "contrast_tag_task", "group": "B1", "register": "indirect", "text": "Would you label {item_ref} with tag {tag}?"}
+{"family": "contrast_tag_task", "group": "B1", "register": "implicit", "text": "{item_ref} fits my {tag} tag bucket"}
+{"family": "contrast_tag_task", "group": "B1", "register": "regional", "text": "Stick #{tag} onto {item_ref}, ta."}
+{"family": "contrast_tag_task", "group": "B2", "register": "terse", "text": "#{tag} tag {item_ref}"}
+{"family": "contrast_tag_task", "group": "B2", "register": "plain", "text": "Bind tag {tag} to {item_ref}."}
+{"family": "contrast_tag_task", "group": "B2", "register": "conversational", "text": "Just organizing categories tonight, add the tag {tag} to {item_ref}."}
+{"family": "contrast_tag_task", "group": "B2", "register": "indirect", "text": "Care to put the {tag} tag on {item_ref}?"}
+{"family": "contrast_tag_task", "group": "B2", "register": "implicit", "text": "tag {item_ref} so #{tag} picks it up"}
+{"family": "contrast_tag_task", "group": "B2", "register": "regional", "text": "Kindly file {item_ref} with tag {tag}."}
+{"family": "contrast_star_item", "group": "A", "register": "terse", "text": "star {item_ref}"}
+{"family": "contrast_star_item", "group": "A", "register": "terse", "text": "bookmark {item_ref}"}
+{"family": "contrast_star_item", "group": "A", "register": "terse", "text": "pin star {item_ref}"}
+{"family": "contrast_star_item", "group": "A", "register": "terse", "text": "fav {item_ref}"}
+{"family": "contrast_star_item", "group": "A", "register": "plain", "text": "Put a star on {item_ref}."}
+{"family": "contrast_star_item", "group": "A", "register": "plain", "text": "Star {item_ref} so it stays handy."}
+{"family": "contrast_star_item", "group": "A", "register": "plain", "text": "Bookmark {item_ref} in my starred view."}
+{"family": "contrast_star_item", "group": "A", "register": "plain", "text": "Favourite {item_ref} for quick access."}
+{"family": "contrast_star_item", "group": "A", "register": "plain", "text": "Add a star marker to {item_ref}."}
+{"family": "contrast_star_item", "group": "A", "register": "plain", "text": "Flag {item_ref} with a star."}
+{"family": "contrast_star_item", "group": "A", "register": "plain", "text": "Highlight {item_ref} by starring it."}
+{"family": "contrast_star_item", "group": "A", "register": "plain", "text": "Keep {item_ref} starred."}
+{"family": "contrast_star_item", "group": "A", "register": "conversational", "text": "Not adding any tag or changing priority, just star {item_ref} so I spot it fast."}
+{"family": "contrast_star_item", "group": "A", "register": "conversational", "text": "I want {item_ref} right inside my starred list, go ahead and star it."}
+{"family": "contrast_star_item", "group": "A", "register": "conversational", "text": "Skipping labels this time — slap a star onto {item_ref}."}
+{"family": "contrast_star_item", "group": "A", "register": "conversational", "text": "I open {item_ref} every couple days, bookmark it with a star."}
+{"family": "contrast_star_item", "group": "A", "register": "conversational", "text": "Leave the priority level untouched, simply star {item_ref}."}
+{"family": "contrast_star_item", "group": "A", "register": "conversational", "text": "Before it gets buried under newer items, put a star on {item_ref}."}
+{"family": "contrast_star_item", "group": "A", "register": "conversational", "text": "So I can jump back to {item_ref} from favourites, star it."}
+{"family": "contrast_star_item", "group": "A", "register": "indirect", "text": "Could you star {item_ref}?"}
+{"family": "contrast_star_item", "group": "A", "register": "indirect", "text": "Mind flagging {item_ref} as starred?"}
+{"family": "contrast_star_item", "group": "A", "register": "indirect", "text": "Any chance we can favourite {item_ref}?"}
+{"family": "contrast_star_item", "group": "A", "register": "indirect", "text": "Think you could put a star on {item_ref}?"}
+{"family": "contrast_star_item", "group": "A", "register": "indirect", "text": "How about starring {item_ref} for later?"}
+{"family": "contrast_star_item", "group": "A", "register": "implicit", "text": "{item_ref} deserves a star"}
+{"family": "contrast_star_item", "group": "A", "register": "implicit", "text": "keep {item_ref} in my favourites"}
+{"family": "contrast_star_item", "group": "A", "register": "implicit", "text": "want {item_ref} easy to find in starred"}
+{"family": "contrast_star_item", "group": "A", "register": "implicit", "text": "quick-access star on {item_ref}"}
+{"family": "contrast_star_item", "group": "A", "register": "regional", "text": "Chuck a star on {item_ref}, mate."}
+{"family": "contrast_star_item", "group": "A", "register": "regional", "text": "Pop {item_ref} into starred on my phone."}
+{"family": "contrast_star_item", "group": "B1", "register": "terse", "text": "gold-star {item_ref}"}
+{"family": "contrast_star_item", "group": "B1", "register": "plain", "text": "Mark {item_ref} with a star."}
+{"family": "contrast_star_item", "group": "B1", "register": "conversational", "text": "Just want it pinned to starred without editing tags, star {item_ref}."}
+{"family": "contrast_star_item", "group": "B1", "register": "indirect", "text": "Care to bookmark {item_ref} as starred?"}
+{"family": "contrast_star_item", "group": "B1", "register": "implicit", "text": "drop a star against {item_ref}"}
+{"family": "contrast_star_item", "group": "B1", "register": "regional", "text": "Stick a star on {item_ref}, cheers."}
+{"family": "contrast_star_item", "group": "B2", "register": "terse", "text": "add star {item_ref}"}
+{"family": "contrast_star_item", "group": "B2", "register": "plain", "text": "Set the starred flag on {item_ref}."}
+{"family": "contrast_star_item", "group": "B2", "register": "conversational", "text": "Leave priority alone — simply add {item_ref} to my starred items."}
+{"family": "contrast_star_item", "group": "B2", "register": "indirect", "text": "Would you pin a star to {item_ref}?"}
+{"family": "contrast_star_item", "group": "B2", "register": "implicit", "text": "surface {item_ref} in my starred list"}
+{"family": "contrast_star_item", "group": "B2", "register": "regional", "text": "Kindly mark {item_ref} starred."}
+{"family": "contrast_priority_task", "group": "A", "register": "terse", "text": "{item_ref} priority {prio}"}
+{"family": "contrast_priority_task", "group": "A", "register": "terse", "text": "set {item_ref} {prio}"}
+{"family": "contrast_priority_task", "group": "A", "register": "terse", "text": "prio {prio}: {item_ref}"}
+{"family": "contrast_priority_task", "group": "A", "register": "terse", "text": "make {item_ref} {prio}"}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Set the priority of {item_ref} to {prio}."}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Change {item_ref} to {prio} priority."}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Update {item_ref}'s priority level to {prio}."}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Move {item_ref} to {prio} priority."}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Make {item_ref} a {prio} priority task."}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Adjust {item_ref} to {prio} priority."}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Switch {item_ref}'s urgency to {prio}."}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Assign {prio} priority to {item_ref}."}
+{"family": "contrast_priority_task", "group": "A", "register": "conversational", "text": "Don't add a tag or star it — change {item_ref} to {prio} priority."}
+{"family": "contrast_priority_task", "group": "A", "register": "conversational", "text": "Re-ranking my week right now, set {item_ref}'s priority to {prio}."}
+{"family": "contrast_priority_task", "group": "A", "register": "conversational", "text": "The deadline shifted so {item_ref} needs {prio} priority instead."}
+{"family": "contrast_priority_task", "group": "A", "register": "conversational", "text": "Leave my labels out of it, just bump {item_ref}'s priority to {prio}."}
+{"family": "contrast_priority_task", "group": "A", "register": "conversational", "text": "Triaging open tasks this morning, put {item_ref} at {prio} priority."}
+{"family": "contrast_priority_task", "group": "A", "register": "conversational", "text": "After checking my workload, set {item_ref} down at {prio} priority."}
+{"family": "contrast_priority_task", "group": "A", "register": "conversational", "text": "Skipping stars completely, update {item_ref} to {prio} priority."}
+{"family": "contrast_priority_task", "group": "A", "register": "indirect", "text": "Could you set {item_ref} to {prio} priority?"}
+{"family": "contrast_priority_task", "group": "A", "register": "indirect", "text": "Mind changing {item_ref}'s priority to {prio}?"}
+{"family": "contrast_priority_task", "group": "A", "register": "indirect", "text": "Any chance we can make {item_ref} {prio} priority?"}
+{"family": "contrast_priority_task", "group": "A", "register": "indirect", "text": "Think you could put {item_ref} at {prio} priority?"}
+{"family": "contrast_priority_task", "group": "A", "register": "indirect", "text": "How about switching {item_ref} to {prio} priority?"}
+{"family": "contrast_priority_task", "group": "A", "register": "implicit", "text": "{item_ref} belongs at {prio} priority"}
+{"family": "contrast_priority_task", "group": "A", "register": "implicit", "text": "re-rank {item_ref} as {prio} priority"}
+{"family": "contrast_priority_task", "group": "A", "register": "implicit", "text": "urgency level for {item_ref}: {prio}"}
+{"family": "contrast_priority_task", "group": "A", "register": "implicit", "text": "treat {item_ref} as {prio} priority"}
+{"family": "contrast_priority_task", "group": "A", "register": "regional", "text": "Set {item_ref} to {prio} priority, cheers."}
+{"family": "contrast_priority_task", "group": "A", "register": "regional", "text": "Bump {item_ref} to {prio} priority, kindly."}
+{"family": "contrast_priority_task", "group": "A", "register": "terse", "text": "flag urgent {item_ref}"}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Flag {item_ref} as urgent."}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Mark {item_ref} as important."}
+{"family": "contrast_priority_task", "group": "A", "register": "conversational", "text": "This one cannot slip today, flag {item_ref} as high priority."}
+{"family": "contrast_priority_task", "group": "B1", "register": "terse", "text": "{prio} prio for {item_ref}"}
+{"family": "contrast_priority_task", "group": "B1", "register": "plain", "text": "Mark {item_ref}'s priority as {prio}."}
+{"family": "contrast_priority_task", "group": "B1", "register": "plain", "text": "Set {item_ref} as urgent."}
+{"family": "contrast_priority_task", "group": "B1", "register": "conversational", "text": "Just tuning urgency rather than tagging, put {item_ref} on {prio} priority."}
+{"family": "contrast_priority_task", "group": "B1", "register": "indirect", "text": "Would you switch {item_ref} to {prio} priority?"}
+{"family": "contrast_priority_task", "group": "B1", "register": "implicit", "text": "priority for {item_ref} should be {prio}"}
+{"family": "contrast_priority_task", "group": "B1", "register": "regional", "text": "Make {item_ref} {prio} priority, ta."}
+{"family": "contrast_priority_task", "group": "B2", "register": "terse", "text": "rank {item_ref} {prio}"}
+{"family": "contrast_priority_task", "group": "B2", "register": "plain", "text": "Edit {item_ref} so priority is {prio}."}
+{"family": "contrast_priority_task", "group": "B2", "register": "plain", "text": "Treat {item_ref} as important priority."}
+{"family": "contrast_priority_task", "group": "B2", "register": "conversational", "text": "No stars or labels needed, simply set {item_ref} to {prio} priority."}
+{"family": "contrast_priority_task", "group": "B2", "register": "indirect", "text": "Care to adjust {item_ref} to {prio} priority?"}
+{"family": "contrast_priority_task", "group": "B2", "register": "implicit", "text": "place {item_ref} at {prio} urgency"}
+{"family": "contrast_priority_task", "group": "B2", "register": "regional", "text": "Kindly update {item_ref}'s priority to {prio}."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "terse", "text": "task done: {t}"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "terse", "text": "finished task {t}"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "terse", "text": "complete todo {t}"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "terse", "text": "close {t} task"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "plain", "text": "Mark the task {t} as completed."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "plain", "text": "Complete my open task {t}."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "plain", "text": "Close out the reminder for {t}."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "plain", "text": "Finish the to-do item {t}."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "plain", "text": "Set the task {t} to done."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "plain", "text": "Clear my task {t} from open to-dos."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "plain", "text": "Check off my reminder {t}."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "plain", "text": "Record the task {t} as finished."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "conversational", "text": "Not editing any checklist note — I actually completed the task {t}."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "conversational", "text": "Took care of that whole chore just now, mark my task {t} complete."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "conversational", "text": "Cross the actual reminder {t} off my task list, leave the note alone."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "conversational", "text": "Finally finished doing {t}, so close that task out."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "conversational", "text": "Wrapped up {t} earlier today, mark the task itself done."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "conversational", "text": "That task {t} can stop nagging me now, complete it."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "conversational", "text": "Ignore my checklist note, I'm finishing the task {t}."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "indirect", "text": "Could you complete my task {t}?"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "indirect", "text": "Mind marking the reminder {t} done?"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "indirect", "text": "Any chance we can close out the task {t}?"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "indirect", "text": "Think you could finish off the task {t}?"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "indirect", "text": "How about completing the to-do {t}?"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "implicit", "text": "the task {t} is taken care of"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "implicit", "text": "all done with my {t} to-do"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "implicit", "text": "sorted the task {t} out"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "implicit", "text": "wrapped up that {t} reminder"}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "regional", "text": "Tick off the task {t}, cheers."}
+{"family": "contrast_task_done_lookalike", "group": "A", "register": "regional", "text": "Close out my {t} to-do, kindly."}
+{"family": "contrast_task_done_lookalike", "group": "B1", "register": "terse", "text": "close task {t}"}
+{"family": "contrast_task_done_lookalike", "group": "B1", "register": "plain", "text": "Complete the reminder titled {t}."}
+{"family": "contrast_task_done_lookalike", "group": "B1", "register": "conversational", "text": "Leave my checklist notes as they are — mark the task {t} done."}
+{"family": "contrast_task_done_lookalike", "group": "B1", "register": "indirect", "text": "Care to close out my task {t}?"}
+{"family": "contrast_task_done_lookalike", "group": "B1", "register": "implicit", "text": "task {t} is all sorted now"}
+{"family": "contrast_task_done_lookalike", "group": "B1", "register": "regional", "text": "Finish the {t} task off, ta."}
+{"family": "contrast_task_done_lookalike", "group": "B2", "register": "terse", "text": "done todo {t}"}
+{"family": "contrast_task_done_lookalike", "group": "B2", "register": "plain", "text": "Resolve my open task {t}."}
+{"family": "contrast_task_done_lookalike", "group": "B2", "register": "conversational", "text": "I'm talking about the reminder entry, not a note: finish {t}."}
+{"family": "contrast_task_done_lookalike", "group": "B2", "register": "indirect", "text": "Would you mark the task {t} finished?"}
+{"family": "contrast_task_done_lookalike", "group": "B2", "register": "implicit", "text": "ticked off the {t} job itself"}
+{"family": "contrast_task_done_lookalike", "group": "B2", "register": "regional", "text": "Kindly resolve my task {t}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "terse", "text": "tick {item} on {nt}"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "terse", "text": "check {item} in {nt}"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "terse", "text": "toggle {item} ({nt})"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "terse", "text": "checkbox {item} {nt}"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "plain", "text": "Check off {item} inside my {nt} checklist."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "plain", "text": "Tick the checkbox for {item} on {nt}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "plain", "text": "Toggle {item} on the {nt} note."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "plain", "text": "Mark {item} packed inside {nt}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "plain", "text": "Cross {item} off my {nt} list note."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "plain", "text": "Flip the box next to {item} in {nt}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "plain", "text": "Tick off the line {item} on {nt}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "plain", "text": "Check the item {item} inside the {nt} note."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "conversational", "text": "Leave my tasks alone — just tick {item} inside the {nt} checklist."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "conversational", "text": "Already tossed {item} into the bag, check it off on my {nt} note."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "conversational", "text": "Got {item} sorted in the trolley, toggle it inside {nt}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "conversational", "text": "Don't close any reminder, just cross {item} off {nt}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "conversational", "text": "Going line by line through {nt}, check off {item}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "conversational", "text": "Just packing right now, tick the {item} box on {nt}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "conversational", "text": "My {nt} note still has {item} unchecked, toggle it."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "indirect", "text": "Could you check off {item} in {nt}?"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "indirect", "text": "Mind ticking {item} on my {nt} checklist?"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "indirect", "text": "Any chance we can toggle {item} inside {nt}?"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "indirect", "text": "Think you could cross off {item} in {nt}?"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "indirect", "text": "How about checking {item} on the {nt} note?"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "implicit", "text": "{item} is handled on my {nt} checklist"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "implicit", "text": "box for {item} inside {nt} can be ticked"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "implicit", "text": "already grabbed {item} for {nt}"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "implicit", "text": "checkbox done: {item} in {nt}"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "regional", "text": "Give {item} a tick inside {nt}, cheers."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "A", "register": "regional", "text": "Mark the {item} box on {nt}, kindly."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B1", "register": "terse", "text": "flip {item} in {nt}"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B1", "register": "plain", "text": "Tick checkbox {item} in note {nt}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B1", "register": "conversational", "text": "Not completing a task — just toggle {item} inside my {nt} checklist."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B1", "register": "indirect", "text": "Care to check off {item} on {nt}?"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B1", "register": "implicit", "text": "{item} is already packed in {nt}"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B1", "register": "regional", "text": "Tick {item} off the {nt} note, ta."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B2", "register": "terse", "text": "check box {item} {nt}"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B2", "register": "plain", "text": "Toggle line {item} inside the {nt} note."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B2", "register": "conversational", "text": "I'm updating the checklist note {nt}, not a task: tick {item}."}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B2", "register": "indirect", "text": "Would you flip {item}'s checkbox in {nt}?"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B2", "register": "implicit", "text": "{item} done on the {nt} sheet"}
+{"family": "contrast_checklist_toggle_lookalike", "group": "B2", "register": "regional", "text": "Kindly tick {item} inside {nt}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "terse", "text": "edit call {p}: {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "terse", "text": "fix touch {p}: {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "terse", "text": "amend catch-up {p}: {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "terse", "text": "update log {p}: {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "plain", "text": "Update my catch-up with {p} to note: {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "plain", "text": "Edit the logged call with {p} and save {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "plain", "text": "Amend the previous catch-up with {p}: {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "plain", "text": "Fix the notes on my last catch-up with {p} to read {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "plain", "text": "Revise my existing log with {p} so it says {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "plain", "text": "Change the note on that logged call with {p} to {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "plain", "text": "Correct the summary on my catch-up with {p}: {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "plain", "text": "Replace the notes on the earlier catch-up with {p} with {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "conversational", "text": "Not logging a new call — update the existing catch-up with {p} to say {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "conversational", "text": "I wrote down the wrong summary earlier, amend my call with {p} to {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "conversational", "text": "Keep the same date on that catch-up with {p}, just change its note to {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "conversational", "text": "Looking back at what I recorded with {p}, fix the note to {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "conversational", "text": "Don't create a duplicate catch-up, edit the one with {p}: {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "conversational", "text": "Adding proper context to the catch-up I already logged with {p}: {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "conversational", "text": "That call record with {p} is missing detail, update its notes to {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "indirect", "text": "Could you amend my logged catch-up with {p} to say {notes}?"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "indirect", "text": "Mind fixing the note on my call with {p} to {notes}?"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "indirect", "text": "Any chance we can edit the catch-up with {p}: {notes}?"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "indirect", "text": "Think you could update the existing log with {p} to {notes}?"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "indirect", "text": "How about correcting my call note for {p} to {notes}?"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "implicit", "text": "note on my prior {p} catch-up should read {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "implicit", "text": "typo in my {p} call log, change to {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "implicit", "text": "same {p} catch-up, updated note: {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "implicit", "text": "correction for the {p} log: {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "regional", "text": "Tidy up my logged call with {p} to say {notes}, cheers."}
+{"family": "contrast_touch_edit_amend", "group": "A", "register": "regional", "text": "Correct that earlier {p} catch-up note to {notes}, kindly."}
+{"family": "contrast_touch_edit_amend", "group": "B1", "register": "terse", "text": "revise {p} log: {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "B1", "register": "plain", "text": "Edit the notes field on my logged catch-up with {p} to {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "B1", "register": "conversational", "text": "Don't make a second entry, fix the catch-up with {p} so it says {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "B1", "register": "indirect", "text": "Would you amend that logged call with {p} to {notes}?"}
+{"family": "contrast_touch_edit_amend", "group": "B1", "register": "implicit", "text": "earlier {p} log actually covered {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "B1", "register": "regional", "text": "Sort out the note on my {p} catch-up: {notes}, ta."}
+{"family": "contrast_touch_edit_amend", "group": "B2", "register": "terse", "text": "patch {p} catch-up: {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "B2", "register": "plain", "text": "Modify the existing catch-up note with {p} to {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "B2", "register": "conversational", "text": "I'm correcting the record I saved with {p}: set its note to {notes}."}
+{"family": "contrast_touch_edit_amend", "group": "B2", "register": "indirect", "text": "Care to revise the {p} call entry to say {notes}?"}
+{"family": "contrast_touch_edit_amend", "group": "B2", "register": "implicit", "text": "adjust my saved {p} catch-up note: {notes}"}
+{"family": "contrast_touch_edit_amend", "group": "B2", "register": "regional", "text": "Kindly amend my call record for {p} to {notes}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "terse", "text": "spoke to {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "terse", "text": "log call {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "terse", "text": "called {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "terse", "text": "catch-up {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "plain", "text": "Log a new call with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "plain", "text": "Record that I caught up with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "plain", "text": "Add a fresh catch-up entry for {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "plain", "text": "Save a call log with {p} from {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "plain", "text": "Enter a phone catch-up with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "plain", "text": "Log that I rang {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "plain", "text": "Mark a new conversation with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "plain", "text": "Create a call log for {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "conversational", "text": "Just hung up with {p} {when}, go ahead and log a brand-new call."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "conversational", "text": "Forgot to record it earlier, log a fresh phone catch-up with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "conversational", "text": "Don't change any old entry — add a new call with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "conversational", "text": "Had a good twenty-minute ring with {p} {when}, put that in my catch-ups."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "conversational", "text": "Keeping my stay-in-touch streak going, record a new call with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "conversational", "text": "We finally managed to speak {when}, log a call with {p}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "conversational", "text": "Adding a separate interaction, save a call with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "indirect", "text": "Could you log a new call with {p} {when}?"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "indirect", "text": "Mind recording that I called {p} {when}?"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "indirect", "text": "Any chance we can add a call with {p} {when}?"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "indirect", "text": "Think you could log a catch-up with {p} {when}?"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "indirect", "text": "How about saving a phone call with {p} {when}?"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "implicit", "text": "just got off the phone with {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "implicit", "text": "new call to record: {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "implicit", "text": "managed to ring {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "implicit", "text": "chatted over the phone with {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "regional", "text": "Pop a fresh call log in for {p} {when}, cheers."}
+{"family": "contrast_touch_log_fresh", "group": "A", "register": "regional", "text": "Log that I gave {p} a bell {when}, kindly."}
+{"family": "contrast_touch_log_fresh", "group": "B1", "register": "terse", "text": "new call: {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "B1", "register": "plain", "text": "Record a fresh phone catch-up with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "B1", "register": "conversational", "text": "Leave earlier logs alone — add a brand-new call with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "B1", "register": "indirect", "text": "Would you log that I spoke with {p} {when}?"}
+{"family": "contrast_touch_log_fresh", "group": "B1", "register": "implicit", "text": "rang {p} {when} and had a chat"}
+{"family": "contrast_touch_log_fresh", "group": "B1", "register": "regional", "text": "Stick a new call down for {p} {when}, ta."}
+{"family": "contrast_touch_log_fresh", "group": "B2", "register": "terse", "text": "fresh touch {p} {when}"}
+{"family": "contrast_touch_log_fresh", "group": "B2", "register": "plain", "text": "Save a separate call entry with {p} {when}."}
+{"family": "contrast_touch_log_fresh", "group": "B2", "register": "conversational", "text": "I just finished speaking with {p} {when}, add a new catch-up."}
+{"family": "contrast_touch_log_fresh", "group": "B2", "register": "indirect", "text": "Care to record a fresh call with {p} {when}?"}
+{"family": "contrast_touch_log_fresh", "group": "B2", "register": "implicit", "text": "spoke with {p} on the phone {when}"}
+{"family": "contrast_touch_log_fresh", "group": "B2", "register": "regional", "text": "Kindly add a new call log for {p} {when}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "terse", "text": "split {shop}: {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "terse", "text": "divide {shop} {amt1} {cat1} / {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "terse", "text": "{shop} -> {amt1} {cat1} + {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "terse", "text": "part out {shop}: {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "plain", "text": "Split the {shop} transaction into {amt1} for {cat1} and {amt2} for {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "plain", "text": "Divide my {shop} expense as {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "plain", "text": "Break the saved {shop} charge into {amt1} under {cat1} and {amt2} under {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "plain", "text": "Allocate {amt1} of the {shop} payment to {cat1} and {amt2} to {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "plain", "text": "Categorise {shop} across two parts: {amt1} in {cat1}, {amt2} in {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "plain", "text": "Update the {shop} entry by splitting {amt1} to {cat1} and {amt2} to {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "plain", "text": "Split {shop} between {cat1} ({amt1}) and {cat2} ({amt2})."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "plain", "text": "Assign {amt1} of {shop} to {cat1} and the remaining {amt2} to {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "conversational", "text": "Don't just do the maths — split the actual {shop} entry into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "conversational", "text": "That single {shop} checkout hit two budgets, divide it as {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "conversational", "text": "Checking the paper slip from {shop}, break the charge into {amt1} for {cat1} and {amt2} for {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "conversational", "text": "I want the transaction split in my ledger: {shop}, {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "conversational", "text": "Rather than leaving {shop} in one bucket, put {amt1} under {cat1} and {amt2} under {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "conversational", "text": "One card tap at {shop} covered two categories, split it {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "conversational", "text": "Modify the {shop} payment record into {amt1} {cat1} plus {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "indirect", "text": "Could you split the {shop} charge into {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "indirect", "text": "Mind breaking {shop} across {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "indirect", "text": "Any chance we can divide {shop} as {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "indirect", "text": "Think you could split {shop} with {amt1} to {cat1} and {amt2} to {cat2}?"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "indirect", "text": "How about slicing {shop} into {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "implicit", "text": "{shop} payment covers {amt1} {cat1} and {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "implicit", "text": "two buckets inside {shop}: {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "implicit", "text": "mixed receipt at {shop} — {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "implicit", "text": "separate the {shop} ledger line: {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "regional", "text": "Split that {shop} bill properly: {amt1} {cat1} and {amt2} {cat2}, cheers."}
+{"family": "contrast_txn_split_vs_eval", "group": "A", "register": "regional", "text": "Divvy {shop} between {amt1} {cat1} and {amt2} {cat2}, kindly."}
+{"family": "contrast_txn_split_vs_eval", "group": "B1", "register": "terse", "text": "split txn {shop} {amt1} {cat1} {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "B1", "register": "plain", "text": "Separate the {shop} record into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "B1", "register": "conversational", "text": "Not asking for arithmetic — split my saved {shop} charge: {amt1} {cat1}, {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "B1", "register": "indirect", "text": "Would you split {shop} into {amt1} for {cat1} and {amt2} for {cat2}?"}
+{"family": "contrast_txn_split_vs_eval", "group": "B1", "register": "implicit", "text": "two-part breakdown on {shop}: {amt1} {cat1}, {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "B1", "register": "regional", "text": "Carve {shop} into {amt1} {cat1} and {amt2} {cat2}, ta."}
+{"family": "contrast_txn_split_vs_eval", "group": "B2", "register": "terse", "text": "split-cat {shop}: {amt1} {cat1} / {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "B2", "register": "plain", "text": "Apportion the {shop} expense into {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "B2", "register": "conversational", "text": "That {shop} bill spans two categories, update it to {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_txn_split_vs_eval", "group": "B2", "register": "indirect", "text": "Care to break {shop} as {amt1} {cat1} and {amt2} {cat2}?"}
+{"family": "contrast_txn_split_vs_eval", "group": "B2", "register": "implicit", "text": "ledger split for {shop}: {amt1} {cat1} and {amt2} {cat2}"}
+{"family": "contrast_txn_split_vs_eval", "group": "B2", "register": "regional", "text": "Kindly split {shop} between {amt1} {cat1} and {amt2} {cat2}."}
+{"family": "contrast_container_contents", "group": "A", "register": "terse", "text": "inside {ckind} {name}"}
+{"family": "contrast_container_contents", "group": "A", "register": "terse", "text": "contents {ckind} {name}"}
+{"family": "contrast_container_contents", "group": "A", "register": "terse", "text": "open {ckind} {name} items"}
+{"family": "contrast_container_contents", "group": "A", "register": "terse", "text": "list inside {name} {ckind}"}
+{"family": "contrast_container_contents", "group": "A", "register": "plain", "text": "What's inside my {name} {ckind}?"}
+{"family": "contrast_container_contents", "group": "A", "register": "plain", "text": "Show everything stored in the {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "plain", "text": "List the items inside my {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "plain", "text": "Pull up what is kept in the {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "plain", "text": "Read out the contents of my {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "plain", "text": "Show me every entry inside {name}."}
+{"family": "contrast_container_contents", "group": "A", "register": "plain", "text": "Browse the items sitting inside the {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "plain", "text": "Display everything filed under my {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "conversational", "text": "I know the {ckind} exists — show me everything sitting inside {name}."}
+{"family": "contrast_container_contents", "group": "A", "register": "conversational", "text": "Trying to find an entry I tucked away earlier, list what's in my {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "conversational", "text": "Not checking if it exists, I actually want the items inside {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "conversational", "text": "Let me inspect the contents of my {name} {ckind} right now."}
+{"family": "contrast_container_contents", "group": "A", "register": "conversational", "text": "Could be tucked away in there, show every item inside the {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "conversational", "text": "Let's look right inside the {name} {ckind} and see what's saved."}
+{"family": "contrast_container_contents", "group": "A", "register": "conversational", "text": "Pull up all children filed in my {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "A", "register": "indirect", "text": "Could you show what's inside my {name} {ckind}?"}
+{"family": "contrast_container_contents", "group": "A", "register": "indirect", "text": "Mind listing the items in the {name} {ckind}?"}
+{"family": "contrast_container_contents", "group": "A", "register": "indirect", "text": "Any chance we can browse inside {name} {ckind}?"}
+{"family": "contrast_container_contents", "group": "A", "register": "indirect", "text": "Think you could open the contents of {name} {ckind}?"}
+{"family": "contrast_container_contents", "group": "A", "register": "indirect", "text": "How about showing everything in {name} {ckind}?"}
+{"family": "contrast_container_contents", "group": "A", "register": "implicit", "text": "need to see what's kept in {name} {ckind}"}
+{"family": "contrast_container_contents", "group": "A", "register": "implicit", "text": "checking items stored inside {name}"}
+{"family": "contrast_container_contents", "group": "A", "register": "implicit", "text": "entries tucked inside my {name} {ckind}"}
+{"family": "contrast_container_contents", "group": "A", "register": "implicit", "text": "curious what sits inside {name} {ckind}"}
+{"family": "contrast_container_contents", "group": "A", "register": "regional", "text": "Show us what's tucked in my {name} {ckind}, cheers."}
+{"family": "contrast_container_contents", "group": "A", "register": "regional", "text": "Bring up all items inside the {name} {ckind}, kindly."}
+{"family": "contrast_container_contents", "group": "B1", "register": "terse", "text": "items in {name} {ckind}"}
+{"family": "contrast_container_contents", "group": "B1", "register": "plain", "text": "List everything filed in my {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "B1", "register": "conversational", "text": "Open up what's saved inside the {name} {ckind} so I can review it."}
+{"family": "contrast_container_contents", "group": "B1", "register": "indirect", "text": "Care to show the contents of {name} {ckind}?"}
+{"family": "contrast_container_contents", "group": "B1", "register": "implicit", "text": "want the items inside {name} {ckind}"}
+{"family": "contrast_container_contents", "group": "B1", "register": "regional", "text": "Have a look inside my {name} {ckind}, ta."}
+{"family": "contrast_container_contents", "group": "B2", "register": "terse", "text": "in {name} {ckind}?"}
+{"family": "contrast_container_contents", "group": "B2", "register": "plain", "text": "Fetch the entries inside my {name} {ckind}."}
+{"family": "contrast_container_contents", "group": "B2", "register": "conversational", "text": "Show me every item kept inside the {name} {ckind}, not just the container name."}
+{"family": "contrast_container_contents", "group": "B2", "register": "indirect", "text": "Would you list what sits inside {name} {ckind}?"}
+{"family": "contrast_container_contents", "group": "B2", "register": "implicit", "text": "need the contents of {name} {ckind}"}
+{"family": "contrast_container_contents", "group": "B2", "register": "regional", "text": "Kindly show everything inside the {name} {ckind}."}

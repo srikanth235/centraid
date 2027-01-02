@@ -1,0 +1,28 @@
+[package]
+name = "centraid-fill-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# A library of its own and not more symbols on `centraid-core-ffi` (#1301): the iPhone's fill extension runs
+# under a small memory limit and may open no vault, so it links no entry point that could.
+[lib]
+name = "centraid_fill_ffi"
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+centraid-api-proto = { path = "../api-proto" }
+centraid-ffi-buffer = { path = "../ffi-buffer" }
+centraid-screens = { path = "../screens" }
+prost.workspace = true
+
+[build-dependencies]
+cbindgen = "0.29"
+
+[dev-dependencies]
+cbindgen = "0.29"
+tempfile.workspace = true

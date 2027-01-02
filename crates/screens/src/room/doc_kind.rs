@@ -43,10 +43,10 @@ fn kind_from_media_type(media_type: &str) -> Option<Kind> {
     if t == "application/pdf" {
         return Some(Kind::Pdf);
     }
-    if t.starts_with("video/") {
+    if t.starts_with("video/") || t == "application/mp4" {
         return Some(Kind::Video);
     }
-    if t.starts_with("audio/") {
+    if t.starts_with("audio/") || t == "application/ogg" {
         return Some(Kind::Audio);
     }
     if t.starts_with("image/") {
@@ -156,6 +156,8 @@ mod tests {
             Kind::Spreadsheet
         );
         assert_eq!(kind_of("application/zip", "notes"), Kind::Other);
+        assert_eq!(kind_of("application/ogg", "Recording"), Kind::Audio);
+        assert_eq!(kind_of("application/mp4", "Interview"), Kind::Video);
         assert_eq!(kind_of("", ".hidden"), Kind::Other);
     }
 }

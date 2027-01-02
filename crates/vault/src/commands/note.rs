@@ -3,7 +3,7 @@
 //!
 //! A note is an entity of kind `note` whose words live on its kind row. Where it sits (its
 //! notebook, or the top level) is its home, `entity.parent_id`, like every kind's: a note is made
-//! in one (`notebook_id` at create) and moved with the shared `entity.move`. Everything a member
+//! in one (`parent_id` at create) and moved with the shared `entity.move`. Everything a member
 //! does to a note that is not about its words goes through a shared verb: the trash
 //! (`entity.trash`, `entity.restore`), a pin or star (`entity.star`/`pin`), a tag (`tag.add`), a
 //! rename (`entity.retitle`), a link made by hand or an `about` (`link.add`, `edge.add`). What is
@@ -21,7 +21,7 @@
 //! ## The words are the source; `mention` is their compilation
 //!
 //! A note's `[[title]]` links are compiled at the commit door ([`crate::commands::mention`]), from every
-//! kind's words alike; this file only names the pins an `@` pick brings (`mentions` on `note.create`
+//! kind's words alike; this file only names the pins an `@` pick brings (`mentions` on `note.add`
 //! and `note.edit`).
 //!
 //! ## A journal entry is a note with a day
@@ -36,7 +36,8 @@
 //! it goes with the note, and an earlier version keeps its own through history. A file the member
 //! wants as an item is a document `attached` to the note instead.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use crate::portable::ArchivePaths;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::commands::mention::{NAMED_BY, wikilinks};
 
@@ -148,7 +149,7 @@ fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.connection(),
         Kind::Note,
         None,
-        ctx.optional_str("notebook_id"),
+        ctx.optional_str("parent_id"),
     )
 }
 
@@ -195,7 +196,7 @@ pub struct Founding<'a> {
     /// `markdown` (the default) or `plain`.
     pub format: Option<&'a str>,
     /// The notebook it is made in; none: the top level.
-    pub notebook: Option<&'a str>,
+    pub parent_id: Option<&'a str>,
     /// Its day when it is a journal entry.
     pub journal_on: Option<&'a str>,
     /// An entry's mood, the member's own word; only with `journal_on`.
@@ -212,8 +213,10 @@ pub(crate) fn compute_sort_title(title: &str, body: &str) -> String {
     if !title.is_empty() {
         return title.to_owned();
     }
-    let first_line = crate::rich_text::parse_one(body.split('\n').next().unwrap_or(""));
-    let bounded: String = first_line.words().trim().chars().take(200).collect();
+    let bounded: String = crate::rich_text::title_words(body)
+        .chars()
+        .take(200)
+        .collect();
     if bounded.is_empty() {
         "Untitled".to_owned()
     } else {
@@ -249,10 +252,10 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
     let title = new.title.trim();
     let id = match new.id {
         Some(id) => {
-            ctx.insert_entity_in(id, Kind::Note, title, new.notebook)?;
+            ctx.insert_entity_in(id, Kind::Note, title, new.parent_id)?;
             id.to_owned()
         }
-        None => ctx.insert_entity_under(Kind::Note, title, new.notebook)?,
+        None => ctx.insert_entity_under(Kind::Note, title, new.parent_id)?,
     };
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     let sort_title = compute_sort_title(title, new.body);
@@ -294,7 +297,7 @@ struct CreateInput {
     title: String,
     body: Option<String>,
     format: Option<String>,
-    notebook_id: Option<String>,
+    parent_id: Option<String>,
     journal_on: Option<String>,
     mood: Option<String>,
     properties: Option<serde_json::Value>,
@@ -309,7 +312,7 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             title: &input.title,
             body: input.body.as_deref().unwrap_or_default(),
             format: input.format.as_deref(),
-            notebook: input.notebook_id.as_deref(),
+            parent_id: input.parent_id.as_deref(),
             journal_on: input.journal_on.as_deref(),
             mood: input.mood.as_deref(),
             properties: input.properties.as_ref(),
@@ -374,7 +377,7 @@ pub(crate) fn sync_tags(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Resul
 }
 
 /// A tag taken off note `id` by hand goes from its text too, or the next save would put it back.
-pub(crate) fn strike_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str) -> Result<()> {
+pub(crate) fn strike_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let body: Option<String> = ctx
         .connection()
@@ -382,11 +385,12 @@ pub(crate) fn strike_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str) -> Res
             row.get(0)
         })
         .optional()?;
-    let Some(body) = body else { return Ok(()) };
-    if set_body(ctx, id, &inline_tag::retag(&body, label, None))? {
+    let Some(body) = body else { return Ok(false) };
+    let changed = set_body(ctx, id, &inline_tag::retag(&body, label, None))?;
+    if changed {
         ctx.touch(id)?;
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// Every note wearing tag `tag` has its `#label` written as `to` (or taken out when `to` is `None`):
@@ -505,6 +509,129 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 }
 
 #[derive(serde::Deserialize)]
+struct ItemInput {
+    id: String,
+    items: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ItemError {
+    #[error("That item is already on the note.")]
+    Duplicate(String),
+    #[error("That item is not on the note.")]
+    Missing(String),
+    #[error("Choose one or more items on the note.")]
+    Invalid,
+    #[error("That note is too long. Shorten it, or split it into two notes.")]
+    TooLong,
+}
+
+fn item_label(line: &str) -> &str {
+    let line = line.trim_start();
+    ["- [ ] ", "- [x] ", "- [X] ", "- ", "* "]
+        .into_iter()
+        .find_map(|marker| line.strip_prefix(marker))
+        .unwrap_or(line)
+}
+
+pub fn patched_body(
+    body: &str,
+    command: &str,
+    items: &[String],
+) -> std::result::Result<String, ItemError> {
+    if items.is_empty() || items.len() > 512 {
+        return Err(ItemError::Invalid);
+    }
+    let mut wanted = BTreeMap::new();
+    let mut bytes = 0;
+    for item in items {
+        let item = item.trim();
+        bytes += item.len();
+        if bytes > BODY_BUDGET_BYTES {
+            return Err(ItemError::TooLong);
+        }
+        if item.is_empty() {
+            return Err(ItemError::Invalid);
+        }
+        if wanted.insert(item.to_lowercase(), item).is_some() {
+            return Err(ItemError::Duplicate(item.to_owned()));
+        }
+    }
+    let updated = match command {
+        "note.append" => {
+            let mut checklist = false;
+            for line in body.lines() {
+                let key = item_label(line).trim().to_lowercase();
+                if let Some(&item) = wanted.get(&key) {
+                    return Err(ItemError::Duplicate(item.to_owned()));
+                }
+                checklist |= ["- [ ] ", "- [x] ", "- [X] "]
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(prefix));
+            }
+            let mut text = body.to_owned();
+            for item in items {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                if checklist {
+                    text.push_str("- [ ] ");
+                }
+                text.push_str(item.trim());
+            }
+            text
+        }
+        "note.remove_item" | "note.toggle_item" => {
+            let mut lines = Vec::new();
+            for line in body.split('\n') {
+                let label = item_label(line);
+                if wanted.remove(&label.trim().to_lowercase()).is_none() {
+                    lines.push(line.to_owned());
+                } else if command == "note.toggle_item" {
+                    let trimmed = line.trim_start();
+                    let indent = &line[..line.len() - trimmed.len()];
+                    let mark = if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") {
+                        ' '
+                    } else {
+                        'x'
+                    };
+                    lines.push(format!("{indent}- [{mark}] {label}"));
+                }
+            }
+            if let Some(&item) = wanted.values().next() {
+                return Err(ItemError::Missing(item.to_owned()));
+            }
+            lines.join("\n")
+        }
+        _ => return Err(ItemError::Invalid),
+    };
+    if updated.len() > BODY_BUDGET_BYTES {
+        return Err(ItemError::TooLong);
+    }
+    Ok(updated)
+}
+
+fn update_items(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: ItemInput = ctx.parse_input()?;
+    let body: String = ctx.connection().query_row(
+        "SELECT body FROM note WHERE id = ?1",
+        [crate::id::parse_id_bytes(&input.id)?],
+        |row| row.get(0),
+    )?;
+    let updated = patched_body(&body, ctx.command, &input.items).map_err(|error| {
+        VaultError::InvalidInput {
+            name: ctx.command.to_owned(),
+            detail: error.to_string(),
+        }
+    })?;
+    let mut edit = serde_json::json!({"id":input.id, "body":updated});
+    if let Some(rev) = ctx.input.get("expected_rev") {
+        edit["expected_rev"] = rev.clone();
+    }
+    (ctx.apply)("note.edit", edit)
+}
+
+#[derive(serde::Deserialize)]
 struct RestoreVersionInput {
     id: String,
     seq: Option<i64>,
@@ -548,10 +675,9 @@ fn pre_asset_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn add_asset(
     ctx: &CommandCtx<'_, '_>,
     note: &str,
-    hash: &str,
-    name: &str,
-    media_type: &str,
-) -> Result<String> {
+    id: &str,
+    (hash, name, media_type): (&str, &str, &str),
+) -> Result<()> {
     let store = ctx.blobs().ok_or_else(|| VaultError::Invariant {
         context: "a precondition said the vault had a content store".to_owned(),
     })?;
@@ -561,8 +687,7 @@ fn add_asset(
         hash,
         i64::try_from(size).unwrap_or(i64::MAX),
     )?;
-    let id = ctx.next_id();
-    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let note_bytes = crate::id::parse_id_bytes(note)?;
     let hash_bytes = crate::blob::require_hash("blob", hash)?;
     ctx.connection().execute(
@@ -577,7 +702,7 @@ fn add_asset(
             media_type.trim()
         ],
     )?;
-    Ok(id)
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]
@@ -590,9 +715,19 @@ struct AssetAddInput {
 
 fn asset_add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: AssetAddInput = ctx.parse_input()?;
-    let asset = add_asset(ctx, &input.id, &input.blob, &input.name, &input.media_type)?;
+    let asset = ctx.next_id();
+    add_asset(
+        ctx,
+        &input.id,
+        &asset,
+        (&input.blob, &input.name, &input.media_type),
+    )?;
     clear_teaching_starter(ctx, &input.id)?;
-    Ok(serde_json::json!({ "id": input.id, "asset_id": asset }))
+    with_rev(
+        ctx,
+        &input.id,
+        serde_json::json!({ "id": input.id, "asset_id": asset }),
+    )
 }
 
 /// A sentence when `asset` is not one of this note's.
@@ -625,6 +760,14 @@ fn asset_remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     )?;
     ctx.connection()
         .execute("DELETE FROM note_asset WHERE id = ?1", [asset_bytes])?;
+    let body: String = ctx.connection().query_row(
+        "SELECT body FROM note WHERE id = ?1",
+        [crate::id::parse_id_bytes(id)?],
+        |row| row.get(0),
+    )?;
+    if let Some(body) = crate::rich_text::edit::without_asset(&body, asset) {
+        set_body(ctx, id, &body)?;
+    }
     clear_teaching_starter(ctx, id)?;
     // The bytes are not released here: the version the commit door keeps of the note as it was
     // names them (`revision_blob`, slot `asset:<id>`), and they go when that version does.
@@ -752,10 +895,15 @@ fn notes_held(
     while let Some(row) = rows.next()? {
         let title: String = row.get(0)?;
         if wanted.contains(&title) {
-            held.insert((title, row.get(1)?));
+            held.insert((title, twin_body(&row.get::<_, String>(1)?)));
         }
     }
     Ok(held)
+}
+
+/// A body as two copies of one note are told alike: a picture's file has another name in each vault.
+fn twin_body(body: &str) -> String {
+    crate::rich_text::rename_pictures(body, |_| Some(String::new()))
 }
 
 /// How many of the `titles` name a live linkable item already in the vault, by the same query a
@@ -885,14 +1033,15 @@ fn collect_vault_attachments(
     })
 }
 
-/// Find non-`.assets/` attachments referenced by a note's body (`![[file]]` or `[](path)`).
+/// Find non-`.assets/` attachments referenced by a note's body (`![[file]]` or `[](path)`), each
+/// with every way the body names it.
 fn match_referenced_attachments(
     note: &Parsed,
     vault_assets: &VaultAttachments,
     used_relpaths: &mut HashSet<String>,
-) -> Vec<AssetFile> {
-    let mut out = Vec::new();
-    let mut seen_for_note = HashSet::new();
+) -> Vec<(Vec<String>, AssetFile)> {
+    let mut out: Vec<(Vec<String>, AssetFile)> = Vec::new();
+    let mut seen_for_note: HashMap<String, usize> = HashMap::new();
     let note_folder = (!note.notebook_path.is_empty()).then(|| note.notebook_path.join("/"));
     for raw in portable::referenced_assets(&note.body) {
         let norm = raw
@@ -917,12 +1066,13 @@ fn match_referenced_attachments(
                     .filter(|list| list.len() == 1)
                     .map(|list| list[0].clone())
             });
-        if let Some(key) = matched_key
-            && seen_for_note.insert(key.clone())
-            && let Some(asset) = vault_assets.by_rel_path.get(&key)
-        {
+        let Some(key) = matched_key else { continue };
+        if let Some(&at) = seen_for_note.get(&key) {
+            out[at].0.push(raw);
+        } else if let Some(asset) = vault_assets.by_rel_path.get(&key) {
+            seen_for_note.insert(key.clone(), out.len());
             used_relpaths.insert(key);
-            out.push(asset.clone());
+            out.push((vec![raw], asset.clone()));
         }
     }
     out
@@ -1000,7 +1150,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     )?;
     let mut fresh: Vec<(Parsed, Option<NoteKey>, Option<String>)> = Vec::new();
     for (note, key, import_key) in parsed {
-        let twin = (note.title.to_ascii_lowercase(), note.body.clone());
+        let twin = (note.title.to_ascii_lowercase(), twin_body(&note.body));
         let known_key = match import_key.as_deref() {
             Some(k) => {
                 by_key_stmt.query_row([k], |r| r.get::<_, bool>(0))?
@@ -1058,7 +1208,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             context: "note import asset count overflowed".to_owned(),
         })?;
     let mut used_vault_relpaths = HashSet::new();
-    let mut extra_assets_by_note: Vec<Vec<AssetFile>> = Vec::with_capacity(fresh.len());
+    let mut extra_assets_by_note = Vec::with_capacity(fresh.len());
     for (note, _, _) in &fresh {
         extra_assets_by_note.push(match_referenced_attachments(
             note,
@@ -1111,12 +1261,40 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 .query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))
                 .unwrap_or(false)
         });
+        let mut attached: Vec<(Vec<String>, AssetFile)> = key
+            .as_ref()
+            .and_then(|key| Some((key, assets.remove(key)?)))
+            .map(|((_, stem), files)| {
+                let named = |file: AssetFile| {
+                    let path = format!("{stem}{}/{}", portable::ASSETS_SUFFIX, file.1);
+                    (vec![path], file)
+                };
+                files.into_iter().map(named).collect()
+            })
+            .unwrap_or_default();
+        attached.extend(extra_assets);
+        let attached: Vec<(String, Vec<String>, AssetFile)> = attached
+            .into_iter()
+            .map(|(paths, file)| (ctx.next_id(), paths, file))
+            .collect();
+        let body = crate::rich_text::rename_pictures(&note.body, |file| {
+            let file = portable::read_address(file);
+            let file = file
+                .trim_start_matches("./")
+                .trim_start_matches('/')
+                .to_lowercase();
+            attached
+                .iter()
+                .filter(|(_, _, (_, _, media_type))| media_type.starts_with("image/"))
+                .find(|(_, paths, _)| paths.iter().any(|path| path.to_lowercase() == file))
+                .map(|(id, _, _)| format!("{}{id}", crate::rich_text::ASSET))
+        });
         let id = found(
             ctx,
             &Founding {
                 title: &note.title,
-                body: &note.body,
-                notebook: notebook.as_deref(),
+                body: &body,
+                parent_id: notebook.as_deref(),
                 journal_on: day,
                 mood: day.and(note.mood.as_deref().map(str::trim)),
                 import_key: import_key.as_deref(),
@@ -1128,13 +1306,8 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             let concept = crate::commands::tag::ensure_tag(ctx, tag)?;
             set_tagged(ctx, &id, &concept, Tagging::ByHand)?;
         }
-        let mut attached = key
-            .as_ref()
-            .and_then(|key| assets.remove(key))
-            .unwrap_or_default();
-        attached.extend(extra_assets);
-        for (hash, name, media_type) in attached {
-            add_asset(ctx, &id, &hash, &name, &media_type)?;
+        for (asset, _, (hash, name, media_type)) in &attached {
+            add_asset(ctx, &id, asset, (hash, name, media_type))?;
         }
         arrival::record(ctx, &id, Kind::Note)?;
         made.push(id);
@@ -1159,13 +1332,26 @@ struct ExportNoteInput {
     notebook_id: Option<String>,
 }
 
+fn pre_export(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let Some(id) = ctx.optional_str("notebook_id") else {
+        return Ok(None);
+    };
+    Ok(match lookup_live(ctx.connection(), id)? {
+        Err(sentence) => Some(sentence),
+        Ok(found) if found.kind != Kind::Notebook => {
+            Some("Choose a notebook to export.".to_owned())
+        }
+        Ok(_) => None,
+    })
+}
+
 /// `note.export`: the member's notes (a notebook's, or all) as Markdown files in an archive, a
 /// folder per notebook, `[[links]]` as written, tags and the journal day in front matter, each
 /// note's assets beside it. Writes nothing.
 fn export(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: ExportNoteInput = ctx.parse_input()?;
     let mut archive = markdown_entries(ctx.connection(), input.notebook_id.as_deref())?;
-    let count = archive.notes;
+    let count = archive.note_ids.len();
     let mut weight = 0_i64;
     let mut missing_assets = 0_usize;
     for asset in std::mem::take(&mut archive.assets) {
@@ -1208,7 +1394,7 @@ pub(crate) struct Archive {
     pub name: String,
     /// The Markdown text only.
     pub entries: Vec<Entry>,
-    pub notes: usize,
+    pub note_ids: Vec<String>,
     /// Each asset, in note order, at the path its note's Markdown links to.
     pub assets: Vec<AssetRef>,
 }
@@ -1283,13 +1469,13 @@ pub(crate) fn markdown_entries(
           WHERE t.from_id = ?1 AND t.rel = 'tagged' ORDER BY c.key",
     )?;
     let mut assets = connection.prepare_cached(
-        "SELECT a.name, a.blob, b.size FROM note_asset a JOIN blob b ON b.hash = a.blob
+        "SELECT a.name, a.blob, b.size, a.id FROM note_asset a JOIN blob b ON b.hash = a.blob
           WHERE a.note_id = ?1 ORDER BY a.position, a.id",
     )?;
-    let mut used: BTreeSet<String> = BTreeSet::new();
+    let mut paths = ArchivePaths::default();
     let mut entries: Vec<Entry> = Vec::new();
     let mut refs: Vec<AssetRef> = Vec::new();
-    let notes = rows.len();
+    let mut note_ids = Vec::with_capacity(rows.len());
     for (id_bytes, title, body, day, parent_id, mood, props_json) in rows {
         let labels = tags
             .query_map(
@@ -1307,31 +1493,62 @@ pub(crate) fn markdown_entries(
             let Some((next_parent, nb_title)) = nb_map.get(&nb_id) else {
                 break;
             };
-            folder_segments.push(portable::file_stem(nb_title));
+            folder_segments.push((nb_id.clone(), portable::file_stem(nb_title)));
             if notebook_bytes.as_ref().map(<[u8; 16]>::as_slice) == Some(nb_id.as_slice()) {
                 break;
             }
             cursor = next_parent.clone();
         }
-        folder_segments.reverse();
-        let folder = (!folder_segments.is_empty()).then(|| folder_segments.join("/"));
+        let mut folder = String::new();
+        for (id, name) in folder_segments.into_iter().rev() {
+            folder = paths.folder(&id, &folder, &name);
+        }
         let props_val: Option<serde_json::Value> = props_json
             .as_deref()
             .and_then(|s| serde_json::from_str(s).ok());
         let stem = portable::file_stem(&title);
-        let place = |name: &str| match &folder {
-            Some(folder) => format!("{folder}/{name}"),
-            None => name.to_owned(),
+        let held = assets
+            .query_map([id_bytes.as_slice()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
+                    row.get::<_, i64>(2)?,
+                    crate::id::get_id(row, 3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let requested = format!("{folder}{stem}.md");
+        let stem_used = loop {
+            let path = paths.file(&requested);
+            let stem = &path[folder.len()..path.len() - ".md".len()];
+            if held.is_empty()
+                || paths.reserve(&format!("{folder}{stem}{}", portable::ASSETS_SUFFIX))
+            {
+                break stem.to_owned();
+            }
         };
-        let mut stem_used = stem.clone();
-        let mut again = 1;
-        while !used.insert(place(&format!("{stem_used}.md")).to_lowercase()) {
-            again += 1;
-            stem_used = format!("{stem} {again}");
+        note_ids.push(crate::id::format_id_bytes(&id_bytes)?);
+        let mut names = ArchivePaths::default();
+        let mut files: HashMap<String, String> = HashMap::new();
+        for (name, hash, size, asset) in held {
+            let file = names.attachment(&portable::file_name(&name));
+            let beside = format!("{stem_used}{}/{file}", portable::ASSETS_SUFFIX);
+            refs.push(AssetRef {
+                path: format!("{folder}{beside}"),
+                hash,
+                size,
+            });
+            files.insert(asset, portable::written_address(&beside));
         }
+        let body = crate::rich_text::rename_pictures(&body, |file| {
+            files
+                .get(file.strip_prefix(crate::rich_text::ASSET)?)
+                .cloned()
+        });
         entries.push(Entry {
-            path: place(&format!("{stem_used}.md")),
-            bytes: portable::markdown_of_with_properties(
+            path: format!("{folder}{stem_used}.md"),
+            bytes: portable::markdown_for_stem(
+                &stem_used,
                 &title,
                 &body,
                 &labels,
@@ -1341,34 +1558,11 @@ pub(crate) fn markdown_entries(
             )
             .into_bytes(),
         });
-        let held = assets
-            .query_map([id_bytes.as_slice()], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
-                    row.get::<_, i64>(2)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut names: BTreeSet<String> = BTreeSet::new();
-        for (name, hash, size) in held {
-            let mut file = portable::file_name(&name);
-            let mut times = 1;
-            while !names.insert(file.to_lowercase()) {
-                times += 1;
-                file = format!("{times} {}", portable::file_name(&name));
-            }
-            refs.push(AssetRef {
-                path: place(&format!("{stem_used}{}/{file}", portable::ASSETS_SUFFIX)),
-                hash,
-                size,
-            });
-        }
     }
     Ok(Archive {
         name: archive_name,
         entries,
-        notes,
+        note_ids,
         assets: refs,
     })
 }
@@ -1391,14 +1585,28 @@ pub fn definitions() -> Vec<CommandDefinition> {
             check: pre_edit,
         },
     ];
+    const ITEMS: &str = r#"{
+        "type": "object",
+        "required": ["id", "items"],
+        "additionalProperties": false,
+        "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "items": {"type": "array", "minItems": 1, "maxItems": 512, "items": {"type": "string", "minLength": 1}},
+            "expected_rev": {"type": "integer", "minimum": 0}
+        }
+    }"#;
     const RESTORE: &[CommandCondition] = &[CommandCondition {
         predicate: "note_is_live_and_version_is_its_own",
         check: pre_restore_version,
     }];
-    const ASSET_ADD: &[CommandCondition] = &[CommandCondition {
-        predicate: "note_is_live_and_file_is_named_and_its_bytes_are_held",
-        check: pre_asset_add,
-    }];
+    const ASSET_ADD: &[CommandCondition] = &[
+        STALE_GUARD[0],
+        STALE_GUARD[1],
+        CommandCondition {
+            predicate: "note_is_live_and_file_is_named_and_its_bytes_are_held",
+            check: pre_asset_add,
+        },
+    ];
     const ASSET_REMOVE: &[CommandCondition] = &[CommandCondition {
         predicate: "note_is_live_and_file_is_its_own",
         check: pre_asset_remove,
@@ -1440,11 +1648,14 @@ pub fn definitions() -> Vec<CommandDefinition> {
               }
             }"#,
             Idempotency::Idempotent,
-            &[],
+            &[CommandCondition {
+                predicate: "note_export_names_a_live_notebook_if_scoped",
+                check: pre_export,
+            }],
             export,
         ),
         CommandDefinition::plain(
-            "note.create",
+            "note.add",
             "note",
             concat!(
                 r#"{
@@ -1461,7 +1672,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "format": { "type": "string", "enum": "#,
                 crate::lookups::vocab_json!(note_format),
                 r#" },
-                "notebook_id": { "type": ["string", "null"] },
+                "parent_id": { "type": ["string", "null"] },
                 "journal_on": { "type": ["string", "null"] },
                 "mood": { "type": ["string", "null"], "maxLength": 100 },
                 "properties": { "type": ["object", "null"] }
@@ -1502,6 +1713,30 @@ pub fn definitions() -> Vec<CommandDefinition> {
             edit,
         ),
         CommandDefinition::plain(
+            "note.append",
+            "note",
+            ITEMS,
+            Idempotency::Once,
+            EDIT,
+            update_items,
+        ),
+        CommandDefinition::plain(
+            "note.remove_item",
+            "note",
+            ITEMS,
+            Idempotency::Once,
+            EDIT,
+            update_items,
+        ),
+        CommandDefinition::plain(
+            "note.toggle_item",
+            "note",
+            ITEMS,
+            Idempotency::Once,
+            EDIT,
+            update_items,
+        ),
+        CommandDefinition::plain(
             "note.restore_version",
             "note",
             r#"{
@@ -1528,7 +1763,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "id": { "type": "string", "minLength": 1 },
                 "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
                 "name": { "type": "string", "maxLength": 255 },
-                "media_type": { "type": "string", "maxLength": 255 }
+                "media_type": { "type": "string", "maxLength": 255 },
+                "expected_rev": { "type": "integer", "minimum": 0 }
               }
             }"#,
             Idempotency::Once,
@@ -1568,4 +1804,44 @@ pub fn definitions() -> Vec<CommandDefinition> {
             asset_reorder,
         ),
     ]
+}
+
+#[cfg(test)]
+mod item_tests {
+    use super::{BODY_BUDGET_BYTES, ItemError, patched_body};
+
+    #[test]
+    fn item_edits_preserve_order_marks_and_unrelated_lines() {
+        let body = "Heading\n  - [X] One\n* Two\nTwo\n";
+        let items = ["one".to_owned(), "TWO".to_owned()];
+        let toggled = patched_body(body, "note.toggle_item", &items).unwrap();
+        assert_eq!(toggled, "Heading\n  - [ ] One\n- [x] Two\nTwo\n");
+        assert_eq!(
+            patched_body(body, "note.remove_item", &items).unwrap(),
+            "Heading\nTwo\n"
+        );
+        let added = patched_body(body, "note.append", &["Z".into(), "A".into()]).unwrap();
+        assert_eq!(added, format!("{body}- [ ] Z\n- [ ] A"));
+    }
+
+    #[test]
+    fn item_edits_refuse_the_whole_request_on_any_invalid_item() {
+        let body = "- [x] One";
+        assert_eq!(
+            patched_body(body, "note.append", &["Two".into(), "one".into()]),
+            Err(ItemError::Duplicate("one".into()))
+        );
+        assert_eq!(
+            patched_body(body, "note.remove_item", &["One".into(), "Two".into()]),
+            Err(ItemError::Missing("Two".into()))
+        );
+        assert_eq!(
+            patched_body(body, "note.append", &["x".repeat(BODY_BUDGET_BYTES)]),
+            Err(ItemError::TooLong)
+        );
+        assert_eq!(
+            patched_body(body, "note.toggle_item", &[]),
+            Err(ItemError::Invalid)
+        );
+    }
 }

@@ -38,6 +38,8 @@ pub enum ParamTy {
     Id,
     /// An optional row's id: empty string binds as `x''`, non-empty as a 16-byte binary id.
     OptId,
+    /// Any number of ids end to end, 16 bytes each, for `instr`.
+    Ids,
     /// A word of a closed list (a kind, a relation) or free text.
     Text,
     /// A civil day, `YYYY-MM-DD`.

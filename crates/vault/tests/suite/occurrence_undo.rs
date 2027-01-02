@@ -109,7 +109,7 @@ fn carry_metadata(snapshot: &Value, changes: &mut Value) {
 fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
     let w = World::new("occurrence_undo");
     let id = w.ok(
-        "event.propose",
+        "event.add",
         json!({
             "title": "Standup",
             "starts": "2026-03-02T09:00",
@@ -336,7 +336,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
 fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
     let w = World::new("occurrence_cancelled_metadata_undo");
     let event = w.ok(
-        "event.propose",
+        "event.add",
         json!({
             "title": "Standup",
             "starts": "2026-03-02T09:00",

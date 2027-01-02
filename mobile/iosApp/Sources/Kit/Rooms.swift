@@ -59,6 +59,7 @@ struct RootBarTitle: ToolbarContent {
     let title: String
     /// A selection's count shares its row with a menu and Done; the bar folds those away once the title grows.
     var steady = false
+    let roomScheme: ColorScheme
     @Environment(\.overMedia) private var overMedia
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -82,6 +83,7 @@ struct RootBarTitle: ToolbarContent {
         Text(title)
             .kitType(.title)
             .foregroundStyle(overMedia == nil ? Surface.ink : Color.white)
+            .environment(\.colorScheme, roomScheme)
             .lineLimit(1)
             .fixedSize()
             .dynamicTypeSize(steady ? min(typeSize, .large) : typeSize)
@@ -95,15 +97,6 @@ struct RootBarTitle: ToolbarContent {
 }
 
 extension View {
-    /// An app root's title in the bar's top row, large at the leading edge (see `RootBarTitle`).
-    func kitRootTitle(_ title: String) -> some View {
-        self
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-            .toolbar { RootBarTitle(title: title) }
-    }
-
     /// A pushed page's title inline in the bar, beside the back chevron.
     func kitInlineTitle(_ title: String) -> some View {
         self.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
@@ -149,8 +142,42 @@ struct PushedPage<Content: View>: View {
     }
 }
 
+/// Keep both the ink and its plate in the page's scheme. A white PDF passing under a dark
+/// bar can switch the toolbar's own scheme mid-scroll, leaving white lettering on white.
+struct KitBackItem: ToolbarContent {
+    let words: String
+    let parent: String
+    let roomScheme: ColorScheme
+    let identifier: String
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button(action: action) { face }
+                .buttonStyle(.plain)
+                .accessibilityLabel(KitWords.backTo(parent: parent))
+                .accessibilityIdentifier(identifier)
+        }
+        .withoutSharedGlass()
+    }
+
+    var face: some View {
+        HStack(spacing: 4) {
+            CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: words.isEmpty ? 18 : 16)
+                .flipsForRightToLeftLayoutDirection(true)
+            if !words.isEmpty {
+                Text(words).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
+            }
+        }
+        .headerKeyPlate(words: !words.isEmpty)
+        .environment(\.colorScheme, roomScheme)
+        .fixedSize()
+    }
+}
+
 /// The way back to the page this one was opened from, named; nothing when there is none.
 struct NamedBack: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
     let label: String
     let onBack: () -> Void
 
@@ -160,21 +187,9 @@ struct NamedBack: ViewModifier {
         } else {
             content
                 .navigationBarBackButtonHidden(true)
+                .toolbarColorScheme(scheme, for: .navigationBar)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(action: onBack) {
-                            HStack(spacing: 4) {
-                                CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
-                                Text(label).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
-                            }
-                            .headerKeyPlate(words: true)
-                            .fixedSize()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(KitWords.backTo(parent: label))
-                        .accessibilityIdentifier("kit-pushed-back")
-                    }
-                    .withoutSharedGlass()
+                    KitBackItem(words: label, parent: label, roomScheme: scheme, identifier: "kit-pushed-back", action: onBack)
                 }
         }
     }
@@ -182,6 +197,17 @@ struct NamedBack: ViewModifier {
 
 /// A sheet's full-width keys (the ink button and the text key under it): the boards draw them 50 tall.
 let sheetButtonHeight: CGFloat = 50
+
+private struct RoomSheetTargetKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var roomSheetTarget: CGFloat? {
+        get { self[RoomSheetTargetKey.self] }
+        set { self[RoomSheetTargetKey.self] = newValue }
+    }
+}
 
 /// THE ONE INK BUTTON a sheet may carry.
 struct SheetPrimary {
@@ -448,8 +474,8 @@ struct KitInkButton: View {
     var filled: Bool = false
     /// When non-empty, replaces the default `kit-primary` / `kit-destructive` id.
     var identifier: String = ""
-    /// A glyph before the label (the lock wall's face or fingerprint); empty for none.
-    var iconKey: String = ""
+    /// A glyph before the label, such as the lock wall's face or fingerprint.
+    var iconKey: String?
     let action: () -> Void
 
     @Environment(\.isEnabled) private var enabled
@@ -469,7 +495,7 @@ struct KitInkButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                if !iconKey.isEmpty {
+                if let iconKey, !iconKey.isEmpty {
                     CentraidIconView(iconKey: iconKey, tint: ink, size: min(glyph, 40))
                         .accessibilityHidden(true)
                 }
@@ -509,7 +535,7 @@ extension View {
 
     /// A GROUPED CARD INSIDE A SHEET: on iOS 26 the system's own grouped fill over the glass (no
     /// cream slab), the kit's `sheetCard` before it.
-    func sheetCardGround(_ shape: some Shape = RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)) -> some View {
+    func sheetCardGround(_ shape: some Shape = Surface.cardShape) -> some View {
         modifier(SheetCardGround(shape: shape))
     }
 

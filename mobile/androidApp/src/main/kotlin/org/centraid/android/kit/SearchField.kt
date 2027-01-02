@@ -224,11 +224,11 @@ public fun SearchFoot(search: RoomSearch, testTag: String) {
 /** The clear key inside a search field: a grey disc with the page's cross, in a 48 dp target. */
 @Composable
 public fun SearchClearKey(testTag: String = "search-clear", onPress: () -> Unit) {
+    val press = rememberInsetPress()
     Box(
         Modifier
             .size(KitGeometry.HEADER_KEY)
-            .clip(CircleShape)
-            .clickable(onClick = onPress)
+            .then(press.button(onClick = onPress))
             .testTag(testTag)
             .clearAndSetSemantics {
                 contentDescription = KitWords.CLEAR_SEARCH
@@ -236,7 +236,7 @@ public fun SearchClearKey(testTag: String = "search-clear", onPress: () -> Unit)
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(20.dp).clip(CircleShape).background(Surface.meta), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(20.dp).then(press.face(filled = true)).background(Surface.meta), contentAlignment = Alignment.Center) {
             CentraidIcon(iconKey = "X", tint = Surface.page, size = 10.dp)
         }
     }

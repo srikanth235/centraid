@@ -205,7 +205,7 @@ fn a_transaction_takes_the_words_as_its_payee() {
         "account",
     );
     let typed = sheet_with(&handle, "Corner shop");
-    let form = first(tap(&handle, typed.instance, "add/transaction"));
+    let form = first(tap(&handle, typed.instance, "add/txn"));
     assert_eq!(key_of(&form), "money/new");
     let drawn = text(&form);
     assert!(

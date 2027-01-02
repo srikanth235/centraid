@@ -79,17 +79,6 @@ fn due(task: &Task, value: &str) -> Option<(String, String)> {
     }
 }
 
-/// The member's 1 (low) to 3 (high) marks as RFC 5545's 9, 5 and 1 (a higher mark is as high as
-/// 3); none is not written.
-const fn priority_of(mark: i64) -> Option<u8> {
-    match mark {
-        i64::MIN..=0 => None,
-        1 => Some(9),
-        2 => Some(5),
-        _ => Some(1),
-    }
-}
-
 /// Where a task is filed, from its home up: `(the task list, the parent task)`. A subtask's list is
 /// the one its parent is filed in.
 fn filed(
@@ -240,7 +229,7 @@ fn file(tasks: &[Task]) -> String {
         if let Some(done) = task.done_at.as_deref().and_then(ical::compact_utc) {
             writer.line(&format!("COMPLETED:{done}"));
         }
-        if let Some(priority) = priority_of(task.priority) {
+        if let priority @ 1..=9 = task.priority {
             writer.line(&format!("PRIORITY:{priority}"));
         }
         if let Some(url) = task.url.as_deref().filter(|u| !u.trim().is_empty()) {

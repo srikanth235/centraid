@@ -33,6 +33,7 @@ final class RoomStoreTests: XCTestCase {
             store.canvas(instance: 7, selectorID: "editor", kind: .noteEdit(.with {
                 $0.seq = seq
                 $0.body = text
+                $0.caret = UInt32(text.utf16.count)
             }))
         }
         type(1, "a")
@@ -58,6 +59,82 @@ final class RoomStoreTests: XCTestCase {
             }
         }
         XCTAssertEqual(calls, ["abc", "abc\n", "abc\nd", "menu", "abc\nde"])
+    }
+
+    func testLettersWaitingInTheMiddleOfANoteGoAsOneAndAKeyStandsBetweenThem() async {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        func type(_ seq: UInt64, _ marked: String) {
+            let parts = marked.components(separatedBy: "^")
+            store.canvas(instance: 7, selectorID: "editor", kind: .noteEdit(.with {
+                $0.seq = seq
+                $0.body = parts.joined()
+                $0.caret = UInt32(parts[0].utf16.count)
+            }))
+        }
+        type(1, "| a^ |\nend")
+        type(2, "| ab^ |\nend")
+        type(3, "| abb^ |\nend")
+        store.canvas(instance: 7, selectorID: "editor", kind: .noteFormat(.with { $0.seq = 4 }))
+        type(5, "| abbc^ |\nend")
+        type(6, "| abbc |\n\n^end")
+        type(7, "| abbc |\n\nx^end")
+        type(8, "| abbc |\n\nxy^end")
+        type(9, "| ab^ |\n\nxyend")
+        _ = await store.reportDeviceFacts(.init())
+        var calls: [String] = []
+        for await request in core.requests {
+            guard case .room(let room)? = request.kind else { continue }
+            if case .facts? = room.kind { break }
+            guard case .send(let send)? = room.kind, case .canvas(let event)? = send.event.kind else { continue }
+            switch event.kind {
+            case .noteEdit(let edit)?: calls.append(edit.body)
+            case .noteFormat(let key)?: calls.append("key \(key.seq)")
+            default: break
+            }
+        }
+        XCTAssertEqual(calls, [
+            "| abb |\nend", "key 4", "| abbc |\nend", "| abbc |\n\nend", "| abbc |\n\nxyend", "| ab |\n\nxyend",
+        ])
+    }
+
+    func testWaitingLettersAreJoinedOnlyToTheEndOfAWordAndWhereTheCaretWas() async {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        func send(_ seq: UInt64, _ title: String, _ marked: String) {
+            let parts = marked.components(separatedBy: "^")
+            store.canvas(instance: 7, selectorID: "editor", kind: .noteEdit(.with {
+                $0.seq = seq
+                $0.title = title
+                $0.body = parts.joined()
+                $0.caret = UInt32(parts[0].utf16.count)
+            }))
+        }
+        send(1, "T", "^")
+        send(2, "Tr", "^")
+        send(3, "Tr ", "^")
+        send(4, "Tr x", "^")
+        store.tap(instance: 7, selectorID: "menu")
+        send(5, "Tr x", "a^")
+        send(6, "Tr x", "aa^")
+        send(7, "Tr x", "aa.^")
+        send(8, "Tr x", "aa. ^")
+        send(9, "Tr x", "aa. b^")
+        send(10, "Tr x", "aa. b\u{1F600}^")
+        send(11, "Tr x", "c^aa. b\u{1F600}")
+        send(12, "Tr x", "cc^aa. b\u{1F600}")
+        _ = await store.reportDeviceFacts(.init())
+        var calls: [String] = []
+        for await request in core.requests {
+            guard case .room(let room)? = request.kind else { continue }
+            if case .facts? = room.kind { break }
+            guard case .send(let send)? = room.kind, case .canvas(let event)? = send.event.kind,
+                  case .noteEdit(let edit)? = event.kind else { continue }
+            calls.append("\(edit.title)|\(edit.body)")
+        }
+        XCTAssertEqual(calls, [
+            "Tr |", "Tr x|", "Tr x|aa. ", "Tr x|aa. b\u{1F600}", "Tr x|ccaa. b\u{1F600}",
+        ])
     }
 
     func testAFieldsLettersWaitingForTheCoreGoAsOneAndKeepTheirPlace() async {
@@ -374,6 +451,36 @@ final class RoomStoreTests: XCTestCase {
         let items = await store.drainShareInbox(inboxURL: inbox)
         XCTAssertTrue(items.isEmpty)
         XCTAssertEqual(store.notice?.sentence, KitWords.CORE_REQUEST_FAILED)
+        let notice = try XCTUnwrap(store.notice)
+        XCTAssertEqual(notice.actionLabel, KitWords.DISMISS)
+        store.dismissNotice(notice.seq + 1)
+        XCTAssertEqual(store.notice, notice)
+        store.dismissNotice(notice.seq)
+        XCTAssertNil(store.notice)
+    }
+
+    func testShareInWaitsUntilHomeHasAnOpenVault() async throws {
+        let inbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("centraid-room-share-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: inbox) }
+        try ShareInboxWriter(inboxDirectory: inbox).writeText("A cold launch", uuid: "01930000-0000-7000-8000-000000000013")
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        store.requestShareInboxDrain(inboxURL: inbox)
+        var home = shown(instance: 1, depth: 1, key: "home", secure: false, transition: .replace)
+        home.room.kind = .home
+        home.room.state = .loading(.init())
+        store.apply(home)
+        store.requestShareInboxDrain(inboxURL: inbox)
+        let before = await core.shareInRequestCount()
+        XCTAssertEqual(before, 0)
+        home.transition = .reload
+        home.room.state = .ready(.init())
+        store.apply(home)
+        await core.waitForShareInRequest()
+        store.apply(home)
+        let after = await core.shareInRequestCount()
+        XCTAssertEqual(after, 1)
     }
 
     func testShareInDrainRunsOnlyOneCoreRequestAtATime() async throws {
@@ -397,6 +504,277 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(finalCount, 1)
     }
 
+    func testMissingFolderStillWatchesAvailableSiblingsAndReleasesOldOnes() async {
+        let watches = RoomStore.FolderWatches()
+        var active: Set<String> = []
+        let initial = await watches.replace(["old"]) { ref in
+            active.insert(ref)
+            return { active.remove(ref) }
+        }
+        XCTAssertTrue(initial)
+        let complete = await watches.replace(["a", "b", "c", "c"]) { ref in
+            if ref == "b" { return nil }
+            XCTAssertTrue(active.insert(ref).inserted)
+            return { XCTAssertNotNil(active.remove(ref)) }
+        }
+        XCTAssertFalse(complete)
+        XCTAssertEqual(active, ["a", "c"])
+        watches.cancel()
+        XCTAssertTrue(active.isEmpty)
+    }
+
+    func testStoppingDuringFolderResolutionCannotReinstallTheOldWatch() async {
+        let watches = RoomStore.FolderWatches()
+        var released: [String] = []
+        let finished = await watches.replace(["a", "b", "c"]) { ref in
+            if ref == "b" { watches.cancel() }
+            return { released.append(ref) }
+        }
+        XCTAssertFalse(finished)
+        XCTAssertEqual(released, ["a", "b"])
+        watches.cancel()
+        XCTAssertEqual(released, ["a", "b"])
+    }
+
+    func testFolderCredentialsAreRetainedOnlyAfterAnAcceptedPass() async {
+        typealias Answer = Centraid_Core_V1_FollowResponse
+        let outcomes: [(Centraid_Core_V1_FollowGrant, Answer?, Bool)] = [
+            (.granted, Answer(), true),
+            (.granted, Answer.with { $0.declined = true }, false),
+            (.granted, Answer.with { $0.stale = true }, false),
+            (.granted, nil, false),
+            (.unavailable, Answer(), false),
+            (.cancelled, Answer(), false),
+        ]
+        for (grant, answer, accepted) in outcomes {
+            let pending = RoomStore.PendingStoreRead(core: RoomEffectTestCore(), system: "files", id: 42)
+            var retained: Set<String> = ["existing", "newA", "newB"]
+            pending.stagedFileGrant("newA")
+            pending.stagedFileGrant("newB")
+            await pending.finish(grant: grant) { answer } discard: { ref in
+                XCTAssertNotNil(retained.remove(ref))
+            }
+            XCTAssertEqual(retained, accepted ? ["existing", "newA", "newB"] : ["existing"])
+            await pending.finish(grant: .cancelled) { nil } discard: { _ in XCTFail("Already resolved") }
+        }
+    }
+
+    func testStaleOrCancelledFolderReadDiscardsGrantsWithoutSendingAPass() async {
+        for stale in [true, false] {
+            let task = Task { @MainActor in
+                let pending = RoomStore.PendingStoreRead(core: RoomEffectTestCore(), system: "files", id: 42)
+                pending.stagedFileGrant("new")
+                if stale {
+                    _ = await pending.check()
+                    XCTAssertTrue(pending.stale)
+                }
+                var discarded: [String] = []
+                await pending.finish(grant: .granted) {
+                    XCTFail("No answer should reach the old read")
+                    return nil
+                } discard: { ref in
+                    XCTAssertFalse(Task.isCancelled)
+                    discarded.append(ref)
+                }
+                XCTAssertEqual(discarded, ["new"])
+            }
+            if !stale { task.cancel() }
+            await task.value
+        }
+    }
+
+    func testPendingReadChecksItsExactIDBeforeAccessAndAfterAPrompt() async {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(42)
+        let pending = RoomStore.PendingStoreRead(core: core, system: "calendar", id: 42)
+        let initial = await pending.check()
+        XCTAssertTrue(initial)
+        await core.setCurrentRead(43)
+        let resumed = await pending.check()
+        XCTAssertFalse(resumed)
+        XCTAssertTrue(pending.stale)
+        await core.setCurrentRead(42)
+        let reused = await pending.check()
+        XCTAssertFalse(reused)
+        let invalid = RoomStore.PendingStoreRead(core: core, system: "calendar", id: 0)
+        let zero = await invalid.check()
+        XCTAssertFalse(zero)
+        let failed = RoomStore.PendingStoreRead(core: RoomEffectTestCore(failsEveryCall: true), system: "files", id: 1)
+        let unavailable = await failed.check()
+        XCTAssertFalse(unavailable)
+    }
+
+    func testQueuedReadWithoutAnActiveRequestStopsAtStatus() async {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(0)
+        let store = RoomStore(core: core)
+        var requests = core.requests.makeAsyncIterator()
+        await store.answerCoreEffect(.with {
+            $0.effectID = 42
+            $0.kind = .storeRead(.with { $0.system = "contacts" })
+        })
+        guard case .follow(let check)? = await requests.next()?.kind else { return XCTFail("Missing read status") }
+        XCTAssertEqual(check.system, "contacts")
+        XCTAssertEqual(check.askID, 42)
+        XCTAssertEqual(check.verb, .status)
+        let submitted = await core.followPassCount()
+        XCTAssertEqual(submitted, 0)
+    }
+
+    func testAStoreReadCannotSubmitItsPreviousScopeAfterRevocation() async {
+        let revoked: [Centraid_Core_V1_FollowGrant] = [.refused, .restricted, .unspecified]
+        for system in ["contacts", "calendar", "reminders", "camera_roll"] {
+            for current in revoked {
+                let answer = await RoomStore.checkedStoreRead(
+                    .with { $0.system = system },
+                    access: { XCTAssertEqual($0, system); return current },
+                    snapshot: { _ in (.granted, #"{"complete":true,"records":[],"gone":["secret"]}"#) }
+                )
+                XCTAssertEqual(answer.0, current == .unspecified ? .unavailable : current)
+                XCTAssertTrue(answer.1.isEmpty)
+            }
+        }
+    }
+
+    func testAReadNarrowedToLimitedStartsOverWithoutAPromptOrRemovalHints() async {
+        for system in ["contacts", "camera_roll"] {
+            var attempts: [Centraid_Core_V1_ShellStoreRead] = []
+            let answer = await RoomStore.checkedStoreRead(
+                .with {
+                    $0.system = system
+                    $0.askPermission = true
+                    $0.cursor = "previous-scope"
+                },
+                access: { _ in .limited },
+                snapshot: { read in
+                    attempts.append(read)
+                    return attempts.count == 1 ? (.granted, "previous") : (.limited, "selected")
+                }
+            )
+            XCTAssertEqual(attempts.map(\.askPermission), [true, false])
+            XCTAssertEqual(attempts.map(\.cursor), ["previous-scope", ""])
+            XCTAssertEqual(answer.0, .limited)
+            XCTAssertEqual(answer.1, "selected")
+        }
+    }
+
+    func testUnstableAccessDiscardsBothAttemptsAndHealthKeepsItsOwnReadResult() async {
+        var attempts = 0
+        let uncertain = await RoomStore.checkedStoreRead(
+            .with { $0.system = "camera_roll" },
+            access: { _ in attempts == 1 ? .limited : .granted },
+            snapshot: { _ in
+                attempts += 1
+                return (attempts == 1 ? .granted : .limited, "stale")
+            }
+        )
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(uncertain.0, .unavailable)
+        XCTAssertTrue(uncertain.1.isEmpty)
+        let health = await RoomStore.checkedStoreRead(
+            .with { $0.system = "health" },
+            access: { _ in nil },
+            snapshot: { _ in (.granted, "sample") }
+        )
+        XCTAssertEqual(health.0, .granted)
+        XCTAssertEqual(health.1, "sample")
+    }
+
+    private func contactsRead(
+        askPermission: Bool,
+        authorization: () -> CNAuthorizationStatus,
+        request: () async -> Void,
+        read: (Bool) async -> String?
+    ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
+        await RoomStore.checkedStoreRead(
+            .with { $0.system = "contacts"; $0.askPermission = askPermission },
+            access: { system in
+                XCTAssertEqual(system, "contacts")
+                return RoomStore.followGrant(authorization())
+            },
+            snapshot: { attempt in
+                await RoomStore.readContacts(
+                    askPermission: attempt.askPermission, authorization: authorization,
+                    request: { await request(); return true }, read: read
+                )
+            }
+        )
+    }
+
+    func testContactsAbandonAReadWhenTheConnectionStopsDuringAPrompt() async {
+        let result = await RoomStore.readContacts(
+            askPermission: true, authorization: { .notDetermined }, request: { false },
+            read: { _ in XCTFail("A disconnected prompt cannot start a read"); return nil }
+        )
+        XCTAssertEqual(result.0, .cancelled)
+        XCTAssertTrue(result.1.isEmpty)
+    }
+
+    @available(iOS 18.0, *)
+    func testContactsInitialLimitedChoiceNeverReportsACompleteRead() async {
+        var status = CNAuthorizationStatus.notDetermined
+        let answer = await contactsRead(
+            askPermission: true,
+            authorization: { status },
+            request: { status = .limited },
+            read: { complete in
+                XCTAssertFalse(complete)
+                return "selected"
+            }
+        )
+        XCTAssertEqual(answer.grant, .limited)
+        XCTAssertEqual(answer.inputJSON, "selected")
+    }
+
+    @available(iOS 18.0, *)
+    func testContactsRescanWhenAccessNarrowsAndDiscardRevokedData() async {
+        var status = CNAuthorizationStatus.authorized
+        var reads: [Bool] = []
+        let limited = await contactsRead(
+            askPermission: false,
+            authorization: { status },
+            request: { XCTFail("A refresh cannot request permission") },
+            read: { complete in
+                reads.append(complete)
+                status = .limited
+                return complete ? "obsolete" : "selected"
+            }
+        )
+        XCTAssertEqual(reads, [true, false])
+        XCTAssertEqual(limited.grant, .limited)
+        XCTAssertEqual(limited.inputJSON, "selected")
+        let revoked = await contactsRead(
+            askPermission: false,
+            authorization: { status },
+            request: { XCTFail("A refresh cannot request permission") },
+            read: { _ in
+                status = .denied
+                return "obsolete"
+            }
+        )
+        XCTAssertEqual(revoked.grant, .refused)
+        XCTAssertTrue(revoked.inputJSON.isEmpty)
+    }
+
+    @available(iOS 18.0, *)
+    func testContactsRepeatedScopeChangesDiscardBothReads() async {
+        var status = CNAuthorizationStatus.limited
+        var reads: [Bool] = []
+        let answer = await contactsRead(
+            askPermission: false,
+            authorization: { status },
+            request: { XCTFail("A refresh cannot request permission") },
+            read: { complete in
+                reads.append(complete)
+                status = complete ? .limited : .authorized
+                return "obsolete"
+            }
+        )
+        XCTAssertEqual(reads, [false, true])
+        XCTAssertEqual(answer.grant, .unavailable)
+        XCTAssertTrue(answer.inputJSON.isEmpty)
+    }
+
     func testCoreStoreStoreReadFollowAnswerPreservesAskAndGrant() throws {
         let effect = Centraid_Core_V1_ShellEffect.with {
             $0.effectID = 81
@@ -411,6 +789,131 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(pass.askID, 81)
         XCTAssertEqual(pass.grant, .granted)
         XCTAssertEqual(pass.inputJson, #"{"origin":{"ref":"contacts","label":"Contacts"},"records":[],"complete":true}"#)
+    }
+
+    func testForegroundLimitedGrantDoesNotReplaceTheFirstPhotoSelectionWithAnEmptyRead() async throws {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(42)
+        let store = RoomStore(core: core)
+        let pending = RoomStore.PendingStoreRead(core: core, system: "camera_roll", id: 42)
+        var status = PHAuthorizationStatus.notDetermined
+        var selected: [RollAssetRecord] = []
+        var pages = 0
+        let result = await store.cameraRollSnapshot(
+            read: .with { $0.system = "camera_roll"; $0.askPermission = true },
+            pending: pending,
+            authorization: { status },
+            request: {
+                status = .limited
+                let foreground = store.observedStoreAccess { _ in .limited }
+                XCTAssertEqual(foreground.verb, .observeAccess)
+                XCTAssertNil(foreground.access["camera_roll"])
+                XCTAssertEqual(foreground.access["contacts"], .limited)
+                XCTAssertEqual(pages, 0)
+                selected = [RollAssetRecord(
+                    localIdentifier: "chosen", versionToken: "v1",
+                    resources: [.init(ref: "chosen", role: .original, mediaType: "image/jpeg")]
+                )]
+            },
+            readPage: { cursor in
+                XCTAssertTrue(cursor.isEmpty)
+                pages += 1
+                return RollPageResult(assets: selected, exhausted: true)
+            }
+        )
+        XCTAssertEqual(result.0, .limited)
+        XCTAssertEqual(pages, 1)
+        let page = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.1.utf8)) as? [String: Any])
+        let items = try XCTUnwrap(page["records"] as? [[String: Any]])
+        XCTAssertEqual(items.compactMap { $0["external_id"] as? String }, ["chosen"])
+        XCTAssertEqual(page["complete"] as? Bool, false)
+        XCTAssertEqual(store.observedStoreAccess { _ in .limited }.access["camera_roll"], .limited)
+    }
+
+    func testFinishedPhotoSelectionCanBeGenuinelyEmpty() async throws {
+        for permission in [PHAuthorizationStatus.limited, .authorized] {
+            let core = RoomEffectTestCore()
+            await core.setCurrentRead(42)
+            let store = RoomStore(core: core)
+            var status = PHAuthorizationStatus.notDetermined
+            let answer = await store.cameraRollSnapshot(
+                read: .with { $0.system = "camera_roll"; $0.askPermission = true },
+                pending: .init(core: core, system: "camera_roll", id: 42),
+                authorization: { status },
+                request: { status = permission },
+                readPage: { _ in RollPageResult(exhausted: true) }
+            )
+            XCTAssertEqual(answer.0, permission == .limited ? .limited : .granted)
+            let page = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(answer.1.utf8)) as? [String: Any])
+            XCTAssertEqual((page["records"] as? [Any])?.count, 0)
+            XCTAssertEqual(page["complete"] as? Bool, permission == .authorized)
+            XCTAssertEqual(page["has_more"] as? Bool, false)
+        }
+    }
+
+    func testPhotoDenialStaysVisibleDuringAndAfterThePrompt() async {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(42)
+        let store = RoomStore(core: core)
+        var status = PHAuthorizationStatus.notDetermined
+        var prompts = 0
+        for ask in [true, false] {
+            let answer = await store.cameraRollSnapshot(
+                read: .with { $0.system = "camera_roll"; $0.askPermission = ask },
+                pending: .init(core: core, system: "camera_roll", id: 42),
+                authorization: { status },
+                request: {
+                    prompts += 1
+                    status = .denied
+                    XCTAssertEqual(store.observedStoreAccess { _ in .refused }.access["camera_roll"], .refused)
+                },
+                readPage: { _ in XCTFail("No read without access"); return .init() }
+            )
+            XCTAssertEqual(answer.0, .refused)
+            XCTAssertTrue(answer.1.isEmpty)
+        }
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(store.observedStoreAccess { _ in .limited }.access["camera_roll"], .limited)
+        XCTAssertEqual(store.observedStoreAccess { _ in .restricted }.access["camera_roll"], .restricted)
+    }
+
+    func testRevokingALimitedPhotoGrantDuringARefreshDiscardsThePage() async {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        var current = Centraid_Core_V1_FollowGrant.limited
+        let result = await RoomStore.checkedStoreRead(
+            .with { $0.system = "camera_roll" },
+            access: { store.observedStoreAccess { _ in current }.access[$0] },
+            snapshot: { read in
+                await store.cameraRollSnapshot(
+                    read: read, pending: .init(core: core, system: "camera_roll", id: 42),
+                    authorization: { .limited },
+                    request: { XCTFail("A refresh cannot prompt for access") },
+                    readPage: { _ in
+                        current = .refused
+                        return RollPageResult(exhausted: true)
+                    }
+                )
+            }
+        )
+        XCTAssertEqual(result.0, .refused)
+        XCTAssertTrue(result.1.isEmpty)
+    }
+
+    func testDisconnectWhileChoosingPhotosDiscardsTheReadAndReleasesThePrompt() async {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(42)
+        let store = RoomStore(core: core)
+        let answer = await store.cameraRollSnapshot(
+            read: .with { $0.system = "camera_roll"; $0.askPermission = true },
+            pending: .init(core: core, system: "camera_roll", id: 42),
+            authorization: { .notDetermined },
+            request: { await core.setCurrentRead(0) },
+            readPage: { _ in XCTFail("The original connection was dropped"); return .init() }
+        )
+        XCTAssertEqual(answer.0, .cancelled)
+        XCTAssertTrue(answer.1.isEmpty)
+        XCTAssertEqual(store.observedStoreAccess { _ in .limited }.access["camera_roll"], .limited)
     }
 
     func testCameraRollInputNamesWhatThePlatformDeletedAndOnlyThat() throws {
@@ -669,6 +1172,42 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(performed, [502, 503, 504])
         let replies = await core.roomEffectAnswerCount()
         XCTAssertEqual(replies, 0)
+    }
+
+    func testEventKitWatchLivesUntilBothSourcesDisconnectOrTheVaultCloses() async throws {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        func watch(_ system: String, _ on: Bool) async {
+            await store.answerCoreEffect(.with {
+                $0.kind = .phoneWatch(.with {
+                    $0.system = system
+                    $0.on = on
+                })
+            })
+        }
+        await watch("contacts", true)
+        XCTAssertNil(store.eventWatchStore)
+        await watch("calendar", true)
+        let observed = try XCTUnwrap(store.eventWatchStore)
+        await watch("reminders", true)
+        await watch("calendar", true)
+        XCTAssertTrue(store.eventWatchStore === observed)
+        await watch("calendar", false)
+        XCTAssertTrue(store.eventWatchStore === observed)
+        NotificationCenter.default.post(name: .EKEventStoreChanged, object: observed)
+        for _ in 0..<100 {
+            if await core.followTriggerCount() > 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let count = await core.followTriggerCount()
+        XCTAssertEqual(count, 1)
+        await watch("reminders", false)
+        XCTAssertNil(store.eventWatchStore)
+        await watch("reminders", true)
+        XCTAssertNotNil(store.eventWatchStore)
+        XCTAssertFalse(store.eventWatchStore === observed)
+        store.stop()
+        XCTAssertNil(store.eventWatchStore)
     }
 
     func testWorkThePhoneDoesByItselfIsNeverSaidOverThePage() async throws {
@@ -1139,13 +1678,18 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(badPath, .failed)
     }
 
-    func testShareInNoticeKeepsEveryKeptDetail() {
-        let filed = Centraid_Core_V1_ShareInItem.with { $0.fate = .filed; $0.detail = "note" }
-        let kept = Centraid_Core_V1_ShareInItem.with { $0.fate = .kept; $0.detail = "unsupported type" }
-        let emptyKept = Centraid_Core_V1_ShareInItem.with { $0.fate = .kept }
-        XCTAssertEqual(RoomStore.shareInNotice([filed, kept, emptyKept]), "unsupported type")
-        XCTAssertNil(RoomStore.shareInNotice([filed, emptyKept]))
-        XCTAssertNil(RoomStore.shareInNotice([filed]))
+    func testShareInShowsOnlyTheBatchNoticeWhenKeptItemsRemain() async throws {
+        let inbox = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: inbox) }
+        try ShareInboxWriter(inboxDirectory: inbox).writeText("One")
+        let sentence = "Contacts added\nMissing calendar"
+        let store = RoomStore(core: RoomEffectTestCore(shareNotice: sentence))
+        let items = await store.drainShareInbox(inboxURL: inbox)
+        XCTAssertEqual(items.first?.detail, "Already reported")
+        XCTAssertEqual(store.notice?.sentence, sentence)
+        let retry = await store.drainShareInbox(inboxURL: inbox)
+        XCTAssertEqual(retry, items)
+        XCTAssertNil(store.notice)
     }
 
     func testRoomEffectDispatcherSendsOneTypedAnswerPerEffectID() async throws {
@@ -1166,6 +1710,9 @@ final class RoomStoreTests: XCTestCase {
                 return .picked(.with { $0.items = [.with { $0.path = "/picked/scan"; $0.name = "scan.pdf" }] })
             case .permissionStatus?:
                 return .grant(.with { $0.grant = .granted })
+            case .currentLocation(let location)?:
+                if location.askPermission { return .grant(.with { $0.grant = .granted }) }
+                return .position(.with { $0.accuracyM = 750 })
             default:
                 return .done(.init())
             }
@@ -1178,9 +1725,12 @@ final class RoomStoreTests: XCTestCase {
             let answer = try XCTUnwrap(next)
             XCTAssertEqual(answer.effectID, UInt64(index + 1))
             switch index {
-            case 0, 13:
+            case 0, 13, 14:
                 guard case .grant(let grant)? = answer.outcome else { return XCTFail("Expected a grant") }
                 XCTAssertEqual(grant.grant, .granted)
+            case 15:
+                guard case .position(let position)? = answer.outcome else { return XCTFail("Expected a position") }
+                XCTAssertEqual(position.accuracyM, 750)
             case 4:
                 guard case .owner(let owner)? = answer.outcome else { return XCTFail("Expected owner check") }
                 XCTAssertTrue(owner.passed)
@@ -1193,7 +1743,7 @@ final class RoomStoreTests: XCTestCase {
                 guard case .done? = answer.outcome else { return XCTFail("Expected completion") }
             }
         }
-        XCTAssertEqual(performed, Array(1...14).map { UInt64($0) })
+        XCTAssertEqual(performed, effects.map(\.effectID))
     }
 
     func testRoomEffectCancellationIsForwardedAsCancelledFailure() async throws {
@@ -1309,6 +1859,57 @@ final class RoomStoreTests: XCTestCase {
         for url in urls { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
     }
 
+    func testLaunchRemovesAbandonedSharesAndPreviewsButKeepsTheOriginalAndInbox() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let manager = RoomTestFileManager(root: root)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let original = root.appendingPathComponent("original")
+        let bytes = Data("original bytes".utf8)
+        try bytes.write(to: original)
+        let share = FilePerformer.shareDirectory(fileManager: manager)
+        let preview = FilePerformer.previewDirectory(fileManager: manager)
+        for directory in [share, preview] {
+            _ = try DocumentPreview.link(original.path, as: "Photo.jpg", mediaType: "image/jpeg", in: directory)
+        }
+        let protected = [ShareInboxWriter.inboxFolderName, "Share-neighbor", "Previews"].map {
+            root.appendingPathComponent($0, isDirectory: true)
+        }
+        for directory in protected {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            try bytes.write(to: directory.appendingPathComponent("pending"))
+        }
+
+        FilePerformer.removeAbandonedCopies(fileManager: manager)
+        FilePerformer.removeAbandonedCopies(fileManager: manager)
+
+        XCTAssertFalse(manager.fileExists(atPath: share.path))
+        XCTAssertFalse(manager.fileExists(atPath: preview.path))
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
+        for directory in protected {
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("pending")), bytes)
+        }
+    }
+
+    func testLaunchRemovesOnlyPhotoLibraryExportFilesWithTheGeneratedName() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let manager = RoomTestFileManager(root: root)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let export = root.appendingPathComponent("library-\(UUID().uuidString).bin")
+        let directory = root.appendingPathComponent("library-\(UUID().uuidString).bin", isDirectory: true)
+        let other = ["library-notes.bin", "library-\(UUID().uuidString).jpg", "library-copy-\(UUID().uuidString).bin"]
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: export)
+        for name in other { try Data([2]).write(to: root.appendingPathComponent(name)) }
+
+        FilePerformer.removeAbandonedCopies(fileManager: manager)
+
+        XCTAssertFalse(manager.fileExists(atPath: export.path))
+        XCTAssertTrue(manager.fileExists(atPath: directory.path))
+        for name in other { XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(name)), Data([2])) }
+    }
+
     func testAnAbandonedExportIsRemovedAndNothingElse() throws {
         let manager = FileManager.default
         let export = try FilePerformer.temporaryExportURL(name: "a.txt")
@@ -1351,6 +1952,72 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(first.deletingLastPathComponent().deletingLastPathComponent(), FileManager.default.temporaryDirectory)
     }
 
+    func testFolderKeyTracksTheDirectoryAndNeverItsNameOrContents() throws {
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: base) }
+        let root = base.appendingPathComponent("First/Receipts", isDirectory: true)
+        let sibling = base.appendingPathComponent("Second/Receipts", isDirectory: true)
+        for url in [root, sibling] { try files.createDirectory(at: url, withIntermediateDirectories: true) }
+        let key = try XCTUnwrap(FileGrantStore.rootKey(root))
+        XCTAssertNotEqual(key, try XCTUnwrap(FileGrantStore.rootKey(sibling)))
+        XCTAssertFalse(key.contains("Receipts"))
+        let file = root.appendingPathComponent("invoice.txt")
+        try Data("one".utf8).write(to: file)
+        XCTAssertNil(FileGrantStore.rootKey(file))
+        XCTAssertEqual(key, FileGrantStore.rootKey(root))
+        let moved = base.appendingPathComponent("Moved", isDirectory: true)
+        try files.moveItem(at: root, to: moved)
+        XCTAssertEqual(key, FileGrantStore.rootKey(moved))
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        XCTAssertNotEqual(key, try XCTUnwrap(FileGrantStore.rootKey(root)))
+    }
+
+    func testRepickingFolderRotatesItsCredentialAndLinksOnlyTheInitialSnapshot() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let prior = try FileGrantStore.make(url: root)
+        let index = [try XCTUnwrap(FileGrantStore.rootKey(root)): prior.ref]
+        var active = FileGrantStore.Selection(active: [prior.ref])
+        let alreadyConnected = try await active.pick(root) { index[$0] }
+        XCTAssertNil(alreadyConnected)
+        var selection = FileGrantStore.Selection(active: [])
+        let picked = try await selection.pick(root) { index[$0] }
+        let grant = try XCTUnwrap(picked)
+        let repeated = try await selection.pick(root) { index[$0] }
+        XCTAssertNil(repeated)
+        XCTAssertNotEqual(grant.ref, prior.ref)
+        XCTAssertEqual(grant.pickedOrigin(cursor: "")["previous_ref"], prior.ref)
+        let persisted = try XCTUnwrap(FileGrantStore.encode(grant))
+        let decoded = try XCTUnwrap(FileGrantStore.decode(ref: grant.ref, value: persisted))
+        XCTAssertNil(decoded.pickedOrigin(cursor: "")["previous_ref"])
+        XCTAssertEqual(decoded.ref, grant.ref)
+        var otherVault = FileGrantStore.Selection(active: [])
+        let first = try await otherVault.pick(root) { _ in nil }
+        XCTAssertNil(try XCTUnwrap(first).previousRef)
+    }
+
+    func testPickedFolderRequestsAnotherPageOnlyWithProgress() throws {
+        let grant = FileGrantStore.Grant(ref: "new", label: "Receipts", bookmark: Data(), previousRef: "retired")
+        let cursor = try XCTUnwrap(FileFollowCursor(afterExternalID: "file-064", fingerprint: "walk").encoded)
+        let records = (1...FileFollowPaging.recordLimit).map { ["id": "\($0)"] }
+        func snapshot(_ token: String, more: Bool, complete: Bool = false) -> [String: Any] {
+            RoomStore.FileImportPage(records: records, cursor: token, hasMore: more, complete: complete,
+                                     walkComplete: true).pickedSnapshot(for: grant)
+        }
+        let page = snapshot(cursor, more: true)
+        XCTAssertEqual(page["has_more"] as? Bool, true)
+        XCTAssertEqual((page["origin"] as? [String: String])?["cursor"], cursor)
+        XCTAssertEqual((page["origin"] as? [String: String])?["previous_ref"], "retired")
+        XCTAssertNil(snapshot(cursor, more: false, complete: true)["has_more"])
+        XCTAssertNil(snapshot(cursor, more: false)["has_more"])
+        XCTAssertNil(snapshot("", more: true)["has_more"])
+        XCTAssertNil(snapshot("iosfiles1:?", more: true)["has_more"])
+        XCTAssertNil(snapshot(try XCTUnwrap(FileFollowCursor().encoded), more: true)["has_more"])
+    }
+
     func testStaleFolderBookmarkRefreshKeepsGrantIdentity() throws {
         let grant = FileGrantStore.Grant(ref: "folder:stable", label: "Receipts", bookmark: Data([1]))
         let url = URL(fileURLWithPath: "/tmp/receipts")
@@ -1364,20 +2031,20 @@ final class RoomStoreTests: XCTestCase {
     }
 
     func testOwnerCheckCapabilityErrorsDoNotCountAsDenials() {
-        let unavailable = RoomStore.ownerCheckOutcome(available: false, errorCode: LAError.biometryNotAvailable.rawValue, passed: false)
+        let unavailable = OwnerCheckOutcome.of(available: false, errorCode: LAError.biometryNotAvailable.rawValue, passed: false)
         guard case .failed(let noCapability) = unavailable else { return XCTFail("Expected unavailable") }
         XCTAssertEqual(noCapability.reason, EffectReason.unavailable)
 
-        let noPasscode = RoomStore.ownerCheckOutcome(available: false, errorCode: LAError.passcodeNotSet.rawValue, passed: false)
+        let noPasscode = OwnerCheckOutcome.of(available: false, errorCode: LAError.passcodeNotSet.rawValue, passed: false)
         guard case .owner(let ownerNoPasscode) = noPasscode else { return XCTFail("Expected no-passcode owner result") }
         XCTAssertTrue(ownerNoPasscode.noPasscode)
 
-        let denial = RoomStore.ownerCheckOutcome(available: true, errorCode: LAError.authenticationFailed.rawValue, passed: false)
+        let denial = OwnerCheckOutcome.of(available: true, errorCode: LAError.authenticationFailed.rawValue, passed: false)
         guard case .owner(let ownerDenied) = denial else { return XCTFail("Expected an owner denial") }
         XCTAssertFalse(ownerDenied.passed)
         XCTAssertFalse(ownerDenied.cancelled)
 
-        let cancel = RoomStore.ownerCheckOutcome(available: true, errorCode: LAError.userCancel.rawValue, passed: false)
+        let cancel = OwnerCheckOutcome.of(available: true, errorCode: LAError.userCancel.rawValue, passed: false)
         guard case .owner(let ownerCancelled) = cancel else { return XCTFail("Expected cancellation") }
         XCTAssertTrue(ownerCancelled.cancelled)
     }
@@ -1483,9 +2150,11 @@ final class RoomStoreTests: XCTestCase {
         for room in [locker, item, form] { store.apply(room) }
         XCTAssertEqual(store.sheet?.room.key, "locker/item/a/edit")
 
-        let waited = expectation(description: "waits for the time the core gave")
-        store.waitForLock = { wait in
-            if wait == .milliseconds(90_000) { waited.fulfill() }
+        let waited = expectation(description: "uses the core deadline without additional tolerance")
+        let earliest = ContinuousClock().now.advanced(by: .seconds(90))
+        store.waitForLock = { deadline, tolerance in
+            let latest = ContinuousClock().now.advanced(by: .seconds(90))
+            if (earliest...latest).contains(deadline) && tolerance == .zero { waited.fulfill() }
         }
         _ = await store.reportDeviceFacts(.init())
         await store.lockTimer?.value
@@ -1494,6 +2163,43 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertNil(store.sheet)
         XCTAssertEqual(store.currentStack.map(\.room.key), ["locker"])
         XCTAssertNil(store.lockTimer)
+    }
+
+    func testACancelledLockerWaitCannotClearItsReplacement() async throws {
+        let core = RoomEffectTestCore { _ in .with { $0.locksInMs = 300_000 } }
+        let store = RoomStore(core: core)
+        let started = expectation(description: "the first wait started")
+        let gate = AsyncStream<Void>.makeStream()
+        store.waitForLock = { _, _ in
+            started.fulfill()
+            for await _ in gate.stream { break }
+        }
+        _ = await store.reportDeviceFacts(.init())
+        await fulfillment(of: [started], timeout: 2)
+        let previous = try XCTUnwrap(store.lockTimer)
+        store.waitForLock = { _, _ in try await Task.sleep(for: .seconds(60)) }
+        _ = await store.reportDeviceFacts(.init())
+        let current = try XCTUnwrap(store.lockTimer)
+        defer { current.cancel() }
+        gate.continuation.finish()
+        await previous.value
+        XCTAssertEqual(store.lockTimer, current)
+    }
+
+    func testMinuteWaitUsesTheWallBoundaryEvenWhenTheClockMovesDuringARequest() {
+        func wait(_ start: TimeInterval, _ now: TimeInterval) -> Duration {
+            RoomStore.nextMinuteWait(
+                start: Date(timeIntervalSince1970: start),
+                now: Date(timeIntervalSince1970: now)
+            )
+        }
+        XCTAssertEqual(wait(60, 60), .seconds(60))
+        XCTAssertEqual(wait(60, 91), .seconds(29))
+        XCTAssertEqual(wait(119, 119.75), .milliseconds(250))
+        XCTAssertEqual(wait(119, 119.9999), .milliseconds(1))
+        XCTAssertEqual(wait(119, 120), .milliseconds(1))
+        XCTAssertEqual(wait(120, 31), .milliseconds(1))
+        XCTAssertEqual(wait(31, 31), .seconds(29))
     }
 
     func testTheFrontRoomThatSaysHowLongAgoIsAskedWhenItComesInFrontAndEachMinuteAfter() async {
@@ -1512,7 +2218,7 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(store.agingInstance, 1)
 
         let waits = OSAllocatedUnfairLock(initialState: 0)
-        store.waitForMinute = {
+        store.waitForMinute = { _ in
             let count = waits.withLock { $0 += 1; return $0 }
             if count == 3 { throw CancellationError() }
         }
@@ -1526,7 +2232,7 @@ final class RoomStoreTests: XCTestCase {
 
     func testBackgroundDismissesPresentationsBeforeCoreLifecycleReturns() {
         let store = RoomStore(core: RoomEffectTestCore())
-        var sheet = shown(instance: 7, depth: 2, key: "money/transaction", secure: false, transition: .push)
+        var sheet = shown(instance: 7, depth: 2, key: "money/txn", secure: false, transition: .push)
         sheet.room.kind = .sheet
         store.apply(sheet)
         var stage = shown(instance: 8, depth: 2, key: "photos/viewer", secure: false, transition: .push)
@@ -1535,9 +2241,13 @@ final class RoomStoreTests: XCTestCase {
 
         XCTAssertNotNil(store.sheet)
         XCTAssertNotNil(store.stage)
+        DocumentPreview.shared.showing = .init(
+            instance: 7, source: .file(URL(fileURLWithPath: "/clip.mp4")), name: "clip.mp4", mediaType: "video/mp4", kind: .video, playOnOpen: true
+        )
         store.lifecycle(foreground: false)
         XCTAssertNil(store.sheet)
         XCTAssertNil(store.stage)
+        XCTAssertNil(DocumentPreview.shared.showing)
     }
 
     func testLatePreBackgroundSecureRoomCannotResurrectAfterForeground() {
@@ -1564,6 +2274,7 @@ final class RoomStoreTests: XCTestCase {
         }
     }
 
+    #if DEBUG
     func testOnlyADemoVaultLaunchThatAsksForItAnswersTheOwnerCheckItself() {
         XCTAssertTrue(DevOwner.isOn(["CENTRAID_DEV_OWNER": "1", "CENTRAID_DEV_SEED": "00"]))
         XCTAssertFalse(DevOwner.isOn(["CENTRAID_DEV_OWNER": "1"]))
@@ -1572,6 +2283,11 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertFalse(DevOwner.isOn(["CENTRAID_DEV_SEED": "00"]))
         XCTAssertFalse(DevOwner.present)
     }
+    #else
+    func testReleaseNeverAnswersTheOwnerCheckItself() {
+        XCTAssertFalse(DevOwner.present)
+    }
+    #endif
 
     func testStaleRoomResponseSuppressesSensitiveEffectsButKeepsLifecycleControls() {
         let ownerCheck = Centraid_Core_V1_ShellEffect.with {
@@ -1718,6 +2434,14 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(sealedCopy))
         XCTAssertTrue(RoomStore.allowsInactiveSecureOriginEffect(clearOwned))
         XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(share))
+        let location = Centraid_Core_V1_ShellEffect.with { $0.kind = .currentLocation(.init()) }
+        XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(location))
+        XCTAssertFalse(RoomStore.allows(effect: location, responseEpoch: 4, secureEpochFloor: 5))
+        XCTAssertTrue(RoomStore.allows(effect: location, responseEpoch: 5, secureEpochFloor: 5))
+        let preview = Centraid_Core_V1_ShellEffect.with { $0.kind = .previewFile(.init()) }
+        XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(preview))
+        XCTAssertFalse(RoomStore.allows(effect: preview, responseEpoch: 4, secureEpochFloor: 5))
+        XCTAssertTrue(RoomStore.allows(effect: preview, responseEpoch: 5, secureEpochFloor: 5))
         XCTAssertTrue(RoomStore.allowsInactiveSecureOriginEffect(unrelated))
     }
 
@@ -1806,6 +2530,8 @@ final class RoomStoreTests: XCTestCase {
             .with { $0.kind = .photoDelete(.init()) },
             .with { $0.kind = .modelDownload(.init()) },
             .with { $0.kind = .permissionStatus(.init()) },
+            .with { $0.kind = .currentLocation(.with { $0.askPermission = true }) },
+            .with { $0.kind = .currentLocation(.init()) },
         ]
         return effects.enumerated().map { index, effect in
             var identified = effect
@@ -1814,19 +2540,8 @@ final class RoomStoreTests: XCTestCase {
         }
     }
 
-    func testGlanceSnapshotURLIsForwardedRawToCore() async throws {
-        let json = """
-        {"v":1,"owner_vault_id":"vault-a","title":"Today","day":"2026-11-26","summary":"1 event","lines":[{"text":"Dentist","url":"centraid://open/event/ev1","kind":"event"}],"refresh_after_ms":1795651200000,"stale_sentence":"Open Centraid to refresh"}
-        """
-        let snapshot = try XCTUnwrap(TodayGlanceSnapshot.decode(Data(json.utf8)))
-        XCTAssertEqual(snapshot.title, "Today")
-        XCTAssertEqual(snapshot.lines.count, 1)
-        XCTAssertEqual(snapshot.lines[0].text, "Dentist")
-        XCTAssertEqual(snapshot.ownerVaultId, "vault-a")
-        XCTAssertEqual(snapshot.staleSentence, "Open Centraid to refresh")
-        XCTAssertTrue(snapshot.isStale(now: Date(timeIntervalSince1970: 1_795_651_200)))
-
-        let url = try XCTUnwrap(URL(string: snapshot.lines[0].url))
+    func testAnItemLinkIsForwardedRawToCore() async throws {
+        let url = try XCTUnwrap(URL(string: "centraid://open/event/ev1"))
         let core = RoomEffectTestCore()
         let store = RoomStore(core: core)
         var requests = core.requests.makeAsyncIterator()
@@ -1849,8 +2564,6 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(openedDeepLink, url.absoluteString)
         XCTAssertEqual(openedOwner, "vault-a")
         store.stop()
-
-        XCTAssertNil(TodayGlanceSnapshot.decode(Data(#"{"v":2,"title":"Today","day":"2026-11-26","summary":"","lines":[]}"#.utf8)))
     }
 
     func testWidgetOwnerURLBindingRequiresOneNonemptyOwnerParameter() throws {
@@ -1974,6 +2687,31 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(structured["title"] as? String, "Studio")
         XCTAssertEqual(structured["lat"] as? Double, 37.7749)
         XCTAssertEqual(structured["lon"] as? Double, -122.4194)
+    }
+
+    func testReminderKeepsWallTimeSeparateFromZonedInstantsAndDays() throws {
+        let store = EKEventStore()
+        func fields(_ components: DateComponents) throws -> [String: Any] {
+            let reminder = EKReminder(eventStore: store)
+            reminder.title = "Stationery"
+            reminder.dueDateComponents = components
+            return try XCTUnwrap(RoomStore.reminderRecord(reminder)?["fields"] as? [String: Any])
+        }
+        var due = DateComponents(year: 2026, month: 12, day: 28)
+        let day = try fields(due)
+        XCTAssertEqual(day["due"] as? String, "2026-12-28")
+        XCTAssertEqual(day["due_timing"] as? String, "all-day")
+        due.hour = 12
+        due.minute = 51
+        let floating = try fields(due)
+        XCTAssertEqual(floating["due"] as? String, "2026-12-28T12:51")
+        XCTAssertEqual(floating["due_timing"] as? String, "floating")
+        XCTAssertTrue(floating["zone"] is NSNull)
+        due.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Kolkata"))
+        let zoned = try fields(due)
+        XCTAssertEqual(zoned["due"] as? String, "2026-12-28T12:51:00+05:30")
+        XCTAssertEqual(zoned["due_timing"] as? String, "zoned")
+        XCTAssertEqual(zoned["zone"] as? String, due.timeZone?.identifier)
     }
 
     func testReminderStage2ExternalIdScheduledOnMultiRuleAndGeofence() throws {
@@ -2111,6 +2849,7 @@ private actor RoomEffectTestCore: ScreenCore {
     private nonisolated let effectSink: AsyncStream<Centraid_Core_V1_ShellEffect>.Continuation
     private let followSentence: String?
     private let failShareIn: Bool
+    private let shareNotice: String
     private let failsEveryCall: Bool
     private let failStageRequestAt: Int?
     private let roomAnswer: @Sendable (Centraid_Core_V1_RoomRequest) -> Centraid_Core_V1_RoomResponse
@@ -2119,6 +2858,8 @@ private actor RoomEffectTestCore: ScreenCore {
     private var stageCount = 0
     private var stageVerbs: [String] = []
     private var followTriggers = 0
+    private var currentRead: UInt64?
+    private var followPasses = 0
     private var roomAnswers = 0
     private var shareInCount = 0
     private var holdShareIn = false
@@ -2130,6 +2871,7 @@ private actor RoomEffectTestCore: ScreenCore {
         followSentence: String? = nil,
         appearance: String? = nil,
         failShareIn: Bool = false,
+        shareNotice: String = "",
         failsEveryCall: Bool = false,
         failStageRequestAt: Int? = nil,
         roomAnswer: @escaping @Sendable (Centraid_Core_V1_RoomRequest) -> Centraid_Core_V1_RoomResponse = { _ in .init() }
@@ -2138,6 +2880,7 @@ private actor RoomEffectTestCore: ScreenCore {
         self.followSentence = followSentence
         self.appearance = appearance
         self.failShareIn = failShareIn
+        self.shareNotice = shareNotice
         self.failsEveryCall = failsEveryCall
         self.failStageRequestAt = failStageRequestAt
         updates = AsyncStream { $0.finish() }
@@ -2166,9 +2909,11 @@ private actor RoomEffectTestCore: ScreenCore {
             if holdShareIn {
                 await withCheckedContinuation { shareInGate = $0 }
             }
-        }
-        if case .shareIn? = request.kind, failShareIn {
-            throw RoomTestBridgeFailure.failed
+            if failShareIn { throw RoomTestBridgeFailure.failed }
+            var reply = Centraid_Core_V1_ShareInResponse()
+            reply.items = [.with { $0.fate = .kept; $0.detail = "Already reported" }]
+            if shareInCount == 1 { reply.notice = shareNotice }
+            return .with { $0.kind = .shareIn(reply) }
         }
         if case .stage(let stage)? = request.kind {
             stageCount += 1
@@ -2193,6 +2938,15 @@ private actor RoomEffectTestCore: ScreenCore {
         }
         if case .follow(let follow)? = request.kind, follow.verb == .trigger {
             followTriggers += 1
+        }
+        if case .follow(let follow)? = request.kind {
+            if follow.verb == .pass { followPasses += 1 }
+            if follow.verb == .status, let currentRead {
+                var status = Centraid_Core_V1_FollowResponse()
+                status.stale = follow.askID != currentRead
+                status.status.asking = currentRead != 0
+                return .with { $0.kind = .follow(status) }
+            }
         }
         if case .device(let device)? = request.kind, case .get(let get)? = device.kind, get.key == "settings.appearance" {
             if vaultClosed { throw RoomTestBridgeFailure.failed }
@@ -2231,6 +2985,10 @@ private actor RoomEffectTestCore: ScreenCore {
     func stageRequestVerbs() -> [String] { stageVerbs }
 
     func followTriggerCount() -> Int { followTriggers }
+
+    func setCurrentRead(_ id: UInt64) { currentRead = id }
+
+    func followPassCount() -> Int { followPasses }
 
     func roomEffectAnswerCount() -> Int { roomAnswers }
 
@@ -2448,6 +3206,24 @@ private actor HeldPhotoCore: ScreenCore {
 @MainActor
 final class CalendarFollowReadTests: XCTestCase {
     private let ref = "calendar:home"
+
+    func testCalendarWindowUsesLocalMidnightsAndIncludesItsLastDay() throws {
+        let now = Date(timeIntervalSince1970: 0)
+        let iso = ISO8601DateFormatter()
+        for (date, name, start, hours) in [
+            ("2020-03-08", "America/New_York", "2020-03-08T05:00:00Z", 23),
+            ("2030-11-03", "America/New_York", "2030-11-03T04:00:00Z", 25),
+            ("2032-02-29", "Pacific/Kiritimati", "2032-02-28T10:00:00Z", 24)
+        ] {
+            var read = Centraid_Core_V1_ShellStoreRead()
+            read.calendarWindow.firstDay = date
+            read.calendarWindow.lastDay = date
+            let zone = try XCTUnwrap(TimeZone(identifier: name))
+            let bounds = try XCTUnwrap(RoomStore.calendarBounds(read, zone: zone, now: now))
+            XCTAssertEqual(iso.string(from: bounds.from), start)
+            XCTAssertEqual(bounds.until.timeIntervalSince(bounds.from), Double(hours * 3600))
+        }
+    }
 
     private func gone(
         known: [String],

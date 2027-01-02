@@ -74,7 +74,8 @@ extern "C" {
  * the phone's secrets and routes calls to the front vault. This form ignores `path`,
  * `create` and `vault`. A debug build can receive a demo seed through `devSeed`.
  *
- * Both forms accept `uiThreadName`, `expectedIdentity` and `restoreDamaged`.
+ * Both forms accept `uiThreadName`, `expectedIdentity`, `restoreDamaged` and `fillFolder`, the
+ * folder of the iPhone's fill copy (`CONTRACT.md` §4a).
  * Set `restoreDamaged` to true to get a recovery handle without opening the damaged
  * vault. It defaults to false.
  *

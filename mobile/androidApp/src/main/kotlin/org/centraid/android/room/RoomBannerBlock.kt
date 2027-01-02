@@ -29,6 +29,7 @@ import org.centraid.android.kit.Surface
 import org.centraid.android.kit.hueColor
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.kitCard
 import org.centraid.android.theme.centraidColor
 
 /**
@@ -77,8 +78,7 @@ private fun RoomLine(banner: RoomBanner, modifier: Modifier, onTap: (String) -> 
     val card = modifier
         .fillMaxWidth()
         .padding(horizontal = blockMargin(), vertical = 6.dp)
-        .clip(RoundedCornerShape(16.dp))
-        .background(Surface.card)
+        .kitCard()
         .padding(start = KitGeometry.CARD_INSET, end = 10.dp, top = 4.dp, bottom = 4.dp)
         .testTag("block-banner")
     val sentence = @Composable { weight: Modifier ->

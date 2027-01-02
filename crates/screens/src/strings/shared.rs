@@ -5,8 +5,10 @@
 //! sentence adds it here in its own block.
 
 catalog! {
+    plain field_notes_hint = ("Add notes", "Add notes");
     plain search_unavailable = ("Search isn’t working right now. Try again.", "Search isn’t working right now. Try again.");
     plain search_indexing = ("Still indexing. Some items may not show yet.", "Still indexing. Some items may not show yet.");
+    plain search_all_items = ("Searching without list filters", "Searching without list filters");
     plain search_searching = ("Searching…", "Searching…");
     plain search_top_hit = ("Top hit", "Top hit");
     plain search_see_all = ("See all", "See all");
@@ -66,6 +68,7 @@ catalog! {
     plain pick_time = ("Pick a time", "Pick a time");
     plain kit_cancel = ("Cancel", "Cancel");
     plain kit_share = ("Share", "Share");
+    plain audio_position = ("Place in the audio", "Place in the audio");
     plain viewer_cant_draw = ("Centraid can’t show this kind of file yet. Share it to open it in another app.", "Centraid can’t show this kind of file yet. Share it to open it in another app.");
     plain viewer_unreadable = ("Couldn’t read this file. Share it to open it in another app.", "Couldn’t read this file. Share it to open it in another app.");
     plain viewer_cut = ("Only the start is shown. Share the file to get all of it.", "Only the start is shown. Share the file to get all of it.");
@@ -74,6 +77,7 @@ catalog! {
     plain field_full = ("Up to {n} letters fit here.", "Up to {n} letters fit here.");
     plain kit_clear_filters = ("Clear filters", "Clear filters");
     plain kit_clear_search = ("Clear search", "Clear search");
+    plain kit_remove_date = ("Remove date", "Remove date");
     plain kit_close_search = ("Close search", "Close search");
     plain kit_delete = ("Delete", "Delete");
     plain kit_details = ("Details", "Details");
@@ -118,6 +122,8 @@ catalog! {
     plain kit_select = ("Select", "Select");
     plain selection_none = ("Select items", "Select items");
     plain selection_select_all = ("Select all", "Select all");
+    plain selection_select_loaded = ("Select loaded items", "Select loaded items");
+    counted selection_select_up_to = ("Select up to 1", "Select up to {n}");
     plain month_01 = ("January", "January");
     plain month_02 = ("February", "February");
     plain month_03 = ("March", "March");
@@ -154,6 +160,11 @@ catalog! {
     plain search_kind_project = ("Project", "Project");
     plain today = ("Today", "Today");
     plain tomorrow = ("Tomorrow", "Tomorrow");
+    plain trash_protected_account = ("Kept for restored transactions", "Kept for restored transactions");
+    plain trash_restore_account = ("This account has a restored transaction. Restore the account to keep using it.", "This account has a restored transaction. Restore the account to keep using it.");
+    plain trash_keep_accounts = ("Accounts with restored transactions stay in trash.", "Accounts with restored transactions stay in trash.");
+    plain trash_none_deleted = ("Nothing was deleted", "Nothing was deleted");
+    counted trash_deleted = ("1 item deleted", "{n} items deleted");
     plain trash_empty_action = ("Empty trash", "Empty trash");
     plain trash_cannot_undo = ("This can’t be undone.", "This can’t be undone.");
     counted trash_empty_body = ("1 item is deleted.", "{n} items are deleted.");
@@ -162,6 +173,7 @@ catalog! {
     plain trash_holder_line = ("{kind}, {things}", "{kind}, {things}");
     plain trash_kind_calendar = ("Calendar", "Calendar");
     plain trash_kind_list = ("List", "List");
+    plain trash_kind_filter = ("Filter", "Filter");
     plain trash_kind_place = ("Place", "Place");
     plain trash_fact_address = ("Address", "Address");
     counted held_accounts = ("1 account", "{n} accounts");
@@ -171,8 +183,10 @@ catalog! {
     counted held_documents = ("1 document", "{n} documents");
     counted held_events = ("1 event", "{n} events");
     counted held_folders = ("1 folder", "{n} folders");
+    counted held_goals = ("1 goal", "{n} goals");
     counted held_items = ("1 item", "{n} items");
     counted held_lists = ("1 list", "{n} lists");
+    counted held_filters = ("1 filter", "{n} filters");
     counted held_notes = ("1 note", "{n} notes");
     counted held_notebooks = ("1 notebook", "{n} notebooks");
     counted held_people = ("1 person", "{n} people");
@@ -183,6 +197,9 @@ catalog! {
     counted held_touches = ("1 catch-up", "{n} catch-ups");
     counted held_transactions = ("1 transaction", "{n} transactions");
     counted held_workouts = ("1 workout", "{n} workouts");
+    counted held_foods = ("1 food", "{n} foods");
+    counted held_medicines = ("1 medicine", "{n} medicines");
+    counted held_cycle_days = ("1 cycle day", "{n} cycle days");
     plain trash_empty_headline = ("Trash is empty", "Trash is empty");
     plain trash_empty_state_body = ("Deleted items wait here for 30 days, then they are erased.", "Deleted items wait here for 30 days, then they are erased.");
     plain trash_empty_title = ("Empty trash?", "Empty trash?");
@@ -206,22 +223,28 @@ catalog! {
     plain trash_noun_document = ("document", "document");
     plain trash_noun_account = ("account", "account");
     plain trash_noun_folder = ("folder", "folder");
+    plain trash_noun_goal = ("goal", "goal");
     plain trash_noun_notebook = ("notebook", "notebook");
     plain trash_noun_reminder = ("reminder", "reminder");
     plain trash_noun_touch = ("catch-up", "catch-up");
     plain trash_noun_event = ("event", "event");
     plain trash_noun_item = ("item", "item");
     plain trash_noun_list = ("list", "list");
+    plain trash_noun_filter = ("filter", "filter");
     plain trash_noun_note = ("note", "note");
     plain trash_noun_person = ("person", "person");
     plain trash_noun_place = ("place", "place");
     plain trash_noun_rule = ("rule", "rule");
     plain trash_noun_photo = ("photo", "photo");
+    plain trash_noun_video = ("video", "video");
     plain trash_noun_reading = ("reading", "reading");
     plain origin_line = ("From {label}", "From {label}");
     plain origin_spoken = ("Came from {label}", "Came from {label}");
     plain trash_noun_transaction = ("transaction", "transaction");
     plain trash_noun_workout = ("workout", "workout");
+    plain trash_noun_food = ("food", "food");
+    plain trash_noun_medicine = ("medicine", "medicine");
+    plain trash_noun_cycle_day = ("cycle day", "cycle day");
     plain trash_purge = ("Delete forever", "Delete forever");
     plain trash_purge_title = ("Delete this {noun} forever?", "Delete this {noun} forever?");
     plain trash_purge_named = ("Delete “{title}” forever?", "Delete “{title}” forever?");
@@ -328,6 +351,7 @@ catalog! {
     plain original_not_in_backup = ("Your backup device doesn’t have the original.", "Your backup device doesn’t have the original.");
     plain original_untrusted = ("The device that answered isn’t your backup device.", "The device that answered isn’t your backup device.");
     plain original_damaged = ("Couldn’t open the backup copy of the original.", "Couldn’t open the backup copy of the original.");
+    plain preview_unavailable = ("Couldn’t open this file. Try again.", "Couldn’t open this file. Try again.");
     plain original_unavailable = ("Couldn’t download the original. Try again.", "Couldn’t download the original. Try again.");
     counted export_saved_files = ("Export saved: {n} file", "Export saved: {n} files");
     counted export_missing = ("{n} original was left out", "{n} originals were left out");
@@ -377,6 +401,7 @@ catalog! {
     plain link_kind_note = ("Note", "Note");
     plain link_kind_person = ("Person", "Person");
     plain link_kind_account = ("Account", "Account");
+    plain link_kind_goal = ("Goal", "Goal");
     plain link_kind_place = ("Place", "Place");
     plain link_kind_event = ("Event", "Event");
     plain link_kind_photo = ("Photo", "Photo");
@@ -416,6 +441,7 @@ catalog! {
     plain share_in_failed_many = ("Couldn’t add {n} shared items.", "Couldn’t add {n} shared items.");
     plain copy_failed = ("Couldn’t copy.", "Couldn’t copy.");
     plain undo_label = ("Undo", "Undo");
+    plain redo_label = ("Redo", "Redo");
     plain typed_date_read = ("{when}, from “{typed}”", "{when}, from “{typed}”");
     plain versions_title = ("History", "History");
     plain empty_versions_body = ("Changes appear here.", "Changes appear here.");

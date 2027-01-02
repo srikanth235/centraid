@@ -8,10 +8,12 @@
 //! its lockup, so both read one set of words.
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::locker_fill::backup::Backup;
 use wire::backup_line::Tone;
 
 use super::claim::bytes;
 use super::reading::{Footing, Reading};
+pub use crate::kit::quantity::grouped;
 use crate::strings::{Locale, backup as words, backup_home as words_home, fill};
 
 const MINUTE_MS: i64 = 60_000;
@@ -113,6 +115,35 @@ pub fn needs_the_member(reading: &Reading, now_ms: i64, running: bool) -> bool {
         || backlog_old(reading, now_ms, running)
 }
 
+/// HOW LONG [`needs_the_member`] STAYS FALSE, for what must know it while Centraid is closed: until
+/// something new is learned, only time turns it.
+#[must_use]
+pub fn holds(status: &wire::BackupStatusResponse, now_ms: i64) -> Backup {
+    let reading = Reading::from_wire(status);
+    if reading.destinations.is_empty() {
+        return Backup::Off;
+    }
+    if needs_the_member(&reading, now_ms, false) {
+        return Backup::Stopped;
+    }
+    let seen = reading.destinations.iter().filter_map(|d| d.last_seen_ms);
+    let waiting = reading
+        .oldest_waiting_ms
+        .filter(|_| reading.unconfirmed() > 0);
+    let from_ms = reading.last_ack_ms.max(waiting);
+    let until_ms = [reading.last_ack_ms, seen.max(), waiting]
+        .into_iter()
+        .flatten()
+        .min();
+    match (from_ms, until_ms) {
+        (Some(from_ms), Some(until_ms)) => Backup::Works {
+            from_ms: from_ms - CLOCK_TOLERANCE_MS,
+            until_ms: until_ms + STALE_MS,
+        },
+        _ => Backup::Stopped,
+    }
+}
+
 /// THE PHONE IS SIMPLY WAITING ITS TURN: edits not yet sent, photos still being found, a device
 /// catching up.
 #[must_use]
@@ -150,12 +181,20 @@ pub fn photos(locale: Locale, reading: &Reading) -> Option<String> {
 }
 
 /// The same count for the Photos page while photos still come in from the camera roll. With nothing
-/// paired it is the ones already in, for nothing is backed up.
+/// paired, show the import count until the only items left have failed to read.
+/// A failure to read a previously imported original is a separate backup issue.
 #[must_use]
 pub fn photos_coming(locale: Locale, reading: &Reading) -> Option<String> {
     if reading.discovery_pending == 0 {
         None
     } else if reading.destinations.is_empty() {
+        if reading.discovery_pending == reading.discovery_unreadable {
+            let count = reading.discovery_unreadable;
+            return Some(fill(
+                &words::backup_unreadable_photos(locale, count),
+                &[("count", &grouped(count))],
+            ));
+        }
         let total = reading.photos_total;
         photo_count(
             locale,
@@ -235,15 +274,17 @@ pub fn line(
     }
     // A RESTORE IS BRINGING THE PHOTOS BACK (#1209, R3): the vault is open, and the line says how
     // far, previews first, then the originals. Counts only, never a time.
-    if let Some(sentence) = reading
-        .restoring
-        .as_ref()
-        .and_then(|r| restore_sentence(locale, r))
+    if let Some(progress) = &reading.restoring
+        && let Some(sentence) = restore_sentence(locale, progress)
     {
         return finish(wire::BackupLine {
             status: sentence.clone(),
             sentence,
-            tone: Tone::Quiet as i32,
+            tone: if progress.needs_space {
+                Tone::Attention
+            } else {
+                Tone::Quiet
+            } as i32,
             ..Default::default()
         });
     }
@@ -457,10 +498,13 @@ fn last_backup(locale: Locale, acked: Option<i64>, now_ms: i64) -> String {
     })
 }
 
-/// "Restoring previews. 312 of 1,240 back." while previews are missing, then "Restoring photos. 410
-/// of 1,282 back."; `None` when both are back.
+/// Report previews first, then every remaining original file. A vault can
+/// include documents and videos in addition to the photos shown in its grid.
 #[must_use]
 pub fn restore_sentence(locale: Locale, restoring: &wire::RestoreProgress) -> Option<String> {
+    if restoring.needs_space {
+        return Some(words::restore_needs_space(locale));
+    }
     let (template, back, total) = if restoring.previews_back < restoring.previews_total {
         (
             words::backup_restoring_previews(locale),
@@ -668,20 +712,6 @@ pub fn of_bytes(locale: Locale, part: u64, whole: u64) -> String {
             &[("part", &part), ("whole", &whole)],
         ),
     }
-}
-
-/// A number with thousands separated by commas.
-#[must_use]
-pub fn grouped(value: u64) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// One row per reason that holds items, in the order of [`REASONS`].

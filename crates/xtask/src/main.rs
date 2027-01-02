@@ -142,11 +142,11 @@ enum Command {
         #[arg(long, default_value_t = 604_000_000)]
         bytes: u64,
     },
-    /// Compare live `centraid_assist::manifest::{PROTOCOL_HASH, CATALOG_HASH}` against
+    /// Compare the active protocol and catalogue against
     /// `crates/assist/model.json` and print zero-shot vs trained/drifted status.
     AssistDrift {
         /// Fail with non-zero exit when a pinned adapter's `trained_catalog_hash` differs from
-        /// the live `CATALOG_HASH`.
+        /// the live catalogue hash.
         #[arg(long)]
         strict: bool,
     },
@@ -208,7 +208,7 @@ struct ModelPinArgs {
     /// Override `heldout_tag` (otherwise read from GGUF `centraid.heldout_tag`).
     #[arg(long, requires = "adapter_url")]
     heldout_tag: Option<String>,
-    /// Override `trained_catalog_hash` (otherwise read from GGUF or live `CATALOG_HASH`).
+    /// Override `trained_catalog_hash` (otherwise read from GGUF).
     #[arg(long, requires = "adapter_url")]
     trained_catalog_hash: Option<String>,
     /// Override `git_commit` (otherwise read from GGUF `centraid.git_commit`).

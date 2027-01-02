@@ -186,8 +186,14 @@ fn passes(library: usize, body: usize) -> Vec<Pass> {
 #[test]
 fn a_group_of_photos_costs_the_same_few_commits_on_a_small_and_a_large_library() {
     for body in [3217, 5 * 1024 * 1024 + 1] {
-        let small = passes(200, body);
-        assert_eq!(small, passes(2_000, body));
+        let mut small = passes(200, body);
+        let mut large = passes(2_000, body);
+        for first in [&mut small[0], &mut large[0]] {
+            assert!(first.ledger_opens <= 1, "{first:?}");
+            // 0 when a background thread left an open ledger in the pool first.
+            first.ledger_opens = 0;
+        }
+        assert_eq!(small, large);
         for pass in &small[1..] {
             assert!(pass.photos >= 3, "{pass:?}");
             assert_eq!(pass.ledger_opens, 0, "{pass:?}");
@@ -448,7 +454,7 @@ fn a_page_that_rereads_when_the_backup_moves_never_shows_an_older_standing() {
 
     phone
         .command(
-            "note.create",
+            "note.add",
             &json!({ "title": "Boat trip", "body": "", "format": "plain" }),
             "note-1",
         )

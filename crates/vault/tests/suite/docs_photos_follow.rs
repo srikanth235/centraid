@@ -22,10 +22,7 @@ fn id_of(value: &Value) -> String {
 }
 
 fn folder(w: &World, title: &str) -> String {
-    id_of(&w.ok(
-        "container.create",
-        json!({ "kind": "folder", "title": title }),
-    ))
+    id_of(&w.ok("container.add", json!({ "kind": "folder", "title": title })))
 }
 
 fn trashed(w: &World, id: &str) -> bool {
@@ -239,6 +236,41 @@ fn a_member_rename_is_kept_and_what_the_phone_said_stays_readable() {
 }
 
 #[test]
+fn a_followed_file_takes_new_bytes_but_keeps_its_local_name_after_a_partial_walk() {
+    let w = world("partial_rename");
+    let taxes = folder(&w, "Taxes");
+    let path = "/return.pdf";
+    files(&w, &taxes, true, vec![file(path, "Original.pdf", "first")]);
+    let id = entity_of(&w, path);
+    w.ok(
+        "entity.retitle",
+        json!({ "id": id, "title": "My return.pdf" }),
+    );
+    files(&w, &taxes, false, Vec::new());
+    assert!(!trashed(&w, &id));
+    for bytes in ["second", "third", "third"] {
+        files(&w, &taxes, true, vec![file(path, "Revised.pdf", bytes)]);
+        assert_eq!(entity_of(&w, path), id);
+        assert_eq!(
+            w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
+            "My return.pdf"
+        );
+        assert_eq!(
+            w.one::<String>("SELECT blob FROM document WHERE id = ?1", &[&id]),
+            hash(bytes)
+        );
+    }
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": id, "field": "title" }),
+    );
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
+        "Revised.pdf"
+    );
+}
+
+#[test]
 fn a_file_gone_from_the_phone_goes_to_the_trash_and_comes_back_with_it() {
     let w = world("dpf_gone");
     let taxes = folder(&w, "Taxes");
@@ -421,6 +453,33 @@ fn shot(local: &str, seed: &str, extra: Value) -> Value {
     }
     json!({ "external_id": local, "device_id": "phone-a", "size": seed.len(),
         "fixture_bytes": seed, "fields": fields })
+}
+
+#[test]
+fn creation_location_never_fills_missing_camera_roll_coordinates() {
+    let w = world("creation-place-follow");
+    let tally = roll(
+        &w,
+        Some("k|0"),
+        false,
+        vec![shot("L0", "outside", json!({"lat":null,"lon":null}))],
+    );
+    assert_eq!(tally["added"], json!(1));
+    let id = w.one::<String>(
+        "SELECT entity_id FROM source WHERE system='camera_roll'",
+        &[],
+    );
+    let point = centraid_vault::creation_place::CreationPlace {
+        lat_e2: 3800,
+        lon_e2: -900,
+    };
+    assert!(
+        !w.vault()
+            .set_creation_place(&id, Some(point))
+            .unwrap()
+            .value
+    );
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM creation_place", &[]), 0);
 }
 
 #[test]
@@ -1023,10 +1082,7 @@ fn camera_roll_merges_starred_hidden_and_albums_with_member_precedence() {
         "edge.remove",
         json!({ "from": summer, "rel": "contains", "to": id }),
     );
-    let best = id_of(&w.ok(
-        "container.create",
-        json!({ "kind": "album", "title": "Best" }),
-    ));
+    let best = id_of(&w.ok("container.add", json!({ "kind": "album", "title": "Best" })));
     w.ok(
         "edge.add",
         json!({ "from": best, "rel": "contains", "to": id }),
@@ -1201,7 +1257,7 @@ fn follow_files_syncs_file_created_at_folder_path_and_tags() {
     );
 
     // Member moves doc outside fills, untags Tax, and adds Urgent.
-    w.ok("entity.move", json!({ "id": doc_id, "parent": null }));
+    w.ok("entity.move", json!({ "id": doc_id, "parent_id": null }));
     w.ok("tag.remove", json!({ "id": doc_id, "label": "Tax" }));
     w.ok("tag.add", json!({ "id": doc_id, "label": "Urgent" }));
 

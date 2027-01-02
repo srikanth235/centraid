@@ -51,7 +51,7 @@ struct PasswordHistoryIn {
 
 #[derive(serde::Deserialize)]
 struct AddItemInput {
-    item_id: String,
+    id: String,
     #[serde(rename = "type")]
     item_type: String,
     title: String,
@@ -246,15 +246,15 @@ fn record_password_history(
 }
 
 fn new_item_refusal(ctx: &CommandCtx<'_, '_>, item: &AddItemInput) -> Result<Option<String>> {
-    if let Some(sentence) = refusal_of(ctx, &item.item_id, &item.item_type, &item.fields)? {
+    if let Some(sentence) = refusal_of(ctx, &item.id, &item.item_type, &item.fields)? {
         return Ok(Some(sentence));
     }
     password_history_refusal(ctx, &item.item_type, &item.password_history)
 }
 
 fn write_new_item(ctx: &CommandCtx<'_, '_>, item: &AddItemInput) -> Result<Vec<String>> {
-    ctx.insert_entity_as(&item.item_id, Kind::LockerItem, item.title.trim())?;
-    let id = crate::id::parse_id_bytes(&item.item_id)?;
+    ctx.insert_entity_as(&item.id, Kind::LockerItem, item.title.trim())?;
+    let id = crate::id::parse_id_bytes(&item.id)?;
     ctx.connection()
         .prepare_cached(
             "INSERT INTO locker_item (id, type, compromised, reprompt) VALUES (?1, ?2, ?3, ?4)",
@@ -265,15 +265,15 @@ fn write_new_item(ctx: &CommandCtx<'_, '_>, item: &AddItemInput) -> Result<Vec<S
             i64::from(item.compromised.unwrap_or(false)),
             i64::from(item.reprompt.unwrap_or(false))
         ])?;
-    let written = write_all(ctx, &item.item_id, &item.item_type, &item.fields)?;
-    arrival::record(ctx, &item.item_id, Kind::LockerItem)?;
+    let written = write_all(ctx, &item.id, &item.item_type, &item.fields)?;
+    arrival::record(ctx, &item.id, Kind::LockerItem)?;
     if item.starred {
         ctx.connection()
             .prepare_cached("UPDATE entity SET starred_at = ?2 WHERE id = ?1")?
             .execute(rusqlite::params![id.as_slice(), ctx.now_ms])?;
     }
     if !item.password_history.is_empty() {
-        record_password_history(ctx, &item.item_id, &item.item_type, &item.password_history)?;
+        record_password_history(ctx, &item.id, &item.item_type, &item.password_history)?;
     }
     Ok(written)
 }
@@ -281,7 +281,7 @@ fn write_new_item(ctx: &CommandCtx<'_, '_>, item: &AddItemInput) -> Result<Vec<S
 macro_rules! new_item_properties {
     () => {
         concat!(
-            r#""item_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            r#""id": { "type": "string", "minLength": 1, "maxLength": 64 },
             "type": { "type": "string", "enum": "#,
             crate::lookups::vocab_json!(locker_type),
             r#" },
@@ -313,7 +313,7 @@ pub(super) fn add_item() -> CommandDefinition {
     static PRE: &[CommandCondition] = &[
         CommandCondition {
             predicate: "item_id_is_fresh",
-            check: |ctx| item_id_refusal(ctx, "item_id"),
+            check: |ctx| item_id_refusal(ctx, "id"),
         },
         CommandCondition {
             predicate: "fields_and_history_are_well_formed_and_secrets_are_sealed",
@@ -325,7 +325,7 @@ pub(super) fn add_item() -> CommandDefinition {
         concat!(
             r#"{
           "type": "object",
-          "required": ["item_id", "type", "title"],
+          "required": ["id", "type", "title"],
           "additionalProperties": false,
           "properties": {
             "#,
@@ -344,8 +344,8 @@ pub(super) fn add_item() -> CommandDefinition {
             let input: AddItemInput = ctx.parse_input()?;
             let written = write_new_item(ctx, &input)?;
             Ok(serde_json::json!({
-                "created_ids": [input.item_id.clone()],
-                "item_id": input.item_id,
+                "created_ids": [input.id.clone()],
+                "id": input.id,
                 "fields": written
             }))
         },
@@ -366,10 +366,10 @@ pub(super) fn import() -> CommandDefinition {
             let input: ImportItemsInput = ctx.parse_input()?;
             let mut seen = std::collections::BTreeSet::new();
             for item in &input.items {
-                if !seen.insert(item.item_id.as_str()) {
+                if !seen.insert(item.id.as_str()) {
                     return Ok(Some("two items cannot have one id".to_owned()));
                 }
-                if let Some(sentence) = fresh_id_refusal(ctx, "items", &item.item_id)? {
+                if let Some(sentence) = fresh_id_refusal(ctx, "items", &item.id)? {
                     return Ok(Some(sentence));
                 }
             }
@@ -391,7 +391,7 @@ pub(super) fn import() -> CommandDefinition {
               "maxItems": 10000,
               "items": {
                 "type": "object",
-                "required": ["item_id", "type", "title"],
+                "required": ["id", "type", "title"],
                 "additionalProperties": false,
                 "properties": {
                   "#,
@@ -420,7 +420,7 @@ pub(super) fn import() -> CommandDefinition {
                     continue;
                 }
                 write_new_item(ctx, item)?;
-                created.push(item.item_id.as_str());
+                created.push(item.id.as_str());
             }
             Ok(serde_json::json!({ "created_ids": created, "left_out": left_out }))
         },
@@ -431,7 +431,7 @@ pub(super) fn import() -> CommandDefinition {
 
 #[derive(serde::Deserialize)]
 struct EditItemInput {
-    item_id: String,
+    id: String,
     #[serde(rename = "type")]
     item_type: Option<String>,
     title: Option<String>,
@@ -485,7 +485,7 @@ pub(super) fn edit_item() -> CommandDefinition {
         CommandCondition {
             predicate: "fields_are_well_formed_and_secrets_are_sealed",
             check: |ctx| {
-                let item_id = ctx.required_str("item_id")?;
+                let item_id = ctx.required_str("id")?;
                 let item_type = match ctx.optional_str("type") {
                     Some(stated) if ITEM_TYPES.contains(&stated) => stated.to_owned(),
                     Some(stated) => {
@@ -520,10 +520,10 @@ pub(super) fn edit_item() -> CommandDefinition {
             r#"{
           "type": "object",
           "description": "Changes what it is given and nothing else: the title, the compromised flag, the fields it lists (each as locker.set_field would) and the field ids it removes. One save is one version.",
-          "required": ["item_id"],
+          "required": ["id"],
           "additionalProperties": false,
           "properties": {
-            "item_id": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 },
             "expected_rev": { "type": "integer", "minimum": 0 },
             "type": { "type": "string", "enum": "#,
             crate::lookups::vocab_json!(locker_type),
@@ -544,16 +544,16 @@ pub(super) fn edit_item() -> CommandDefinition {
         NONE,
         |ctx| {
             let input: EditItemInput = ctx.parse_input()?;
-            let mut item_type = item_type_of(ctx, &input.item_id)?;
+            let mut item_type = item_type_of(ctx, &input.id)?;
             if let Some(stated) = input.item_type.as_deref().filter(|t| *t != item_type) {
-                retype(ctx, &input.item_id, stated)?;
+                retype(ctx, &input.id, stated)?;
                 stated.clone_into(&mut item_type);
             }
             let fields = fields_of(ctx, "fields")?;
             if let Some(title) = input.title.as_deref() {
-                entity::rename(ctx, &input.item_id, title.trim())?;
+                entity::rename(ctx, &input.id, title.trim())?;
             }
-            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.id)?;
             if let Some(compromised) = input.compromised {
                 ctx.connection().execute(
                     "UPDATE locker_item SET compromised = ?2 WHERE id = ?1",
@@ -573,12 +573,12 @@ pub(super) fn edit_item() -> CommandDefinition {
                     [id_bytes.as_slice(), item_id_bytes.as_slice()],
                 )?;
             }
-            let written = write_all(ctx, &input.item_id, &item_type, &fields)?;
-            ctx.touch(&input.item_id)?;
+            let written = write_all(ctx, &input.id, &item_type, &fields)?;
+            ctx.touch(&input.id)?;
             with_rev(
                 ctx,
-                &input.item_id,
-                serde_json::json!({ "item_id": input.item_id, "fields": written }),
+                &input.id,
+                serde_json::json!({ "id": input.id, "fields": written }),
             )
         },
     );
@@ -588,7 +588,7 @@ pub(super) fn edit_item() -> CommandDefinition {
 
 #[derive(serde::Deserialize)]
 struct DuplicateInput {
-    item_id: String,
+    id: String,
     new_item_id: String,
 }
 
@@ -602,7 +602,7 @@ pub(super) fn duplicate_item() -> CommandDefinition {
         CommandCondition {
             predicate: "fields_are_well_formed_and_secrets_are_sealed",
             check: |ctx| {
-                let item_type = item_type_of(ctx, ctx.required_str("item_id")?)?;
+                let item_type = item_type_of(ctx, ctx.required_str("id")?)?;
                 let fields = fields_of(ctx, "fields")?;
                 refusal_of(ctx, ctx.required_str("new_item_id")?, &item_type, &fields)
             },
@@ -614,10 +614,10 @@ pub(super) fn duplicate_item() -> CommandDefinition {
             r#"{
           "type": "object",
           "description": "A copy takes the source's plain fields, its tags and its type. Each secret (a sealed field, a one-time-code seed, a file) is sent by the core RE-SEALED against the copy's own field ids, in `fields`: a ciphertext is bound to its row and cannot be copied. The alias is not copied (one item holds it).",
-          "required": ["item_id", "new_item_id"],
+          "required": ["id", "new_item_id"],
           "additionalProperties": false,
           "properties": {
-            "item_id": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 },
             "new_item_id": { "type": "string", "minLength": 1, "maxLength": 64 },
             "fields": { "type": "array", "maxItems": 200, "items": "#,
             field_schema!(),
@@ -630,7 +630,7 @@ pub(super) fn duplicate_item() -> CommandDefinition {
         NONE,
         |ctx| {
             let input: DuplicateInput = ctx.parse_input()?;
-            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.id)?;
             let new_item_id_bytes = crate::id::parse_id_bytes(&input.new_item_id)?;
             let (source_title, source_type, compromised, reprompt): (String, String, i64, i64) =
                 ctx.connection().query_row(
@@ -708,7 +708,7 @@ pub(super) fn duplicate_item() -> CommandDefinition {
                 ],
             )?;
             Ok(serde_json::json!({
-                "item_id": input.new_item_id.clone(),
+                "id": input.new_item_id.clone(),
                 "created_ids": [input.new_item_id.clone()],
                 "title": title,
                 "fields": copied,
@@ -764,8 +764,8 @@ pub(super) fn counts() -> CommandDefinition {
 /// passcode (`device_passcode`, which the shell states from the platform: a phone with nothing
 /// protecting it would hand the export to whoever holds it). The command answers the plain values
 /// and each secret as the ciphertext it is, with its key generation and the field id it is bound
-/// to; the core, which holds `K`, opens them into the file. The file's own bytes (a sealed file)
-/// are named by hash and read from the store sealed, then opened by the core the same way.
+/// to; the core, which holds `K`, opens them into the file. A sealed file's bytes are named by hash.
+/// A passkey is listed without its private key, which no export carries (#1214).
 /// An export stamps no item: a file is not a use of any one of them.
 pub(super) fn export() -> CommandDefinition {
     static PRE: &[CommandCondition] = &[CommandCondition {
@@ -823,11 +823,11 @@ pub(super) fn export() -> CommandDefinition {
             )?;
             let mut passkeys = ctx.connection().prepare(
                 "SELECT id, rp_id, rp_name, user_handle, user_name, display_name, credential_id,
-                        algorithm, sign_count, private_key, key_id
+                        algorithm
                    FROM locker_item_passkey WHERE item_id = ?1 ORDER BY id",
             )?;
             struct ExportItemRow {
-                item_id: String,
+                id: String,
                 item_type: String,
                 title: String,
                 compromised: String,
@@ -846,7 +846,7 @@ pub(super) fn export() -> CommandDefinition {
                             .map(crate::clock::format_iso_ms))
                     };
                     Ok(ExportItemRow {
-                        item_id: crate::id::get_id(row, 0)?,
+                        id: crate::id::get_id(row, 0)?,
                         item_type: row.get(1)?,
                         title: row.get(2)?,
                         compromised: row.get::<_, i64>(3)?.to_string(),
@@ -861,7 +861,7 @@ pub(super) fn export() -> CommandDefinition {
                 .collect::<rusqlite::Result<_>>()?;
             let mut items = Vec::with_capacity(rows.len());
             for row_item in rows {
-                let item_id = row_item.item_id;
+                let item_id = row_item.id;
                 let item_id_bytes = crate::id::parse_id_bytes(&item_id)?;
                 let field_rows: Vec<serde_json::Value> = fields
                     .query_map([item_id_bytes.as_slice()], |row| {
@@ -902,14 +902,11 @@ pub(super) fn export() -> CommandDefinition {
                             "display_name": row.get::<_, Option<String>>(5)?,
                             "credential_id": row.get::<_, Option<String>>(6)?,
                             "algorithm": row.get::<_, Option<String>>(7)?,
-                            "sign_count": row.get::<_, i64>(8)?,
-                            "private_key": row.get::<_, Option<String>>(9)?,
-                            "key_id": row.get::<_, Option<String>>(10)?,
                         }))
                     })?
                     .collect::<rusqlite::Result<_>>()?;
                 items.push(serde_json::json!({
-                    "item_id": item_id,
+                    "id": item_id,
                     "type": row_item.item_type,
                     "title": row_item.title,
                     "compromised": row_item.compromised,

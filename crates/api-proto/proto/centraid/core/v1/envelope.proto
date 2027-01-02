@@ -21,6 +21,7 @@ import "centraid/core/v1/change.proto";
 import "centraid/core/v1/content.proto";
 import "centraid/core/v1/error.proto";
 import "centraid/core/v1/handshake.proto";
+import "centraid/core/v1/locker_fill.proto";
 import "centraid/core/v1/notify_screens.proto";
 import "centraid/core/v1/originals.proto";
 import "centraid/core/v1/phone.proto";
@@ -148,6 +149,8 @@ message Request {
     RollRefsRequest roll_refs = 56;
     // WHAT A RESTORE STILL OWES THESE PHOTOS: Photos' header and its down arrows. See `phone.proto`.
     RestoreStateRequest restore_state = 57;
+    DocumentTextRequest document_text = 58;
+    LockerFillRequest locker_fill = 59;
   }
 }
 
@@ -199,6 +202,8 @@ message Response {
     LibraryRefsResponse library_refs = 55;
     RollRefsResponse roll_refs = 56;
     RestoreStateResponse restore_state = 57;
+    DocumentTextResponse document_text = 58;
+    LockerFillResponse locker_fill = 59;
   }
 }
 

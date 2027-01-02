@@ -343,7 +343,10 @@ impl RoomScreen for TagInApp {
             let scope = super::photos::gallery::Scope::Tag(self.id.clone());
             let next = ("section/items/more", "section/items");
             return match super::photos::photos_in(b, &scope, self.loaded, next) {
-                Ok(grid) => page.ready(vec![grid]).build(),
+                Ok(photos) => page
+                    .subtitle(&format!("{title} · {}", photos.count))
+                    .ready(photos.content)
+                    .build(),
                 Err(refused) => page
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build(),
@@ -396,22 +399,22 @@ mod tests {
         );
         let wear = |round: usize| {
             let ids = [
-                ("note.create", json!({ "title": format!("Note {round}"), "body": "x" })),
+                ("note.add", json!({ "title": format!("Note {round}"), "body": "x" })),
                 ("task.add", json!({ "title": format!("Task {round}") })),
                 ("person.add", json!({ "title": format!("Person {round}") })),
                 (
-                    "event.propose",
+                    "event.add",
                     json!({ "title": format!("Event {round}"), "starts": "2026-11-26T10:00",
                             "ends": "2026-11-26T10:30", "timing": "floating" }),
                 ),
                 (
                     "txn.add",
                     json!({ "account_id": account, "posted_on": "2026-11-24",
-                            "amount_minor": -100 - i64::try_from(round).unwrap(), "title": format!("Shop {round}") }),
+                            "amount": centraid_vault::commands::money::magnitude(-100 - i64::try_from(round).unwrap(), "USD"), "flow": centraid_vault::commands::money::flow(-100 - i64::try_from(round).unwrap()), "title": format!("Shop {round}") }),
                 ),
                 (
-                    "workout.log",
-                    json!({ "type": "run", "title": format!("Run {round}"),
+                    "workout.add",
+                    json!({ "kind": "run", "title": format!("Run {round}"),
                             "starts": format!("2026-11-24T10:{round:02}:00.000Z") }),
                 ),
             ]

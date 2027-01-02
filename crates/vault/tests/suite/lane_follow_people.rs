@@ -73,6 +73,31 @@ fn trashed(w: &World, id: &str) -> bool {
 }
 
 #[test]
+fn a_contact_field_resumes_sync_after_the_phone_matches_a_local_edit() {
+    let w = World::new("stated-convergence");
+    let sync = |org: &str| {
+        pass(
+            &w,
+            "phone-1",
+            true,
+            vec![json!({
+                "external_id": "c1", "fields": {"title":"Ada", "org":org}
+            })],
+        );
+    };
+    sync("A");
+    let id = id_of(&w, "Ada");
+    let org = || w.one::<String>("SELECT org FROM person WHERE id = ?1", &[&id]);
+    w.ok("person.edit", json!({"id":id, "org":"B"}));
+    sync("C");
+    assert_eq!(org(), "B");
+    sync("B");
+    assert_eq!(org(), "B");
+    sync("D");
+    assert_eq!(org(), "D");
+}
+
+#[test]
 fn an_untouched_point_takes_the_sources_new_label_and_its_removal() {
     let w = World::new("lfp_label");
     grace(
@@ -248,6 +273,29 @@ fn a_record_that_returns_restores_the_person_its_absence_trashed_and_the_members
     w.ok("entity.trash", json!({ "id": ben }));
     people(&w, "phone-1", true, &[("a", "Ann"), ("b", "Ben")]);
     assert!(trashed(&w, &ben));
+}
+
+#[test]
+fn a_new_install_cannot_recreate_a_trashed_contact_or_hide_a_different_one_with_its_key() {
+    let w = World::new("replace-trashed-contact");
+    let sync = |device: &str, email: &str| {
+        pass(
+            &w,
+            device,
+            true,
+            vec![
+                json!({"external_id":"stable","fields":{"title":"Traveler","points":[point("email",email,None)]}}),
+            ],
+        )
+    };
+    assert_eq!(sync("one", "first@example.test")["added"], 1);
+    let id = id_of(&w, "Traveler");
+    assert_eq!(sync("two", "first@example.test")["matched"], 1);
+    w.ok("entity.trash", json!({"id":id}));
+    assert_eq!(sync("one", "first@example.test")["unchanged"], 1);
+    assert!(trashed(&w, &id));
+    assert_eq!(sync("three", "different@example.test")["added"], 1);
+    assert!(trashed(&w, &id));
 }
 
 #[test]

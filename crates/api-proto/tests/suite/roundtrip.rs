@@ -32,6 +32,78 @@ fn roundtrip<M: Message + Default + PartialEq + std::fmt::Debug>(message: &M) {
     assert_eq!(&decoded, message);
 }
 
+#[test]
+fn an_empty_editable_value_and_a_refused_draft_stay_distinct_from_links() {
+    let title = core::RoomInlineText {
+        field: Some(core::RoomField {
+            selector_id: "field/inline/title/4".into(),
+            label: "Title".into(),
+            input: Some(core::room_field::Input::Text(core::RoomText {
+                value: "Lunch".into(),
+                accepted_seq: 1,
+                ..Default::default()
+            })),
+            ..Default::default()
+        }),
+        finish_selector_id: "inline/finish/title/4".into(),
+        ..Default::default()
+    };
+    let mut words = core::RoomInlineText {
+        field: Some(core::RoomField {
+            selector_id: "field/inline/notes/4".into(),
+            hint: "Add notes".into(),
+            input: Some(core::room_field::Input::Text(core::RoomText::default())),
+            ..Default::default()
+        }),
+        finish_selector_id: "inline/finish/notes/4".into(),
+        autosave_selector_id: "inline/autosave/notes/4".into(),
+        autosave: Some(core::RoomAutosave::default()),
+    };
+    roundtrip(&core::RoomFact {
+        label: "Add notes".into(),
+        edit: Some(words.clone()),
+        ..Default::default()
+    });
+    words.autosave = Some(core::RoomAutosave {
+        phase: core::RoomAutosavePhase::Refused.into(),
+        refused: true,
+        reload_label: "Try again".into(),
+        reload_selector_id: "inline/retry/notes/4".into(),
+        ..Default::default()
+    });
+    words.field.as_mut().unwrap().input = Some(core::room_field::Input::Text(core::RoomText {
+        value: "Meet at 1".into(),
+        ..Default::default()
+    }));
+    roundtrip(&core::RoomHero {
+        title_edit: Some(Box::new(title)),
+        body_edit: Some(Box::new(words)),
+        ..Default::default()
+    });
+}
+
+#[test]
+fn a_fact_without_a_picker_differs_from_an_empty_date_and_an_explicit_clear() {
+    let plain = core::RoomFact {
+        label: "Due".into(),
+        value: "None".into(),
+        open_selector_id: "fact/due/5".into(),
+        ..Default::default()
+    };
+    roundtrip(&plain);
+    let picker = core::RoomFact {
+        moment: Some(core::RoomMoment::default()),
+        ..plain.clone()
+    };
+    roundtrip(&picker);
+    assert_ne!(plain.encode_to_vec(), picker.encode_to_vec());
+    roundtrip(&core::RoomChange {
+        selector_id: picker.open_selector_id,
+        seq: 1,
+        value: Some(core::room_change::Value::Moment(String::new())),
+    });
+}
+
 /// An i64 beyond ±2^53−1 needs no escape. v0 had to send it as
 /// `{i: "<decimal>"}` because JSON numbers are doubles, and census seam 2 is
 /// the warning that a Rust port must not emit that escape for every integer.
@@ -85,7 +157,7 @@ fn every_envelope_body_round_trips() {
         }),
         envelope::Body::Event(core::Event {
             kind: Some(core::event::Kind::Change(core::ChangeEvent {
-                table: "core_transaction".to_owned(),
+                table: "txn".to_owned(),
                 pk_set: vec![RecordKey {
                     values: vec![text("exp_1")],
                 }],

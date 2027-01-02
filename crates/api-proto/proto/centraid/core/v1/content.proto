@@ -26,6 +26,33 @@ syntax = "proto3";
 
 package centraid.core.v1;
 
+// The shell reads one bounded page of local Documents, then returns each
+// result separately. A result cannot follow a vault switch or file change.
+message DocumentTextRequest {
+  string owner_vault_id = 1;
+  int64 before_row = 2;
+  DocumentTextResult result = 3;
+}
+
+message DocumentTextResult {
+  string content_id = 1;
+  // Form feed separates pages, including empty ones.
+  string text = 2;
+}
+
+message DocumentTextFile {
+  string content_id = 1;
+  string path = 2;
+  bool pdf = 3;
+}
+
+message DocumentTextResponse {
+  string owner_vault_id = 1;
+  repeated DocumentTextFile files = 2;
+  // Zero ends the pass, including a pass in an empty vault.
+  int64 next_before_row = 3;
+}
+
 // WHICH BYTES, AND WHO IS READING THEM.
 //
 // The owner is not decoration: the media type of a content item belongs to the

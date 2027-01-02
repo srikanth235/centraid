@@ -690,7 +690,7 @@ fn a_file_opens_on_the_account_that_holds_it_and_says_so_in_any_other() {
     command(
         &handle,
         "txn.add",
-        json!({ "account_id": other, "posted_on": "2026-11-01", "amount_minor": -100, "title": "Tea" }),
+        json!({ "account_id": other, "posted_on": "2026-11-01", "amount": "1.00", "flow": "out", "title": "Tea" }),
         "tea",
     );
     let again = csv_preview(&handle, &file);
@@ -704,4 +704,38 @@ fn a_file_opens_on_the_account_that_holds_it_and_says_so_in_any_other() {
     let moved = choose(&handle, &again, "Into", &other, 1);
     let text = rendered(&moved);
     assert!(text.contains("This file is already in Travel."), "{text}");
+}
+
+#[test]
+fn a_statement_with_unreadable_rows_reports_them_on_import_and_retry() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-partial");
+    let account_id = account(&handle, None);
+    let statement = csv(
+        "004",
+        "2026-10-09,Unpriced,,005\n2026-10-10,Zero,0.00,006\n",
+    );
+    let preview = csv_preview(&handle, &statement);
+    assert!(rendered(&preview).contains("2 can’t be read"));
+    let added = import(&handle, &preview);
+    assert!(
+        added.contains("1 row added") && added.contains("2 can’t be read"),
+        "{added}"
+    );
+    let rows = || {
+        read(
+            &handle,
+            &money_reads::TXN_BY_ACCOUNT,
+            &Args::new().text("account", &account_id),
+        )
+    };
+    let first = rows();
+    assert_eq!(first.len(), 1);
+    let retry = import(&handle, &csv_preview(&handle, &statement));
+    assert!(
+        retry.contains("already in Travel") && retry.contains("2 can’t be read"),
+        "{retry}"
+    );
+    assert!(!retry.contains("Everything in"));
+    assert_eq!(rows(), first);
 }

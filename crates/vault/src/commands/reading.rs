@@ -1,4 +1,4 @@
-//! `reading.*`: one measurement taken at a moment (F1): weight, blood pressure (with its second
+//! One measurement taken at a moment (F1): weight, blood pressure (with its second
 //! figure), glucose, temperature. A reading is an ENTITY kind, so it has the trash, a restore,
 //! Delete forever and earlier versions like a workout (the shared verbs: `entity.trash`,
 //! `entity.restore`, `entity.purge`, `history.*`), and a followed one follows its phone store
@@ -29,7 +29,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::commands::entity::{STALE_GUARD, lookup_live, with_rev};
 use crate::commands::follow::{Gone, Match, OriginRow, SystemMap, canonical_instants};
-use crate::commands::measurement::Units;
+use crate::commands::measurement::{Units, metric_row, subject};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
@@ -102,6 +102,11 @@ fn shape(
         .and_then(Json::as_str)
         .ok_or("a reading states its metric")?
         .to_owned();
+    if metric == super::water::MANUAL {
+        return Err(
+            "Report daily water totals from the phone instead of individual drinks.".to_owned(),
+        );
+    }
     if !fields.get("value").is_some_and(Json::is_number) {
         return Err("Enter a value.".to_owned());
     }
@@ -164,30 +169,6 @@ fn shape(
 // the metrics the file knows
 // ---------------------------------------------------------------------------------------------
 
-struct MetricRow {
-    cadence: String,
-    has_value2: bool,
-    min: Option<f64>,
-    max: Option<f64>,
-}
-
-fn metric_row(connection: &rusqlite::Connection, code: &str) -> Result<Option<MetricRow>> {
-    Ok(connection
-        .query_row(
-            "SELECT cadence, has_value2, min_value, max_value FROM health_metric WHERE code = ?1",
-            [code],
-            |row| {
-                Ok(MetricRow {
-                    cadence: row.get(0)?,
-                    has_value2: row.get(1)?,
-                    min: row.get(2)?,
-                    max: row.get(3)?,
-                })
-            },
-        )
-        .optional()?)
-}
-
 /// A sentence when `code` is not a metric a reading may be of, or its second figure is wrong.
 pub(super) fn metric_refusal(
     connection: &rusqlite::Connection,
@@ -198,36 +179,20 @@ pub(super) fn metric_refusal(
     let Some(row) = metric_row(connection, code)? else {
         return Ok(Some(format!("`{code}` is not a figure Health keeps.")));
     };
-    if row.cadence != "reading" {
+    if !row.timed {
         return Ok(Some(format!(
             "`{code}` is a daily total, not a reading; set the day's figure instead."
         )));
     }
-    if value
-        .is_some_and(|v| row.min.is_some_and(|min| v < min) || row.max.is_some_and(|max| v > max))
-    {
-        return Ok(Some(
-            "That number looks too high or too low. Check it and try again.".to_string(),
-        ));
-    }
-    Ok((value2 != row.has_value2).then(|| {
-        if row.has_value2 {
-            "Enter both numbers.".to_string()
-        } else {
-            format!("A `{code}` reading has one figure.")
-        }
-    }))
+    Ok(row.refusal(code, value, value2))
 }
 
-fn instant(
-    connection: &rusqlite::Connection,
-    text: &str,
-) -> Result<std::result::Result<String, String>> {
-    let found: Option<String> =
-        connection.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1)", [text], |row| {
-            row.get(0)
-        })?;
-    Ok(found.ok_or_else(|| format!("`{text}` is not a day or an instant.")))
+fn instant(text: &str) -> Option<i64> {
+    use crate::time::temporal::{Kind, classify};
+    if classify(text) != Some(Kind::Instant) {
+        return None;
+    }
+    crate::time::recurrence::parse_instant_ms(text)
 }
 
 fn context_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
@@ -239,30 +204,12 @@ fn context_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
 // a reading a member adds by hand
 // ---------------------------------------------------------------------------------------------
 
-fn subject(ctx: &CommandCtx<'_, '_>) -> Result<String> {
-    Ok(match ctx.optional_str("person_id") {
-        Some(person) => person.to_owned(),
-        None => ctx
-            .connection()
-            .query_row("SELECT self_id FROM vault", [], |row| {
-                crate::id::get_id(row, 0)
-            })?,
-    })
-}
-
-fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+pub(super) fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
-    let second = ctx
-        .input
-        .get("value2")
-        .is_some_and(|value| !value.is_null());
-    if let Some(sentence) = metric_refusal(
-        connection,
-        ctx.required_str("metric")?,
-        ctx.input.get("value").and_then(Json::as_f64),
-        second,
-    )? {
-        return Ok(Some(sentence));
+    if ctx.required_str("metric")? == super::water::MANUAL
+        && let Some(reason) = super::water::invalid(ctx, true)?
+    {
+        return Ok(Some(reason));
     }
     match lookup_live(connection, &subject(ctx)?)? {
         Err(sentence) => return Ok(Some(sentence)),
@@ -275,8 +222,8 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
         Ok(_) => {}
     }
-    if let Err(sentence) = instant(connection, ctx.required_str("at")?)? {
-        return Ok(Some(sentence));
+    if instant(ctx.required_str("at")?).is_none() {
+        return Ok(Some("Enter a date and time with a time zone.".to_owned()));
     }
     if let Some(day) = ctx.optional_str("sleep_on") {
         let valid: bool = connection.query_row("SELECT date(?1) IS ?1", [day], |r| r.get(0))?;
@@ -300,17 +247,13 @@ struct AddReadingInput {
     context: Option<String>,
 }
 
-fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+pub(super) fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: AddReadingInput = ctx.parse_input()?;
     let person = match input.person_id {
         Some(person) => person,
         None => subject(ctx)?,
     };
-    let at = instant(ctx.connection(), &input.at)?.map_err(|detail| VaultError::InvalidInput {
-        name: "at".to_owned(),
-        detail,
-    })?;
-    let at_ms = crate::clock::parse_iso_ms(&at).ok_or_else(|| VaultError::InvalidInput {
+    let at_ms = instant(&input.at).ok_or_else(|| VaultError::InvalidInput {
         name: "at".to_owned(),
         detail: "not an ISO-8601 UTC instant".to_owned(),
     })?;
@@ -346,7 +289,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         ],
     )?;
     crate::commands::mention::stage_item_pins(ctx, &id, Kind::Reading)?;
-    Ok(serde_json::json!({ "id": id, "reading_id": id }))
+    Ok(serde_json::json!({ "id": id }))
 }
 
 fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -368,6 +311,11 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         [crate::id::parse_id_bytes(id)?],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    if metric == super::water::MANUAL
+        && let Some(reason) = super::water::invalid(ctx, false)?
+    {
+        return Ok(Some(reason));
+    }
     let second = match ctx.input.get("value2") {
         Some(value) => !value.is_null(),
         None => second,
@@ -380,10 +328,11 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     )? {
         return Ok(Some(sentence));
     }
-    if let Some(at) = ctx.optional_str("at")
-        && let Err(sentence) = instant(connection, at)?
+    if ctx
+        .optional_str("at")
+        .is_some_and(|at| instant(at).is_none())
     {
-        return Ok(Some(sentence));
+        return Ok(Some("Enter a date and time with a time zone.".to_owned()));
     }
     if let Some(day) = ctx.optional_str("sleep_on") {
         let valid: bool = connection.query_row("SELECT date(?1) IS ?1", [day], |r| r.get(0))?;
@@ -413,15 +362,10 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditReadingInput = ctx.parse_input()?;
     let mut sets: Vec<(&str, Sql)> = Vec::new();
     if let Some(at) = input.at.as_deref() {
-        let held = instant(ctx.connection(), at)?.map_err(|detail| VaultError::InvalidInput {
+        let held_ms = instant(at).ok_or_else(|| VaultError::InvalidInput {
             name: "at".to_owned(),
-            detail,
+            detail: "not an ISO-8601 UTC instant".to_owned(),
         })?;
-        let held_ms =
-            crate::clock::parse_iso_ms(&held).ok_or_else(|| VaultError::InvalidInput {
-                name: "at".to_owned(),
-                detail: "not an ISO-8601 UTC instant".to_owned(),
-            })?;
         sets.push(("at", Sql::Integer(held_ms)));
     }
     if let Some(offset_min) = input.offset_min {
@@ -467,11 +411,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     }
     ctx.touch(&input.id)?;
     crate::commands::mention::stage_item_pins(ctx, &input.id, Kind::Reading)?;
-    with_rev(
-        ctx,
-        &input.id,
-        serde_json::json!({ "id": input.id, "reading_id": input.id }),
-    )
+    with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -602,10 +542,6 @@ pub fn latest(
 
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
-    const ADD: &[CommandCondition] = &[CommandCondition {
-        predicate: "a_reading_is_of_a_reading_metric_with_the_figures_it_has",
-        check: pre_add,
-    }];
     const EDIT: &[CommandCondition] = &[
         STALE_GUARD[0],
         STALE_GUARD[1],
@@ -614,40 +550,11 @@ pub fn definitions() -> Vec<CommandDefinition> {
             check: pre_edit,
         },
     ];
-    vec![
-        CommandDefinition::plain(
-            "reading.add",
-            "reading",
-            concat!(
-                r#"{
-              "type": "object",
-              "required": ["metric", "at", "value"],
-              "additionalProperties": false,
-              "properties": {
-                "id": { "type": "string", "minLength": 1 },
-                "person_id": { "type": "string", "minLength": 1 },
-                "metric": { "type": "string", "minLength": 1 },
-                "at": { "type": "string", "minLength": 1 },
-                "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
-                "sleep_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-                "value": { "type": "number" },
-                "value2": { "type": ["number", "null"] },
-                "context": { "type": "string", "minLength": 1 },
-                "#,
-                crate::commands::mention::pins_property!(),
-                r#"
-              }
-            }"#
-            ),
-            Idempotency::Once,
-            ADD,
-            add,
-        ),
-        CommandDefinition::plain(
-            "reading.edit",
-            "reading",
-            concat!(
-                r#"{
+    vec![CommandDefinition::plain(
+        "measurement.edit",
+        "measurement",
+        concat!(
+            r#"{
               "type": "object",
               "required": ["id"],
               "additionalProperties": false,
@@ -661,14 +568,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "context": { "type": ["string", "null"] },
                 "expected_rev": { "type": "integer", "minimum": 0 },
                 "#,
-                crate::commands::mention::pins_property!(),
-                r#"
+            crate::commands::mention::pins_property!(),
+            r#"
               }
             }"#
-            ),
-            Idempotency::Idempotent,
-            EDIT,
-            edit,
         ),
-    ]
+        Idempotency::Idempotent,
+        EDIT,
+        edit,
+    )]
 }

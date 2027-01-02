@@ -22,7 +22,7 @@ fn seeded() -> (tempfile::TempDir, centraid_core::Handle) {
         &handle,
         "locker.add_item",
         json!({
-            "item_id": ITEM,
+            "id": ITEM,
             "type": "login",
             "title": "GitHub",
             "fields": [
@@ -41,7 +41,7 @@ fn seeded() -> (tempfile::TempDir, centraid_core::Handle) {
         &handle,
         "locker.set_field",
         json!({
-            "item_id": ITEM,
+            "id": ITEM,
             "field_id": field_id_of(ITEM, "password"),
             "field_key": "password",
             "label": "Password",

@@ -71,7 +71,7 @@ fn place_albums_and_tags_are_one_card_with_the_place_links_inside() {
     let photo = photo_with(&handle, Some(&place));
     let album = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Walks" }),
         "album",
     )["id"]
@@ -133,7 +133,7 @@ fn the_card_is_not_read_while_the_details_are_closed() {
     assert!(!text.contains("Add a tag"), "{text}");
 }
 
-fn attach(
+pub(super) fn attach(
     handle: &Handle,
     shown: &wire::RoomShown,
     pick: &str,
@@ -161,6 +161,36 @@ fn attach(
             )),
         }),
     )
+}
+
+#[test]
+fn importing_a_saved_photo_reports_its_location_even_when_it_is_in_trash() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "duplicate-photo");
+    let photo = photo_with(&handle, None);
+    let repeat = || {
+        let library = super::promise_support::open(&handle, "photos");
+        let result = attach(
+            &handle,
+            &library,
+            "add/picture",
+            "Amber.png",
+            "image/png",
+            TINY_PNG,
+        );
+        result
+            .shown
+            .iter()
+            .filter_map(|shown| Some(shown.room.as_ref()?.status_line.as_ref()?.sentence.as_str()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(repeat(), "This photo is already in Photos.");
+    command(&handle, "entity.trash", json!({"id":photo}), "trash");
+    assert_eq!(
+        repeat(),
+        "This photo is in Trash. Restore it from Trash to keep it."
+    );
 }
 
 #[test]

@@ -16,6 +16,63 @@ use crate::strings::{Locale::En as EN, fill, naming as words, shared};
 const MAX_NAME_CHARS: usize = 200;
 const NAME: &str = "name";
 
+pub(super) struct ContainerEdit {
+    title: String,
+    color: String,
+    icon: String,
+    revision: i64,
+}
+
+impl ContainerEdit {
+    pub(super) fn new(title: String, color: &str, icon: &str, revision: i64) -> Self {
+        Self {
+            title,
+            color: color.to_owned(),
+            icon: icon.to_owned(),
+            revision,
+        }
+    }
+
+    pub(super) fn changed(&self, title: &str, color: &str, icon: &str) -> bool {
+        self.title != title || self.color != color || self.icon != icon
+    }
+
+    fn fields(
+        saved: Option<&Self>,
+        title: &str,
+        color: &str,
+        mark: &str,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut map = serde_json::Map::new();
+        if saved.is_none_or(|old| old.title != title) {
+            map.insert("title".into(), json!(title));
+        }
+        if saved.is_none_or(|old| old.color != color) {
+            map.insert("color".into(), json!(color));
+        }
+        if saved.is_none_or(|old| old.icon != mark) {
+            map.insert("icon".into(), json!((!mark.is_empty()).then_some(mark)));
+        }
+        map
+    }
+
+    pub(super) fn add(kind: &str, title: &str, color: &str, mark: &str) -> Act {
+        let mut map = Self::fields(None, title, color, mark);
+        map.insert("kind".into(), json!(kind));
+        Act::new("container.add", map.into())
+    }
+
+    pub(super) fn edit(&self, id: &str, title: &str, color: &str, mark: &str) -> Option<Act> {
+        let mut map = Self::fields(Some(self), title, color, mark);
+        if map.is_empty() {
+            return None;
+        }
+        map.insert("id".into(), json!(id));
+        map.insert("expected_rev".into(), json!(self.revision));
+        Some(Act::new("container.edit", map.into()))
+    }
+}
+
 /// The live item of `kind` called `typed` where `own` sits (or at the top, for a new one).
 pub fn taken(
     b: &mut Build<'_>,

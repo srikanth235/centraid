@@ -38,7 +38,7 @@ fn back_from_an_event_opened_alone_leaves_for_calendar() {
     let handle = phone(dir.path(), "back-alone-event");
     let event = command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({
             "title": "Design review",
             "starts": "2026-11-26T10:00",

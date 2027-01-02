@@ -119,6 +119,20 @@ CREATE TABLE vault (
   FOREIGN KEY (self_id, self_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
+-- A15: the queue of what the index file owes, written in the SAME commit as the change. WAL gives no
+-- atomic transaction across two files, so there is no boolean "stale" stamp; this is the catch-up
+-- (the idle pass drains it and a rebuild empties it).
+--   n      the owed entity's `entity.n`. No foreign key on purpose: a purged entity's rows must still be
+--          removed from the index, and A18 means the number is never given to another item.
+--   after  NULL: re-index (or remove) the entity itself. Not NULL: a label whose title is part of its
+--          members' text; its members are owed in id order after this id (a label of thousands would
+--          hold the vault for seconds, so a commit writes the first piece and leaves the rest here, #1146).
+-- Keep the queue beside the write counter and entity sequence so one backup range covers all three.
+CREATE TABLE search_owed (
+  n     INTEGER PRIMARY KEY,
+  after BLOB CHECK (after IS NULL OR length(after) = 16)
+) STRICT;
+
 CREATE TABLE entity (
   -- A18: AUTOINCREMENT, so a row number is never reused. Both search indexes (a separate file, A15)
   -- and the spatial index use it as their row id; a reused number would show a purged item's words
@@ -162,6 +176,7 @@ CREATE INDEX entity_by_title_nocase ON entity(kind, title COLLATE NOCASE, create
 CREATE INDEX entity_by_created ON entity(kind, created_at, id);
 CREATE INDEX entity_purge      ON entity(purge_at) WHERE purge_at IS NOT NULL;
 CREATE INDEX entity_trashed    ON entity(deleted_at, n) WHERE deleted_at IS NOT NULL;
+CREATE INDEX entity_trashed_title ON entity(title COLLATE NOCASE, deleted_at DESC, n) WHERE deleted_at IS NOT NULL;
 CREATE INDEX entity_by_home    ON entity(parent_id, kind, updated_at, id) WHERE parent_id IS NOT NULL;
 CREATE INDEX entity_root_docs ON entity(kind, updated_at, id)
   WHERE kind = 'document' AND deleted_at IS NULL AND parent_id IS NULL;
@@ -576,19 +591,6 @@ CREATE TABLE action_key (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX action_key_by_at ON action_key(at);
 
--- A15: the queue of what the index file owes, written in the SAME commit as the change. WAL gives no
--- atomic transaction across two files, so there is no boolean "stale" stamp; this is the catch-up
--- (the idle pass drains it and a rebuild empties it).
---   n      the owed entity's `entity.n`. No foreign key on purpose: a purged entity's rows must still be
---          removed from the index, and A18 means the number is never given to another item.
---   after  NULL: re-index (or remove) the entity itself. Not NULL: a label whose title is part of its
---          members' text; its members are owed in id order after this id (a label of thousands would
---          hold the vault for seconds, so a commit writes the first piece and leaves the rest here, #1146).
-CREATE TABLE search_owed (
-  n     INTEGER PRIMARY KEY,
-  after BLOB CHECK (after IS NULL OR length(after) = 16)
-) STRICT;
-
 CREATE TABLE person (
   id           BLOB PRIMARY KEY CHECK (length(id) = 16),
   kind         TEXT GENERATED ALWAYS AS ('person') VIRTUAL,
@@ -686,6 +688,14 @@ CREATE TABLE place (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
+CREATE TABLE creation_place (
+  entity_id    BLOB PRIMARY KEY CHECK (length(entity_id) = 16),
+  entity_kind  TEXT NOT NULL,
+  lat_e2       INTEGER NOT NULL CHECK (lat_e2 BETWEEN -9000 AND 9000),
+  lon_e2       INTEGER NOT NULL CHECK (lon_e2 BETWEEN -18000 AND 18000),
+  FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
 -- D1, D5, L3, L4. `timing` says how `starts`/`ends` read (A2): a zoned time is an instant, a floating
 -- one a wall clock to the minute, an all-day one a date; `zone` is set exactly when zoned. The
 -- calendar is the event's HOME (`entity.parent_id`, required by `entity_kind.may_be_top`).
@@ -727,7 +737,9 @@ CREATE TABLE event (
   CHECK (CASE timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', starts) IS starts WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', starts) IS starts ELSE date(starts) IS starts END),
   CHECK (ends IS NULL OR CASE timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', ends) IS ends WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', ends) IS ends ELSE date(ends) IS ends END)
 ) STRICT;
+CREATE INDEX event_by_location ON event(location, lat, lon, id) WHERE lat IS NOT NULL AND location IS NOT NULL;
 CREATE INDEX event_by_start        ON event(starts, id);
+CREATE INDEX event_by_zone         ON event(zone, starts DESC) WHERE zone IS NOT NULL;
 CREATE INDEX event_by_rule         ON event(starts, id) WHERE rule IS NOT NULL;
 CREATE INDEX event_long            ON event(starts, id) WHERE long = 1;
 CREATE INDEX event_by_place        ON event(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
@@ -776,7 +788,7 @@ CREATE INDEX event_attachment_by_event ON event_attachment(event_id, position, i
 -- field (plain, never sealed: a notification names the item and the field's label, nothing else, I8).
 -- Amendment 3: a reminder goes only where there is a time to fire at. It carries its entity's kind
 -- (a key into `entity(id, kind)`) and `via_child` (whether it names a child row), and `reminder_target`
--- says which pairs exist: an event or a task names no child, a person or a Locker item must name one.
+-- says which pairs exist: an event, a task or a medicine names no child, a person names a date or their cadence, a Locker item names a field.
 CREATE TABLE reminder (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
   entity_id     BLOB NOT NULL CHECK (length(entity_id) = 16),
@@ -785,7 +797,11 @@ CREATE TABLE reminder (
   field_id      BLOB CHECK (field_id IS NULL OR length(field_id) = 16),
   offset_min    INTEGER NOT NULL,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until >= 0),
-  via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL) VIRTUAL,
+  -- The day of the medicine dose a snooze moves: one dose time rings on many days.
+  snoozed_day   TEXT CHECK (snoozed_day IS NULL OR date(snoozed_day) IS snoozed_day),
+  cadence_from  INTEGER CHECK (cadence_from IS NULL OR (cadence_from >= 0
+                  AND offset_min = 0 AND date_id IS NULL AND field_id IS NULL)),
+  via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL OR cadence_from IS NOT NULL) VIRTUAL,
   dated_field   INTEGER GENERATED ALWAYS AS (CASE WHEN field_id IS NOT NULL THEN 1 END) VIRTUAL,
   CHECK (date_id IS NULL OR field_id IS NULL),
   FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
@@ -803,9 +819,28 @@ CREATE TRIGGER event_edit_clears_its_snooze AFTER UPDATE OF starts, ends, timing
   WHEN new.starts IS NOT old.starts OR new.ends IS NOT old.ends OR new.timing IS NOT old.timing
     OR new.zone IS NOT old.zone OR new.rule IS NOT old.rule
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND snoozed_until IS NOT NULL; END;
+CREATE INDEX reminder_by_cadence ON reminder(entity_id) WHERE cadence_from IS NOT NULL;
+CREATE TRIGGER reminder_needs_a_cadence BEFORE INSERT ON reminder
+  WHEN new.cadence_from IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM person WHERE id = new.entity_id AND cadence_days IS NOT NULL AND id IS NOT (SELECT self_id FROM vault))
+  BEGIN SELECT RAISE(ABORT, 'Choose how often to keep in touch first.'); END;
+CREATE TRIGGER reminder_edit_needs_a_cadence BEFORE UPDATE OF entity_id, cadence_from ON reminder
+  WHEN new.cadence_from IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM person WHERE id = new.entity_id AND cadence_days IS NOT NULL AND id IS NOT (SELECT self_id FROM vault))
+  BEGIN SELECT RAISE(ABORT, 'Choose how often to keep in touch first.'); END;
+CREATE TRIGGER person_without_a_cadence_has_no_cadence_reminder AFTER UPDATE OF cadence_days ON person
+  WHEN new.cadence_days IS NULL AND old.cadence_days IS NOT NULL
+  BEGIN DELETE FROM reminder WHERE entity_id = new.id AND cadence_from IS NOT NULL; END;
+CREATE TRIGGER person_cadence_edit_clears_its_snooze AFTER UPDATE OF cadence_days, last_touch_at ON person
+  WHEN new.cadence_days IS NOT old.cadence_days OR new.last_touch_at IS NOT old.last_touch_at
+  BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND cadence_from IS NOT NULL AND snoozed_until IS NOT NULL; END;
 CREATE TRIGGER person_date_edit_clears_its_snooze AFTER UPDATE OF date ON person_date
   WHEN new.date IS NOT old.date
-  BEGIN UPDATE reminder SET snoozed_until = NULL WHERE date_id = new.id AND snoozed_until IS NOT NULL; END;
+  BEGIN
+    UPDATE reminder SET snoozed_until = NULL WHERE date_id = new.id AND snoozed_until IS NOT NULL;
+    DELETE FROM birthday_snooze WHERE person_id = new.person_id
+      AND EXISTS (SELECT 1 FROM person_date_kind WHERE code = new.kind AND single = 1);
+  END;
 CREATE TRIGGER reminder_lead_edit_clears_the_snooze AFTER INSERT ON reminder
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.entity_id AND ifnull(date_id, x'') = ifnull(new.date_id, x'') AND ifnull(field_id, x'') = ifnull(new.field_id, x'') AND snoozed_until IS NOT NULL; END;
 CREATE TRIGGER reminder_lead_change_clears_the_snooze AFTER UPDATE OF offset_min ON reminder
@@ -813,6 +848,41 @@ CREATE TRIGGER reminder_lead_change_clears_the_snooze AFTER UPDATE OF offset_min
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.entity_id AND ifnull(date_id, x'') = ifnull(new.date_id, x'') AND ifnull(field_id, x'') = ifnull(new.field_id, x'') AND snoozed_until IS NOT NULL; END;
 CREATE TRIGGER reminder_lead_removal_clears_the_snooze AFTER DELETE ON reminder
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = old.entity_id AND ifnull(date_id, x'') = ifnull(old.date_id, x'') AND ifnull(field_id, x'') = ifnull(old.field_id, x'') AND snoozed_until IS NOT NULL; END;
+
+-- The alert a new event starts with, in minutes as `reminder.offset_min`. No row: no alert. An event
+-- that exists keeps what it has.
+CREATE TABLE event_alert (
+  all_day    INTEGER PRIMARY KEY CHECK (all_day IN (0,1)),
+  offset_min INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
+-- A calendar's own alert for new events, which stands in for `event_alert` there. NULL is none.
+CREATE TABLE calendar_alert (
+  calendar_id   BLOB PRIMARY KEY CHECK (length(calendar_id) = 16),
+  calendar_kind TEXT GENERATED ALWAYS AS ('calendar') VIRTUAL,
+  offset_min    INTEGER,
+  FOREIGN KEY (calendar_id, calendar_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+-- The one choice that alerts for every person's birthday, at `minute` after midnight on the day and
+-- `before_days` earlier. No row: off, and no reminder is written for a person.
+CREATE TABLE birthday_alert (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  is_on       INTEGER NOT NULL CHECK (is_on IN (0,1)),
+  minute      INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 1439),
+  before_days INTEGER CHECK (before_days IN (1,3,7,14))
+) STRICT, WITHOUT ROWID;
+
+-- The people `birthday_alert` leaves out.
+CREATE TABLE birthday_alert_off (
+  person_id BLOB PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16)
+) STRICT, WITHOUT ROWID;
+
+-- Until when a person's birthday alert waits, in place of any it had before then.
+CREATE TABLE birthday_snooze (
+  person_id BLOB PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
+  until     INTEGER NOT NULL CHECK (until >= 0)
+) STRICT, WITHOUT ROWID;
 
 -- One-day overrides of a series (L4: "this and following" splits the series, so there is no scope
 -- and no future override). `timing` NULL is the series' timing; a zoned day of another timing names
@@ -931,6 +1001,52 @@ CREATE TABLE task_section (
 ) STRICT;
 CREATE INDEX task_section_by_list ON task_section(list_id, position, id);
 
+-- A saved filter over the open reminders. It holds none of them. `lists` and `tags` are how many the
+-- member chose, so its page can say that one is gone; `task_filter_pick` names those there still are.
+CREATE TABLE task_filter (
+  id      BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind    TEXT GENERATED ALWAYS AS ('task_filter') VIRTUAL,
+  inbox   INTEGER NOT NULL DEFAULT 0 CHECK (inbox IN (0,1)),
+  due     TEXT NOT NULL DEFAULT 'any',
+  due_domain TEXT GENERATED ALWAYS AS ('task_filter_due') VIRTUAL,
+  starred INTEGER NOT NULL DEFAULT 0 CHECK (starred IN (0,1)),
+  placed  INTEGER NOT NULL DEFAULT 0 CHECK (placed IN (0,1)),
+  sort    TEXT NOT NULL DEFAULT 'date',
+  sort_domain TEXT GENERATED ALWAYS AS ('task_filter_sort') VIRTUAL,
+  lists   INTEGER NOT NULL DEFAULT 0 CHECK (lists >= 0),
+  tags    INTEGER NOT NULL DEFAULT 0 CHECK (tags >= 0),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
+  FOREIGN KEY (due, due_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (sort, sort_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
+) STRICT;
+CREATE INDEX task_filter_by_due ON task_filter(due);
+CREATE INDEX task_filter_by_sort ON task_filter(sort);
+
+CREATE TABLE widget (
+  id     BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind   TEXT GENERATED ALWAYS AS ('widget') VIRTUAL,
+  recipe TEXT NOT NULL CHECK (length(recipe) <= 4096 AND json_valid(recipe)
+      AND json_type(recipe,'$.parts') IS 'array' AND json_array_length(recipe,'$.parts') BETWEEN 1 AND 6),
+  size   TEXT GENERATED ALWAYS AS (json_extract(recipe,'$.size')) STORED NOT NULL,
+  size_domain TEXT GENERATED ALWAYS AS ('widget_size') VIRTUAL,
+  layout TEXT GENERATED ALWAYS AS (json_extract(recipe,'$.layout')) STORED NOT NULL,
+  layout_domain TEXT GENERATED ALWAYS AS ('widget_layout') VIRTUAL,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
+  FOREIGN KEY (size, size_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (layout, layout_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
+) STRICT;
+CREATE INDEX widget_by_size ON widget(size);
+CREATE INDEX widget_by_layout ON widget(layout);
+
+CREATE TABLE task_filter_pick (
+  filter_id BLOB NOT NULL REFERENCES task_filter(id) ON DELETE CASCADE CHECK (length(filter_id) = 16),
+  pick_id   BLOB NOT NULL CHECK (length(pick_id) = 16),
+  pick_kind TEXT NOT NULL,
+  PRIMARY KEY (filter_id, pick_id),
+  FOREIGN KEY (pick_id, pick_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX task_filter_pick_by_pick ON task_filter_pick(pick_id, pick_kind);
+
 -- A task's home (`entity.parent_id`) is a task list or its parent task, one level deep. `due_timing` is set
 -- exactly when `due` is and `zone` exactly when it is zoned; `scheduled_on` is a bare date. `section_id` is a
 -- section of the list the task sits in directly (a subtask has none: it sits under its parent).
@@ -955,9 +1071,13 @@ CREATE TABLE task (
   location_lon       REAL CHECK (location_lon IS NULL OR location_lon BETWEEN -180 AND 180),
   location_radius_m  REAL CHECK (location_radius_m IS NULL OR location_radius_m > 0),
   location_proximity TEXT CHECK (location_proximity IS NULL OR location_proximity IN ('enter','leave')),
+  place_snoozed_until INTEGER CHECK (place_snoozed_until IS NULL OR place_snoozed_until >= 0),
   description        TEXT,
   position           REAL NOT NULL DEFAULT 0,
   section_id         BLOB REFERENCES task_section(id) ON DELETE SET NULL CHECK (section_id IS NULL OR length(section_id) = 16),
+  -- What a filter sorts by: no date and no priority come last.
+  due_order          TEXT GENERATED ALWAYS AS (ifnull(due, '~')) VIRTUAL,
+  priority_order     INTEGER GENERATED ALWAYS AS ((priority + 9) % 10) VIRTUAL,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (anchor, anchor_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK (status <> 'done' OR done_at IS NOT NULL),
@@ -972,11 +1092,17 @@ CREATE TABLE task (
 CREATE INDEX task_by_due       ON task(status, due, id);
 CREATE INDEX task_open_rules ON task(due, id)
   WHERE status = 'open' AND rule IS NOT NULL AND due IS NOT NULL;
+CREATE INDEX task_open_by_date ON task(due_order, id) WHERE status = 'open';
+CREATE INDEX task_open_by_priority ON task(priority_order, due_order, id) WHERE status = 'open';
 CREATE INDEX task_by_done      ON task(status, done_at, id);
 CREATE INDEX task_by_scheduled ON task(scheduled_on, id) WHERE scheduled_on IS NOT NULL;
 CREATE INDEX task_by_series    ON task(series_id, due, id) WHERE series_id IS NOT NULL;
 CREATE INDEX task_by_section   ON task(section_id, position, id) WHERE section_id IS NOT NULL;
 CREATE INDEX task_by_anchor    ON task(anchor, id);
+CREATE INDEX task_rings_at_a_place ON task(due IS NULL, due, id DESC)
+  WHERE status = 'open' AND location_proximity IS NOT NULL;
+CREATE INDEX task_by_location  ON task(location_name, location_lat, location_lon, id, status)
+  WHERE location_lat IS NOT NULL AND location_name IS NOT NULL;
 -- A section is one of the list the task sits in; a task that leaves that list leaves the section.
 CREATE TRIGGER task_section_is_its_lists BEFORE INSERT ON task
   WHEN new.section_id IS NOT NULL AND NOT EXISTS (
@@ -994,6 +1120,12 @@ CREATE TRIGGER task_leaves_its_section_with_its_list AFTER UPDATE OF parent_id O
 CREATE TRIGGER task_edit_clears_its_snooze AFTER UPDATE OF due, rule, status ON task
   WHEN new.due IS NOT old.due OR new.rule IS NOT old.rule OR (new.status IS NOT old.status AND new.status <> 'open')
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND snoozed_until IS NOT NULL; END;
+CREATE TRIGGER task_place_edit_clears_its_snooze
+  AFTER UPDATE OF location_lat, location_lon, location_radius_m, location_proximity, status ON task
+  WHEN old.place_snoozed_until IS NOT NULL AND (new.status <> 'open'
+    OR new.location_lat IS NOT old.location_lat OR new.location_lon IS NOT old.location_lon
+    OR new.location_radius_m IS NOT old.location_radius_m OR new.location_proximity IS NOT old.location_proximity)
+  BEGIN UPDATE task SET place_snoozed_until = NULL WHERE id = new.id; END;
 -- D2: a reminder counts back from a due, so a task with none holds none: one is not made on a task
 -- without a due, and clearing the due takes the task's reminders with it. (Neither names a kind: the
 -- row is the task's own, found by its key.)
@@ -1034,20 +1166,123 @@ CREATE UNIQUE INDEX activity_by_start ON activity(kind, starts, id);
 CREATE INDEX activity_by_type ON activity(type_id, kind);
 CREATE INDEX activity_by_place ON activity(place_id, kind, starts DESC, id DESC) WHERE place_id IS NOT NULL;
 
--- One figure per person, day and metric. `stated_value` is what the health store last reported;
--- `manual_value` is an explicit member override ("Set daily total") that stays until cleared
--- ("Use phone's value"). `value` is `COALESCE(manual_value, stated_value)`.
+CREATE TABLE workout_exercise (
+  workout_id BLOB NOT NULL CHECK (length(workout_id) = 16),
+  kind       TEXT GENERATED ALWAYS AS ('workout') VIRTUAL,
+  position   INTEGER NOT NULL CHECK (position BETWEEN 0 AND 31),
+  name       TEXT NOT NULL COLLATE NOCASE CHECK (length(trim(name)) BETWEEN 1 AND 100 AND name = trim(name)),
+  muscle     TEXT NOT NULL,
+  muscle_key TEXT GENERATED ALWAYS AS (lower(replace(muscle, ' ', '_'))) VIRTUAL,
+  muscle_domain TEXT GENERATED ALWAYS AS ('exercise_muscle') VIRTUAL,
+  rest_s     INTEGER NOT NULL CHECK (rest_s BETWEEN 0 AND 3600),
+  sets       TEXT NOT NULL CHECK (json_valid(sets) AND json_type(sets) = 'array' AND json_array_length(sets) BETWEEN 1 AND 50),
+  PRIMARY KEY (workout_id, position),
+  UNIQUE (workout_id, name, muscle),
+  FOREIGN KEY (muscle_key, muscle_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (workout_id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX exercise_by_muscle ON workout_exercise(muscle_key, muscle_domain);
+CREATE INDEX exercise_by_name ON workout_exercise(name, muscle, workout_id);
+CREATE INDEX workout_running ON activity(kind, starts DESC, id DESC) WHERE ends IS NULL;
+CREATE TRIGGER exercise_sets_insert BEFORE INSERT ON workout_exercise
+WHEN EXISTS (
+  SELECT 1 FROM json_each(new.sets) s WHERE s.type <> 'object'
+    OR json_type(s.value,'$.done') IS NULL OR json_type(s.value,'$.done') NOT IN ('true','false')
+    OR coalesce(json_type(s.value,'$.kg'),'null') NOT IN ('null','integer','real')
+    OR json_extract(s.value,'$.kg') NOT BETWEEN 0 AND 100000
+    OR coalesce(json_type(s.value,'$.reps'),'null') NOT IN ('null','integer')
+    OR json_extract(s.value,'$.reps') NOT BETWEEN 1 AND 100000
+    OR (json_extract(s.value,'$.done') AND json_extract(s.value,'$.reps') IS NULL)
+)
+BEGIN SELECT RAISE(ABORT, 'Check the weight and repetitions in each set.'); END;
+CREATE TRIGGER exercise_sets_update BEFORE UPDATE OF sets ON workout_exercise
+WHEN EXISTS (
+  SELECT 1 FROM json_each(new.sets) s WHERE s.type <> 'object'
+    OR json_type(s.value,'$.done') IS NULL OR json_type(s.value,'$.done') NOT IN ('true','false')
+    OR coalesce(json_type(s.value,'$.kg'),'null') NOT IN ('null','integer','real')
+    OR json_extract(s.value,'$.kg') NOT BETWEEN 0 AND 100000
+    OR coalesce(json_type(s.value,'$.reps'),'null') NOT IN ('null','integer')
+    OR json_extract(s.value,'$.reps') NOT BETWEEN 1 AND 100000
+    OR (json_extract(s.value,'$.done') AND json_extract(s.value,'$.reps') IS NULL)
+)
+BEGIN SELECT RAISE(ABORT, 'Check the weight and repetitions in each set.'); END;
+
+CREATE TABLE medicine (
+  id       BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind     TEXT GENERATED ALWAYS AS ('medicine') VIRTUAL,
+  low_at   INTEGER CHECK (low_at >= 0 AND low_at <= 1000000),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE medicine_plan (
+  medicine_id BLOB NOT NULL REFERENCES medicine(id) ON DELETE CASCADE,
+  starts_on   TEXT NOT NULL CHECK (date(starts_on) IS starts_on),
+  dose        TEXT NOT NULL CHECK (length(trim(dose)) BETWEEN 1 AND 200),
+  note        TEXT CHECK (note IS NULL OR length(note) <= 4096),
+  rule        TEXT NOT NULL CHECK (length(rule) BETWEEN 1 AND 300),
+  times       TEXT NOT NULL CHECK (json_valid(times) AND json_type(times) = 'array' AND json_array_length(times) BETWEEN 1 AND 24),
+  supply      INTEGER CHECK (supply BETWEEN 0 AND 1000000),
+  PRIMARY KEY (medicine_id, starts_on)
+) STRICT;
+CREATE INDEX medicine_stock ON medicine_plan(medicine_id, starts_on) WHERE supply IS NOT NULL;
+
+CREATE TABLE medicine_dose (
+  medicine_id BLOB NOT NULL REFERENCES medicine(id) ON DELETE CASCADE,
+  day         TEXT NOT NULL CHECK (date(day) IS day),
+  slot        TEXT NOT NULL CHECK (slot GLOB '[0-2][0-9]:[0-5][0-9]' AND slot < '24:00'),
+  status      TEXT NOT NULL,
+  status_domain TEXT GENERATED ALWAYS AS ('dose_status') VIRTUAL,
+  at          INTEGER NOT NULL CHECK (at >= 0),
+  FOREIGN KEY (status, status_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  PRIMARY KEY (medicine_id, day, slot)
+) STRICT;
+CREATE INDEX dose_by_status ON medicine_dose(status, status_domain);
+CREATE INDEX doses_taken ON medicine_dose(medicine_id, day) WHERE status = 'taken';
+
+CREATE TABLE cycle_day (
+  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind       TEXT GENERATED ALWAYS AS ('cycle_day') VIRTUAL,
+  day        TEXT NOT NULL UNIQUE CHECK (date(day) IS day),
+  ordinal    INTEGER GENERATED ALWAYS AS (CAST(strftime('%s',day) AS INTEGER) / 86400) VIRTUAL,
+  bleeding   TEXT NOT NULL,
+  bleeding_domain TEXT GENERATED ALWAYS AS ('cycle_bleeding') VIRTUAL,
+  feelings   TEXT NOT NULL CHECK (json_valid(feelings) AND json_type(feelings) = 'array' AND json_array_length(feelings) <= 8),
+  note       TEXT CHECK (note IS NULL OR length(note) <= 4096),
+  FOREIGN KEY (bleeding, bleeding_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX cycle_by_bleeding ON cycle_day(bleeding, bleeding_domain);
+CREATE INDEX cycle_bleeding ON cycle_day(ordinal) WHERE bleeding <> 'none';
+CREATE INDEX period_days ON cycle_day(day) WHERE bleeding <> 'none';
+
+CREATE TABLE food_entry (
+  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind       TEXT GENERATED ALWAYS AS ('food_entry') VIRTUAL,
+  day        TEXT NOT NULL CHECK (date(day) IS day),
+  meal       TEXT NOT NULL,
+  meal_domain TEXT GENERATED ALWAYS AS ('meal') VIRTUAL,
+  meal_order INTEGER GENERATED ALWAYS AS (CASE meal WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 WHEN 'dinner' THEN 3 ELSE 4 END) VIRTUAL,
+  amount     TEXT CHECK (amount IS NULL OR length(trim(amount)) BETWEEN 1 AND 200),
+  kcal       REAL CHECK (kcal BETWEEN 0 AND 1000000),
+  protein_g  REAL CHECK (protein_g BETWEEN 0 AND 1000000),
+  carbs_g    REAL CHECK (carbs_g BETWEEN 0 AND 1000000),
+  fat_g      REAL CHECK (fat_g BETWEEN 0 AND 1000000),
+  FOREIGN KEY (meal, meal_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX food_meal_code ON food_entry(meal, meal_domain);
+CREATE INDEX food_by_meal ON food_entry(day, meal_order, id);
+CREATE INDEX food_by_day ON food_entry(day, id);
+
 CREATE TABLE measurement (
   person_id    BLOB NOT NULL REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
   day          TEXT NOT NULL CHECK (date(day) IS day),
   metric       TEXT NOT NULL,
   cadence      TEXT GENERATED ALWAYS AS ('total') VIRTUAL,
-  manual_value REAL,
+  value        REAL NOT NULL,
   stated_value REAL,
-  value        REAL GENERATED ALWAYS AS (COALESCE(manual_value, stated_value)) VIRTUAL,
   origin_id    BLOB REFERENCES origin(id) ON DELETE NO ACTION CHECK (origin_id IS NULL OR length(origin_id) = 16),
   PRIMARY KEY (person_id, day, metric),
-  CHECK (manual_value IS NOT NULL OR stated_value IS NOT NULL),
   CHECK ((origin_id IS NULL) = (stated_value IS NULL)),
   FOREIGN KEY (metric, cadence) REFERENCES health_metric(code, cadence) ON DELETE NO ACTION
 ) STRICT, WITHOUT ROWID;
@@ -1057,16 +1292,16 @@ CREATE TRIGGER measurement_bounds_on_insert BEFORE INSERT ON measurement
   WHEN EXISTS (
     SELECT 1 FROM health_metric m
      WHERE m.code = new.metric
-       AND ((m.min_value IS NOT NULL AND (new.manual_value < m.min_value OR new.stated_value < m.min_value))
-         OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
+       AND ((m.min_value IS NOT NULL AND (new.value < m.min_value OR new.stated_value < m.min_value))
+         OR (m.max_value IS NOT NULL AND (new.value > m.max_value OR new.stated_value > m.max_value)))
   )
   BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
-CREATE TRIGGER measurement_bounds_on_update BEFORE UPDATE OF metric, manual_value, stated_value ON measurement
+CREATE TRIGGER measurement_bounds_on_update BEFORE UPDATE OF metric, value, stated_value ON measurement
   WHEN EXISTS (
     SELECT 1 FROM health_metric m
      WHERE m.code = new.metric
-       AND ((m.min_value IS NOT NULL AND (new.manual_value < m.min_value OR new.stated_value < m.min_value))
-         OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
+       AND ((m.min_value IS NOT NULL AND (new.value < m.min_value OR new.stated_value < m.min_value))
+         OR (m.max_value IS NOT NULL AND (new.value > m.max_value OR new.stated_value > m.max_value)))
   )
   BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
 
@@ -1085,6 +1320,7 @@ CREATE TABLE reading (
   cadence    TEXT GENERATED ALWAYS AS ('reading') VIRTUAL,
   at         INTEGER NOT NULL,
   offset_min INTEGER CHECK (offset_min IS NULL OR offset_min BETWEEN -1080 AND 1080),
+  water_day  TEXT GENERATED ALWAYS AS (CASE WHEN metric = 'water_ml' THEN date(at / 1000.0 + offset_min * 60, 'unixepoch') END) VIRTUAL,
   sleep_on   TEXT CHECK (sleep_on IS NULL OR date(sleep_on) IS sleep_on),
   value      REAL NOT NULL,
   value2     REAL,
@@ -1093,6 +1329,8 @@ CREATE TABLE reading (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (metric, cadence, has_value2) REFERENCES health_metric(code, cadence, has_value2) ON DELETE NO ACTION
 ) STRICT;
+CREATE INDEX water_by_day ON reading(person_id, water_day, at, id) WHERE metric = 'water_ml';
+CREATE INDEX water_by_size ON reading(person_id, context, at, id) WHERE metric = 'water_ml';
 CREATE INDEX reading_by_person ON reading(person_id, metric, at, id);
 CREATE INDEX reading_by_metric ON reading(metric, person_id, at, id);
 CREATE TRIGGER reading_bounds_insert BEFORE INSERT ON reading
@@ -1148,6 +1386,14 @@ CREATE TABLE note_asset (
 ) STRICT;
 CREATE INDEX note_asset_by_note ON note_asset(note_id, position, id);
 CREATE INDEX note_asset_by_blob ON note_asset(blob);
+
+CREATE TABLE pdf_signature (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  rev INTEGER NOT NULL CHECK (rev > 0),
+  sealed TEXT CHECK (sealed IS NULL OR
+    (length(sealed) BETWEEN 60 AND 524288 AND substr(sealed, 1, 4) = 'lk1:'
+     AND (length(sealed) - 4) % 4 = 0 AND substr(sealed, 5) NOT GLOB '*[^A-Za-z0-9+/=]*'))
+) STRICT;
 
 -- A document sits in one folder, inside one item as its capture, or at the top level (`entity.parent_id`);
 -- trashing a folder takes its contents with it (`trashed_by`). Sibling folders may repeat a name.
@@ -1237,20 +1483,50 @@ CREATE TABLE account (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
   kind          TEXT GENERATED ALWAYS AS ('account') VIRTUAL,
   type          TEXT NOT NULL,
-  type_domain   TEXT GENERATED ALWAYS AS ('account_type') VIRTUAL,
+  type_domain   TEXT GENERATED ALWAYS AS (CASE WHEN loan_first_minor IS NULL THEN 'account_type' ELSE 'loan_type' END) VIRTUAL,
   currency      TEXT NOT NULL CHECK (length(currency) = 3 AND currency GLOB '[A-Z][A-Z][A-Z]'),
   -- Where the account stood on `opening_on`, SIGNED (a card owes: negative). The balance on any day is
   -- this plus the posted lines AFTER `opening_on`, derived at read time.
   opening_minor INTEGER NOT NULL DEFAULT 0,
   opening_on    TEXT CHECK (date(opening_on) IS opening_on),
   on_budget     INTEGER NOT NULL DEFAULT 1 CHECK (on_budget IN (0,1)),
+  loan_first_minor INTEGER,
+  loan_rate_bps INTEGER,
+  loan_payment_minor INTEGER,
+  loan_payment_day INTEGER,
+  loan_paying_id BLOB REFERENCES account(id) ON DELETE SET NULL CHECK (loan_paying_id IS NULL OR length(loan_paying_id) = 16),
+  CHECK (loan_paying_id IS NULL OR loan_paying_id <> id),
+  CHECK ((loan_first_minor IS NULL AND loan_rate_bps IS NULL AND loan_payment_minor IS NULL
+           AND loan_payment_day IS NULL AND loan_paying_id IS NULL)
+      OR (coalesce(loan_first_minor,0) > 0 AND coalesce(loan_rate_bps,-1) >= 0
+          AND coalesce(loan_payment_minor,0) > 0 AND coalesce(loan_payment_day,0) BETWEEN 1 AND 31)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   -- An opening balance that is not nothing is as of a day: without it no one can say which lines it already holds.
   CHECK (opening_minor = 0 OR opening_on IS NOT NULL),
   FOREIGN KEY (type, type_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
+CREATE INDEX loan_by_paying_account ON account(loan_paying_id, id) WHERE loan_paying_id IS NOT NULL;
 CREATE INDEX account_by_type ON account(type, id);
 CREATE UNIQUE INDEX account_by_currency ON account(currency, id);
+
+CREATE TABLE goal (
+  id             BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind           TEXT GENERATED ALWAYS AS ('goal') VIRTUAL,
+  target_minor   INTEGER NOT NULL CHECK (target_minor > 0),
+  by_day         TEXT CHECK (date(by_day) IS by_day),
+  starting_minor INTEGER NOT NULL CHECK (starting_minor >= 0),
+  monthly_minor  INTEGER CHECK (monthly_minor > 0),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE goal_entry (
+  goal_id       BLOB NOT NULL REFERENCES goal(id) ON DELETE CASCADE,
+  entry_id      BLOB NOT NULL CHECK (length(entry_id) = 16),
+  day           TEXT NOT NULL CHECK (date(day) IS day),
+  amount_minor  INTEGER NOT NULL CHECK (amount_minor <> 0),
+  PRIMARY KEY (goal_id, entry_id)
+) STRICT;
+CREATE INDEX goal_entry_by_day ON goal_entry(goal_id, day, entry_id);
 
 -- A line is `entered` from a 'statement' or by 'hand'; its source never changes, except a hand line confirmed as
 -- a statement line. Any field of either may be edited; a followed statement keeps the member's edit and shows
@@ -1288,6 +1564,7 @@ CREATE TRIGGER txn_entered_only_becomes_a_statement BEFORE UPDATE OF entered ON 
 CREATE TABLE transfer (
   outflow_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(outflow_id) = 16),
   inflow_id  BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(inflow_id) = 16),
+  made_together INTEGER NOT NULL DEFAULT 0 CHECK (made_together IN (0,1)),
   PRIMARY KEY (outflow_id, inflow_id),
   CHECK (outflow_id <> inflow_id)
 ) STRICT, WITHOUT ROWID;
@@ -1359,6 +1636,60 @@ CREATE TRIGGER txn_match_dismissal_is_a_hand_line_against_a_statement_line BEFOR
                       AND s.id = new.statement_id AND s.entered = 'statement')
   BEGIN SELECT RAISE(ABORT, 'a dismissal is a hand line against a statement line of one account'); END;
 
+CREATE TABLE money_repeat (
+  id BLOB PRIMARY KEY CHECK (length(id) = 16),
+  account_id BLOB NOT NULL REFERENCES account(id) ON DELETE CASCADE CHECK (length(account_id) = 16),
+  to_account_id BLOB REFERENCES account(id) ON DELETE CASCADE CHECK (to_account_id IS NULL OR length(to_account_id) = 16),
+  source_id BLOB REFERENCES txn(id) ON DELETE SET NULL CHECK (source_id IS NULL OR length(source_id) = 16),
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  stopped_on TEXT CHECK (date(stopped_on) IS stopped_on),
+  snoozed_day TEXT CHECK (date(snoozed_day) IS snoozed_day),
+  snoozed_until INTEGER CHECK (snoozed_until >= 0),
+  CHECK (account_id <> to_account_id),
+  CHECK ((snoozed_day IS NULL) = (snoozed_until IS NULL))
+) STRICT;
+CREATE INDEX money_repeat_by_account ON money_repeat(account_id, id);
+CREATE INDEX money_repeat_by_destination ON money_repeat(to_account_id, id) WHERE to_account_id IS NOT NULL;
+CREATE INDEX money_repeat_by_source ON money_repeat(source_id) WHERE source_id IS NOT NULL;
+
+CREATE TABLE money_repeat_term (
+  repeat_id BLOB NOT NULL REFERENCES money_repeat(id) ON DELETE CASCADE CHECK (length(repeat_id) = 16),
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  effective_on TEXT NOT NULL CHECK (date(effective_on) IS effective_on),
+  starts_on TEXT NOT NULL CHECK (date(starts_on) IS starts_on),
+  rrule TEXT NOT NULL CHECK (length(rrule) BETWEEN 1 AND 512),
+  mode TEXT NOT NULL,
+  mode_domain TEXT GENERATED ALWAYS AS ('repeat_mode') VIRTUAL,
+  title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 200),
+  memo TEXT CHECK (length(memo) <= 2000),
+  amount_minor INTEGER NOT NULL CHECK (amount_minor <> 0 AND amount_minor > -9223372036854775808),
+  to_amount_minor INTEGER CHECK (to_amount_minor IS NULL OR (to_amount_minor > 0 AND amount_minor < 0 AND category_id IS NULL)),
+  category_id BLOB REFERENCES grouping(id) ON DELETE SET NULL CHECK (category_id IS NULL OR length(category_id) = 16),
+  FOREIGN KEY (mode, mode_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  PRIMARY KEY (repeat_id, effective_on, revision)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX money_repeat_terms_by_mode ON money_repeat_term(mode, mode_domain);
+CREATE INDEX money_repeat_terms_by_window ON money_repeat_term(effective_on || ':' || revision, repeat_id);
+CREATE INDEX money_repeat_terms_by_revision ON money_repeat_term(repeat_id, revision);
+CREATE INDEX money_repeat_terms_by_category ON money_repeat_term(category_id) WHERE category_id IS NOT NULL;
+
+CREATE TABLE money_repeat_day (
+  repeat_id BLOB NOT NULL REFERENCES money_repeat(id) ON DELETE CASCADE CHECK (length(repeat_id) = 16),
+  day TEXT NOT NULL CHECK (date(day) IS day),
+  revision INTEGER NOT NULL CHECK (revision >= 0),
+  decision TEXT,
+  decision_domain TEXT GENERATED ALWAYS AS ('repeat_decision') VIRTUAL,
+  txn_id BLOB UNIQUE REFERENCES txn(id) ON DELETE SET NULL CHECK (txn_id IS NULL OR length(txn_id) = 16),
+  other_id BLOB UNIQUE REFERENCES txn(id) ON DELETE SET NULL CHECK (other_id IS NULL OR length(other_id) = 16),
+  CHECK (txn_id <> other_id),
+  CHECK (decision IS NOT NULL OR (txn_id IS NULL AND other_id IS NULL)),
+  FOREIGN KEY (decision, decision_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  PRIMARY KEY (repeat_id, day)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX money_repeat_day_by_decision ON money_repeat_day(decision, decision_domain);
+CREATE INDEX money_repeat_day_by_revision ON money_repeat_day(repeat_id, revision, day);
+CREATE INDEX money_repeat_day_by_auto ON money_repeat_day(repeat_id, day) WHERE decision = 'auto';
+
 -- B1: a budget and a rule belong to their category but are not part of its snapshot (setting a budget
 -- writes no copy of the category's other budgets or rules). Keyed by `(category_id, month, currency)`
 -- so multi-currency budgets keep one budget per category, month, and ISO currency code.
@@ -1373,6 +1704,17 @@ CREATE TABLE budget (
   FOREIGN KEY (category_id, category_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX budget_by_month ON budget(month, category_id, currency);
+
+CREATE TABLE loan_payment (
+  loan_id BLOB NOT NULL REFERENCES account(id) ON DELETE CASCADE CHECK (length(loan_id) = 16),
+  month TEXT NOT NULL CHECK (length(month) = 7 AND date(month || '-01') IS month || '-01'),
+  outflow_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(outflow_id) = 16),
+  inflow_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(inflow_id) = 16),
+  interest_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(interest_id) = 16),
+  created_here INTEGER NOT NULL CHECK (created_here IN (0, 1)),
+  PRIMARY KEY (loan_id, month),
+  CHECK (outflow_id <> inflow_id AND interest_id NOT IN (outflow_id, inflow_id))
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE checkpoint (
   account_id    BLOB NOT NULL REFERENCES account(id) ON DELETE CASCADE CHECK (length(account_id) = 16),
@@ -1439,6 +1781,9 @@ CREATE TABLE message (
   refusal_domain TEXT GENERATED ALWAYS AS ('message_refusal') VIRTUAL,
   notice         TEXT,
   notice_domain  TEXT GENERATED ALWAYS AS ('message_notice') VIRTUAL,
+  -- What kind of answer this is and the days it is about, as Chat's core wrote it. The items it
+  -- names are its cards, so no word of an item is here.
+  reply          TEXT CHECK (reply IS NULL OR json_valid(reply)),
   -- A question asked again (an edit, a Try again): the ordinal of the first version's question. The
   -- first version has none, so a group of versions is named by its first question.
   revises        INTEGER CHECK (revises IS NULL OR revises >= 0),
@@ -1449,7 +1794,7 @@ CREATE TABLE message (
   CHECK ((role = 'user') = (outcome = 'sent')),
   CHECK (revises IS NULL OR (role = 'user' AND revises < ordinal)),
   CHECK ((outcome = 'refused') = (refusal IS NOT NULL)),
-  CHECK (role = 'assistant' OR notice IS NULL),
+  CHECK (role = 'assistant' OR (notice IS NULL AND reply IS NULL)),
   FOREIGN KEY (refusal, refusal_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (notice, notice_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
@@ -1477,7 +1822,7 @@ CREATE TRIGGER message_outcome_settles_once BEFORE UPDATE OF outcome ON message
 CREATE TABLE message_part (
   thread_id BLOB NOT NULL CHECK (length(thread_id) = 16),
   ordinal   INTEGER NOT NULL,
-  part      TEXT NOT NULL CHECK (part IN ('card', 'attachment', 'app', 'step')),
+  part      TEXT NOT NULL CHECK (part IN ('card', 'attachment', 'step')),
   position  REAL NOT NULL CHECK (position >= 0),
   entity_id BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (entity_id IS NULL OR length(entity_id) = 16),
   form      TEXT CHECK (form IN ('photo', 'document', 'image')),
@@ -1487,15 +1832,22 @@ CREATE TABLE message_part (
   PRIMARY KEY (thread_id, ordinal, position, part),
   FOREIGN KEY (thread_id, ordinal) REFERENCES message(thread_id, ordinal) ON DELETE CASCADE,
   CHECK ((part = 'attachment') = (form IS NOT NULL)),
-  CHECK (qualifier IS NULL OR part IN ('card', 'app', 'step')),
-  CHECK (part NOT IN ('app', 'step') OR qualifier IS NOT NULL),
-  CHECK (part <> 'app' OR entity_id IS NULL),
+  CHECK (qualifier IS NULL OR part IN ('card', 'step')),
+  CHECK (part <> 'step' OR qualifier IS NOT NULL),
   CHECK ((form IS 'image') = (thumb IS NOT NULL)),
   CHECK ((form IS 'image') = (label IS NOT NULL)),
   CHECK (form IS NOT 'image' OR entity_id IS NULL)
 ) STRICT;
 CREATE INDEX message_part_by_entity ON message_part(entity_id) WHERE entity_id IS NOT NULL;
 CREATE INDEX message_part_by_thumb ON message_part(thumb) WHERE thumb IS NOT NULL;
+-- An answer is said again from its cards, so the sentence kept beside them goes with an item that is
+-- deleted forever.
+CREATE TRIGGER message_forgets_a_deleted_item AFTER UPDATE OF entity_id ON message_part
+  WHEN new.entity_id IS NULL AND old.entity_id IS NOT NULL AND new.part = 'card'
+  BEGIN
+    UPDATE message SET text = ''
+     WHERE thread_id = new.thread_id AND ordinal = new.ordinal AND reply IS NOT NULL;
+  END;
 
 -- ---------------------------------------------------------------------------------------------
 -- Locker: an app like every other (K). Its item is an entity of its own kind with the vault's
@@ -1592,8 +1944,7 @@ CREATE INDEX field_code_items ON locker_item_field(kind, item_id) WHERE kind = '
 CREATE INDEX locker_item_field_by_type_key ON locker_item_field(item_type, field_key);
 CREATE UNIQUE INDEX locker_item_field_single ON locker_item_field(item_id, field_key) WHERE single = 1;
 CREATE UNIQUE INDEX locker_item_field_claimed ON locker_item_field(value_text COLLATE NOCASE) WHERE claimed = 1;
-CREATE INDEX locker_item_field_by_url ON locker_item_field(value_text COLLATE NOCASE) WHERE kind = 'url';
-CREATE INDEX locker_item_field_by_url_pattern ON locker_item_field(match_mode, item_id) WHERE kind = 'url' AND match_mode IN ('starts_with', 'regex');
+CREATE INDEX locker_item_field_urls ON locker_item_field(kind, item_id) WHERE kind = 'url';
 CREATE INDEX locker_item_field_by_key  ON locker_item_field(key_id) WHERE key_id IS NOT NULL;
 CREATE INDEX locker_item_field_by_blob ON locker_item_field(value_blob) WHERE value_blob IS NOT NULL;
 CREATE TRIGGER locker_item_field_matches_builtin_on_insert BEFORE INSERT ON locker_item_field
@@ -1628,8 +1979,8 @@ CREATE TABLE locker_item_passkey (
   display_name  TEXT,
   credential_id TEXT,
   algorithm     TEXT,
-  sign_count    INTEGER NOT NULL DEFAULT 0 CHECK (sign_count >= 0),
   private_key   TEXT,
+  last_used_at  INTEGER CHECK (last_used_at IS NULL OR last_used_at >= 0),
   created_at    INTEGER NOT NULL CHECK (created_at >= 0),
   updated_at    INTEGER NOT NULL CHECK (updated_at >= 0),
   key_id        TEXT REFERENCES locker_key(key_id) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED,
@@ -1650,13 +2001,17 @@ CREATE TABLE locker_key (
 INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unnamed) VALUES
   ('person',1,1,1,0), ('place',1,1,1,0), ('event',1,0,1,1), ('task',1,1,1,0), ('workout',1,1,1,1),
   ('touch',1,1,1,1), ('reading',0,1,0,1), ('note',1,1,1,1), ('document',1,1,1,0), ('photo',1,1,1,1),
-  ('account',1,1,1,1), ('txn',1,1,1,1), ('thread',0,1,1,0), ('locker_item',1,1,1,1),
+  ('account',1,1,1,1), ('goal',0,0,1,0), ('txn',1,1,1,1), ('thread',0,1,1,0), ('locker_item',1,1,1,1),
   ('tag',0,1,1,1), ('category',0,1,1,1), ('workout_kind',0,1,1,1), ('touch_kind',0,1,1,1), ('relation',0,1,1,1),
   ('notebook',0,1,1,1), ('folder',0,1,1,0), ('album',0,1,1,0), ('list',0,1,1,1), ('task_list',0,1,1,1),
-  ('calendar',0,1,1,1);
+  ('medicine',0,1,1,0),
+  ('cycle_day',0,1,0,1),
+  ('food_entry',0,1,1,0),
+  ('calendar',0,1,1,1), ('task_filter',0,1,1,0), ('widget',0,1,1,0);
 
 -- Where each kind may sit. A concept's parent is of its own kind.
 INSERT INTO home_shape (kind, home_kind, shallow) VALUES
+  ('goal', 'account', 0),
   ('photo', 'txn', 0),
   ('photo', 'event', 0),
   ('photo', 'workout', 0),
@@ -1676,6 +2031,13 @@ INSERT INTO home_shape (kind, home_kind, shallow) VALUES
 INSERT INTO concept_kind (code) VALUES
   ('tag'), ('category'), ('workout_kind'), ('touch_kind'), ('relation');
 INSERT INTO vocab (domain, code) VALUES
+  ('repeat_mode','auto'), ('repeat_mode','ask'),
+  ('repeat_decision','auto'), ('repeat_decision','add'), ('repeat_decision','change'),
+  ('exercise_muscle','arms'), ('exercise_muscle','back'), ('exercise_muscle','chest'),
+  ('exercise_muscle','core'), ('exercise_muscle','legs'), ('exercise_muscle','shoulders'), ('exercise_muscle','full_body'),
+  ('dose_status','taken'), ('dose_status','skipped'),
+  ('cycle_bleeding','none'), ('cycle_bleeding','light'), ('cycle_bleeding','medium'), ('cycle_bleeding','heavy'),
+  ('meal','breakfast'), ('meal','lunch'), ('meal','dinner'), ('meal','snacks'),
   ('container_kind','notebook'), ('container_kind','folder'), ('container_kind','album'),
   ('container_kind','list'), ('container_kind','task_list'), ('container_kind','calendar'),
   ('palette','blue'), ('palette','mustard'), ('palette','violet'), ('palette','petrol'),
@@ -1684,11 +2046,12 @@ INSERT INTO vocab (domain, code) VALUES
   ('palette','slate'),
   ('arrival_via','picker'), ('arrival_via','vcard'), ('arrival_via','markdown'), ('arrival_via','csv'),
   ('arrival_via','scan'), ('arrival_via','upload'), ('arrival_via','share'), ('arrival_via','ics'),
-  ('arrival_via','apple_health'),
+  ('arrival_via','apple_health'), ('arrival_via','camera'),
   ('contact_point_kind','phone'), ('contact_point_kind','email'), ('contact_point_kind','address'),
   ('contact_point_kind','url'), ('contact_point_kind','handle'), ('contact_point_kind','social'), ('contact_point_kind','im'),
   ('photo_form','photo'), ('photo_form','video'), ('photo_form','scan'),
   ('account_type','checking'), ('account_type','savings'), ('account_type','credit_card'),
+  ('loan_type','loan'),
   ('account_type','cash'), ('account_type','loan'), ('account_type','investment'),
   ('account_type','asset'),
   ('locker_type','login'), ('locker_type','card'), ('locker_type','note'), ('locker_type','identity'),
@@ -1707,6 +2070,11 @@ INSERT INTO vocab (domain, code) VALUES
   ('event_guest_role','required'), ('event_guest_role','optional'), ('event_guest_role','non-participant'),
   ('event_guest_status','needs-action'), ('event_guest_status','accepted'), ('event_guest_status','declined'), ('event_guest_status','tentative'),
   ('task_anchor','scheduled'), ('task_anchor','completion'),
+  ('widget_size','small'), ('widget_size','medium'), ('widget_size','large'),
+  ('widget_layout','single'), ('widget_layout','my_day'), ('widget_layout','week'), ('widget_layout','mix'),
+  ('task_filter_due','any'), ('task_filter_due','overdue'), ('task_filter_due','today'),
+  ('task_filter_due','week'), ('task_filter_due','month'), ('task_filter_due','none'),
+  ('task_filter_sort','date'), ('task_filter_sort','priority'), ('task_filter_sort','name'),
   ('note_format','markdown'), ('note_format','plain'),
   ('txn_status','pending'), ('txn_status','posted'), ('txn_status','reconciled'),
   ('rule_match_mode','is'), ('rule_match_mode','contains'), ('rule_match_mode','matches'),
@@ -1717,7 +2085,7 @@ INSERT INTO vocab (domain, code) VALUES
 
 
 INSERT INTO arrival_via_kind (via, entity_kind) VALUES
-  ('picker','photo'), ('vcard','person'), ('markdown','note'), ('csv','person'), ('csv','locker_item'),
+  ('picker','photo'), ('camera','photo'), ('scan','photo'), ('vcard','person'), ('markdown','note'), ('csv','person'), ('csv','locker_item'),
   ('csv','txn'), ('scan','document'), ('upload','document'),
   ('share','document'), ('share','photo'), ('share','note'), ('ics','event'),
   ('apple_health','workout'), ('apple_health','reading');
@@ -1740,7 +2108,7 @@ INSERT INTO derivative_variant (code, has_out) VALUES
   ('thumb',1), ('preview',1), ('poster',1), ('text',0), ('caption',0), ('phash',0), ('thumbhash',0);
 
 INSERT INTO person_date_kind (code, single) VALUES ('birthday', 1), ('anniversary', 0), ('other', 0);
-INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('document', 0), ('person', 1), ('locker_item', 1);
+INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('document', 0), ('person', 1), ('locker_item', 1), ('medicine', 0);
 
 INSERT INTO health_metric (code, cadence, has_value2, unit, min_value, max_value) VALUES
   ('steps',               'total',   0, 'count',       0,    NULL),
@@ -1770,7 +2138,9 @@ INSERT INTO health_metric (code, cadence, has_value2, unit, min_value, max_value
   ('lean_body_mass_kg',   'reading', 0, 'kg',          0,    NULL),
   ('blood_pressure',      'reading', 1, 'mmHg',        NULL, NULL),
   ('glucose_mmol',        'reading', 0, 'mmol/L',      NULL, NULL),
-  ('body_temp_c',         'reading', 0, 'degC',        NULL, NULL);
+  ('body_temp_c',         'reading', 0, 'degC',        NULL, NULL),
+  ('water_ml',            'reading', 0, 'ml',             1, 1000000),
+  ('water_total_ml',      'total',   0, 'ml',             0, NULL);
 
 -- `*` is any linkable kind.
 INSERT INTO edge_shape (rel, from_kind, to_kind, label_kind, ordered, anchored) VALUES
@@ -1820,6 +2190,7 @@ INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated
       (X'8f6943e33e238fe1a62abcffd62767dd', 'category', 'Health care', X'f8f461af66818f69a589dafb3b11d89e'),
       (X'03100282b4dc833895f3c34d7878af22', 'category', 'Subscriptions', X'a6309cf02aed818ead7789c584a33bc5'),
       (X'b67ce73dba1183bdbd8ec37a57d7ac76', 'category', 'Entertainment and travel', X'a6309cf02aed818ead7789c584a33bc5'),
+      (X'fcfd3c9d7a5a8d09a855558035ce9acb', 'category', 'Interest', NULL),
       (X'582f32d1948d86c69031257bc3e4d2b0', 'workout_kind', 'Run', NULL),
       (X'2230246d20df882ab550f6bc058bf9fd', 'workout_kind', 'Walk', NULL),
       (X'21814a05693187e883de71157a826508', 'workout_kind', 'Cycle', NULL),
@@ -1858,6 +2229,7 @@ INSERT INTO grouping (is_label, id, kind, key, color) VALUES
   (1, X'8f6943e33e238fe1a62abcffd62767dd', 'category', 'health.care', NULL),
   (1, X'03100282b4dc833895f3c34d7878af22', 'category', 'fun.subscriptions', NULL),
   (1, X'b67ce73dba1183bdbd8ec37a57d7ac76', 'category', 'fun.entertainment', NULL),
+  (1, X'fcfd3c9d7a5a8d09a855558035ce9acb', 'category', 'fees.interest', NULL),
   (1, X'582f32d1948d86c69031257bc3e4d2b0', 'workout_kind', 'run', NULL),
   (1, X'2230246d20df882ab550f6bc058bf9fd', 'workout_kind', 'walk', NULL),
   (1, X'21814a05693187e883de71157a826508', 'workout_kind', 'cycle', NULL),

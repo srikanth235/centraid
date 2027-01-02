@@ -5,6 +5,8 @@ pub mod cache;
 pub mod cartridge;
 #[cfg(feature = "engine")]
 pub mod engine;
+#[cfg(any(feature = "engine", test))]
+mod forced;
 pub mod generate;
 pub mod sampling;
 pub mod wire;
@@ -29,8 +31,11 @@ pub const ON_SIMULATOR: bool = cfg!(all(
     any(target_abi = "sim", target_arch = "x86_64")
 ));
 
-/// Default context window (4096 tokens).
-pub const DEFAULT_CONTEXT: u32 = 4096;
+/// The working sequence and the pinned prefix; recurrent state is allocated for each.
+pub const SEQUENCES: u32 = 2;
+
+/// Default context window (8192 tokens).
+pub const DEFAULT_CONTEXT: u32 = 8192;
 
 /// Engine configuration for the target device.
 #[derive(Debug, Clone)]
@@ -111,6 +116,7 @@ impl centraid_assist::model::Model for DevScriptModel {
             tokens_generated: u32::try_from(reply.split_whitespace().count().max(1)).unwrap_or(1),
             text: reply,
             decision_prob: Some(1.0),
+            clarify_prob: None,
         })
     }
 
@@ -164,6 +170,11 @@ fn dev_chat_script() -> Option<Box<dyn centraid_assist::model::ModelLoader>> {
 pub fn process_host() -> Arc<ModelHost> {
     static HOST: OnceLock<Arc<ModelHost>> = OnceLock::new();
     Arc::clone(HOST.get_or_init(|| {
+        // The arm64 ggml is built for dotprod; without it the first kernel is a SIGILL.
+        #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+        if !std::arch::is_aarch64_feature_detected!("dotprod") {
+            return Arc::new(ModelHost::unsupported_phone());
+        }
         let loader: Box<dyn centraid_assist::model::ModelLoader> =
             dev_chat_script().unwrap_or_else(|| Box::new(LlamaLoader::default()));
         Arc::new(ModelHost::new(loader))
@@ -181,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_context_costs_a_hundred_and_twenty_mebibytes_of_cache() {
+    fn the_default_context_keeps_its_cache_under_ninety_mebibytes() {
         const FULL_ATTENTION_LAYERS: u64 = 6;
         const KV_HEADS: u64 = 2;
         const HEAD_DIM: u64 = 256;
@@ -190,7 +201,6 @@ mod tests {
         const LINEAR_LAYERS: u64 = 18;
         const RECURRENT: u64 = 16 * 128 * 128 * 4;
         const CONVOLUTION: u64 = 3 * 6144 * 4;
-        const PINNED_SEQ_SLOTS: u64 = 2;
         const MIB: u64 = 1 << 20;
 
         let f16_kv_bytes = FULL_ATTENTION_LAYERS
@@ -200,14 +210,14 @@ mod tests {
             * 2
             * u64::from(Config::default().context);
         let q8_kv_bytes = f16_kv_bytes * Q8_0_BYTES / (2 * Q8_0_ELEMS);
-        let recurrent_bytes = PINNED_SEQ_SLOTS * LINEAR_LAYERS * (RECURRENT + CONVOLUTION);
-        assert!(q8_kv_bytes <= 26 * MIB, "Q8_0 KV {q8_kv_bytes} bytes");
+        let recurrent_bytes = u64::from(SEQUENCES) * LINEAR_LAYERS * (RECURRENT + CONVOLUTION);
+        assert!(q8_kv_bytes <= 51 * MIB, "Q8_0 KV {q8_kv_bytes} bytes");
         assert!(
             recurrent_bytes < 40 * MIB,
             "recurrent {recurrent_bytes} bytes"
         );
         assert!(
-            (q8_kv_bytes + recurrent_bytes) / MIB < 70,
+            (q8_kv_bytes + recurrent_bytes) / MIB < 90,
             "{} MiB",
             (q8_kv_bytes + recurrent_bytes) / MIB
         );

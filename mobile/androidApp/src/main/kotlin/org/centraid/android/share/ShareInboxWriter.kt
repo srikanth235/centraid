@@ -7,6 +7,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.security.SecureRandom
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 internal object ShareInboxWriter {
@@ -24,6 +26,16 @@ internal object ShareInboxWriter {
     const val MAX_FILE_BYTES: Long = 512L * 1024L * 1024L
     const val MAX_TEXT_BYTES: Int = 1024 * 1024
     private val random = SecureRandom()
+    private val drainLock = Mutex()
+
+    suspend fun drainPending(inboxDir: File, drain: suspend (File) -> Unit) {
+        drainLock.withLock {
+            if (hasPendingItems(inboxDir)) drain(inboxDir)
+        }
+    }
+
+    private fun validItemId(id: String): Boolean =
+        id.isNotBlank() && !id.startsWith('.') && '/' !in id && '\\' !in id
 
     fun inboxDir(context: Context): File = File(context.applicationContext.filesDir, INBOX_DIR)
 
@@ -198,16 +210,7 @@ internal object ShareInboxWriter {
         receivedAtMs: Long,
         writePayload: (FileOutputStream) -> Unit,
     ): File {
-        require(
-            uuid.isNotBlank() &&
-                !uuid.contains('/') &&
-                !uuid.contains('\\') &&
-                !uuid.startsWith(".") &&
-                uuid != "." &&
-                uuid != "..",
-        ) {
-            "invalid share-in item uuid"
-        }
+        require(validItemId(uuid)) { "invalid share-in item uuid" }
         if (!inboxDir.exists() && !inboxDir.mkdirs()) {
             throw IOException("could not create share inbox directory")
         }

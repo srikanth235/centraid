@@ -49,7 +49,7 @@ fn the_person_picker_searches_and_done_puts_a_person_on_and_takes_them_off() {
         .expect("the byte store opens");
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
         "create-doc",
     );
@@ -132,6 +132,12 @@ fn a_locker_item_is_linked_by_hand_to_an_account_a_place_or_a_person() {
         "never-render-this-secret",
     );
     handle.locker_lock().expect("lock");
+    command(
+        &handle,
+        "note.add",
+        json!({"title":"Priya journal", "body":"Hidden detail"}),
+        "unrelated-note",
+    );
     let priya = person(&handle, "Priya");
     let home = command(&handle, "place.add", json!({ "title": "Home" }), "add-home")["id"]
         .as_str()
@@ -152,6 +158,23 @@ fn a_locker_item_is_linked_by_hand_to_an_account_a_place_or_a_person() {
     let drawn = text(&picker);
     assert!(
         drawn.contains("Priya") && drawn.contains("Home") && drawn.contains("Link to"),
+        "{drawn}"
+    );
+    assert!(
+        !drawn.contains("Priya journal") && !drawn.contains("Hidden detail"),
+        "{drawn}"
+    );
+    let narrowed = first(change_text(
+        &handle,
+        picker.instance,
+        "field/picker_query",
+        "Priya",
+    ));
+    let drawn = text(&narrowed);
+    assert!(
+        drawn.contains(&format!("pick/{priya}"))
+            && !drawn.contains("Priya journal")
+            && !drawn.contains("Hidden detail"),
         "{drawn}"
     );
     tap(&handle, picker.instance, &format!("pick/{priya}"));
@@ -196,7 +219,7 @@ fn not_them_lasts_only_until_the_transaction_page_is_opened_again() {
     let txn = command(
         &handle,
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-04", "amount_minor": -120_000, "title": "UPI PRIYA R 4412" }),
+        json!({ "account_id": account, "posted_on": "2026-11-04", "amount": "1200.00", "flow": "out", "title": "UPI PRIYA R 4412" }),
         "add-txn",
     )["id"]
         .as_str()
@@ -245,13 +268,13 @@ fn what_is_about_a_person_is_listed_from_a_folder_too_and_opens() {
         .expect("the byte store opens");
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
         "create-doc",
     );
     let folder = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Home papers" }),
         "create-folder",
     )["id"]
@@ -261,7 +284,7 @@ fn what_is_about_a_person_is_listed_from_a_folder_too_and_opens() {
     command(
         &handle,
         "entity.move",
-        json!({ "ids": [DOC], "parent": folder }),
+        json!({ "ids": [DOC], "parent_id": folder }),
         "move-doc",
     );
     let maya = person(&handle, "Maya");
@@ -287,7 +310,7 @@ fn a_documents_tag_is_drawn_once() {
         .expect("the byte store opens");
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
         "create-doc",
     );
@@ -310,21 +333,21 @@ fn any_item_links_to_any_other_from_its_page_or_menu_and_locker_is_not_offered()
     let id = |made: serde_json::Value| made["id"].as_str().expect("id").to_owned();
     let dinner = id(command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Dinner", "starts": "2026-11-26T19:00", "ends": "2026-11-26T20:00",
                 "timing": "floating" }),
         "dinner",
     ));
     let note = id(command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Menu ideas", "body": "Soup" }),
         "note",
     ));
     command(
         &handle,
         "locker.add_item",
-        json!({ "item_id": ITEM, "title": "Menu login", "type": "login" }),
+        json!({ "id": ITEM, "title": "Menu login", "type": "login" }),
         "locker",
     );
     let page = open(&handle, &format!("calendar/event/{dinner}"), false);
@@ -344,4 +367,156 @@ fn any_item_links_to_any_other_from_its_page_or_menu_and_locker_is_not_offered()
     assert!(drawn.contains(&format!("#linked/{note}")), "{drawn}");
     let shown = text(&open(&handle, &format!("notes/note/{note}/linked"), false));
     assert!(shown.contains(&format!("#linked/{dinner}")), "{shown}");
+}
+
+#[test]
+fn a_document_and_a_person_show_every_person_beyond_the_first_fifty() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "many-people");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("the byte store opens");
+    command(
+        &handle,
+        "document.add",
+        json!({
+            "id":DOC,"title":"Roster","body_text":"Club","media_type":"text/plain"
+        }),
+        "roster",
+    );
+    let manager = person(&handle, "Manager");
+    for i in 0..51 {
+        let name = format!("Member {i:02}");
+        let id = person(&handle, &name);
+        command(
+            &handle,
+            "person.add_relationship",
+            json!({
+                 "id":manager,"related_id":id,"kind":"report","name":name
+            }),
+            &format!("report-{i}"),
+        );
+        command(
+            &handle,
+            "edge.add",
+            json!({"from":DOC,"to":id,"rel":"about"}),
+            &format!("about-{i}"),
+        );
+    }
+    for route in [format!("docs/doc/{DOC}"), format!("person/{manager}")] {
+        let shown = text(&open(&handle, &route, true));
+        for i in 0..51 {
+            assert!(shown.contains(&format!("Member {i:02}")), "{route}, {i}");
+        }
+    }
+}
+
+#[test]
+fn a_document_can_pick_one_of_two_notes_with_the_same_name_by_its_words() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-link-preview");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("open store");
+    command(
+        &handle,
+        "document.add",
+        json!({"id": DOC, "title":"Ruby Document","body_text":"DeepQuartz", "media_type":"text/plain"}),
+        "doc",
+    );
+    let make = |key: &str, body: &str| {
+        command(
+            &handle,
+            "note.add",
+            json!({"title":"Ruby Journal", "body":body}),
+            key,
+        )["id"]
+            .as_str()
+            .expect("note")
+            .to_owned()
+    };
+    let first_note = make("one", "# Ruby Journal\n- [ ] DeepQuartz plan");
+    let second_note = make("two", "River walk");
+    let trashed = make("trash", "DeepQuartz old draft");
+    command(&handle, "entity.trash", json!({"ids":[trashed]}), "remove");
+    let picker = open(&handle, &format!("person-link/linked/{DOC}"), false);
+    let check_pair = |drawn: String| {
+        assert!(
+            drawn.contains("snippet=\"DeepQuartz plan\"")
+                && drawn.contains("snippet=\"River walk\""),
+            "{drawn}"
+        );
+        assert!(
+            !drawn.contains("old draft") && !drawn.contains(&format!("#pick/{DOC}")),
+            "{drawn}"
+        );
+    };
+    check_pair(text(&picker));
+    check_pair(text(&first(change_text(
+        &handle,
+        picker.instance,
+        "field/picker_query",
+        "Ruby",
+    ))));
+    let narrowed = first(super::room_support::change_text_seq(
+        &handle,
+        picker.instance,
+        "field/picker_query",
+        2,
+        "DeepQuart",
+    ));
+    let drawn = text(&narrowed);
+    assert!(drawn.contains(&format!("#pick/{first_note}")), "{drawn}");
+    assert!(
+        !drawn.contains(&format!("#pick/{second_note}")) && !drawn.contains("old draft"),
+        "{drawn}"
+    );
+    tap(&handle, narrowed.instance, &format!("pick/{first_note}"));
+    let linked = reader(&handle)
+        .run(&entity_reads::LINKED, &Args::new().text("id", DOC))
+        .expect("links");
+    assert_eq!(linked.rows, [first_note]);
+    command(
+        &handle,
+        "entity.trash",
+        json!({"ids":[DOC]}),
+        "delete-source",
+    );
+    let stale = text(&open(&handle, &format!("person-link/linked/{DOC}"), false));
+    assert!(
+        !stale.contains("#pick/") && !stale.contains("DeepQuartz"),
+        "{stale}"
+    );
+}
+
+#[test]
+fn an_own_word_is_said_from_the_other_persons_side() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "relation-words");
+    let (ada, mia, leo) = (
+        person(&handle, "Ada"),
+        person(&handle, "Mia"),
+        person(&handle, "Leo"),
+    );
+    for (other, name, kind) in [(&mia, "Mia", "godmother"), (&leo, "Leo", "father")] {
+        command(
+            &handle,
+            "person.add_relationship",
+            json!({ "id": ada, "related_id": other, "name": name, "kind": kind }),
+            name,
+        );
+    }
+    let page = |id: &str| text(&open(&handle, &format!("person/{id}"), true));
+    let shown = page(&ada);
+    assert!(
+        shown.contains("Mia · godmother") && shown.contains("Leo · father"),
+        "{shown}"
+    );
+    assert!(page(&mia).contains("Ada · Mia is their godmother"));
+    assert!(page(&leo).contains("Ada · child"));
+    let words = text(&open(&handle, "people/relations", true));
+    assert!(
+        words.contains("Godmother") && !words.contains("\"Related\""),
+        "{words}"
+    );
 }

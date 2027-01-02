@@ -25,9 +25,20 @@ const SHOWN_FIRST: usize = 3;
 const PAGE: usize = 50;
 
 /// The app's own temporary copy of the chosen file, deleted when this goes.
-struct Chosen {
-    path: PathBuf,
-    name: String,
+pub(super) struct Chosen {
+    pub path: PathBuf,
+    pub name: String,
+    pub media_type: String,
+}
+
+impl Chosen {
+    pub(super) fn of(file: &wire::ShellPickedItem) -> Self {
+        Self {
+            path: PathBuf::from(&file.path),
+            name: file.name.clone(),
+            media_type: file.media_type.clone(),
+        }
+    }
 }
 
 impl Drop for Chosen {
@@ -56,26 +67,30 @@ impl ChooseFile {
     }
 
     fn unlocked(&mut self, e: &Event<'_>, answer: Option<&Answer>) -> Outcome {
-        match answer {
-            Some(Answer::Owner(owner)) if owner.passed => match e.door.locker_unlock() {
-                Ok(_) => return self.read(e),
-                Err(_) => {
-                    self.waiting = None;
-                    return Outcome::refuse(&words::wall_unlock_failed(EN));
-                }
-            },
-            Some(Answer::Owner(owner)) if owner.no_passcode => {
-                self.waiting = None;
-                return Outcome::refuse(&words::wall_no_passcode(EN));
-            }
-            Some(Answer::Owner(owner)) if !owner.cancelled => {
-                self.waiting = None;
-                let _ = e.door.locker_unlock_failed();
-                return Outcome::refuse(&words::wall_unlock_failed(EN));
-            }
-            _ => self.waiting = None,
+        let refused = match opened_for(e, answer) {
+            Ok(true) => return self.read(e),
+            Ok(false) => None,
+            Err(refused) => Some(refused),
+        };
+        self.waiting = None;
+        refused.map_or_else(Outcome::default, |refused| Outcome::refuse(&refused))
+    }
+}
+
+/// Opens Locker again for a file that waits: `false` when the member closed the check.
+pub(super) fn opened_for(e: &Event<'_>, answer: Option<&Answer>) -> Result<bool, String> {
+    match answer {
+        Some(Answer::Owner(owner)) if owner.passed => e
+            .door
+            .locker_unlock()
+            .map(|_| true)
+            .map_err(|_| words::wall_unlock_failed(EN)),
+        Some(Answer::Owner(owner)) if owner.no_passcode => Err(words::wall_no_passcode(EN)),
+        Some(Answer::Owner(owner)) if !owner.cancelled => {
+            let _ = e.door.locker_unlock_failed();
+            Err(words::wall_unlock_failed(EN))
         }
-        Outcome::default()
+        _ => Ok(false),
     }
 }
 
@@ -135,10 +150,7 @@ impl RoomScreen for ChooseFile {
             }
             ("import:chosen", Input::Effect(result)) => match result.outcome.as_ref() {
                 Some(Answer::Picked(picked)) => {
-                    let mut files = picked.items.iter().map(|file| Chosen {
-                        path: PathBuf::from(&file.path),
-                        name: file.name.clone(),
-                    });
+                    let mut files = picked.items.iter().map(Chosen::of);
                     self.waiting = files.next();
                     if e.door.locker_unlocked() {
                         self.read(e)

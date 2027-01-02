@@ -25,6 +25,7 @@ public class ShareInReceiverActivity : Activity() {
             runOnUiThread {
                 if ((result.written > 0 || result.failed > 0) && !isFinishing) {
                     val launch = Intent(this, MainActivity::class.java)
+                        .setAction(SHARE_READY)
                         .addFlags(
                             Intent.FLAG_ACTIVITY_NEW_TASK or
                                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -39,6 +40,7 @@ public class ShareInReceiverActivity : Activity() {
     }
 
     internal companion object {
+        const val SHARE_READY: String = "org.centraid.SHARE_READY"
         const val EXTRA_FAILED_ITEMS: String = "org.centraid.SHARE_IN_FAILED_ITEMS"
         private val ioExecutor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "centraid-share-in").apply { isDaemon = true }
@@ -100,7 +102,7 @@ public class ShareInReceiverActivity : Activity() {
         ): ShareInIngestResult {
             val streams = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             if (!streams.isNullOrEmpty()) {
-                return ingestItems(streams, byteLimit) { uri, remaining ->
+                return ingestItems(streams, byteLimit, oncePerSource = true) { uri, remaining ->
                     writeStream(context, uri, intent.type.orEmpty(), fromApp, inboxDir, remaining)
                 }
             }
@@ -121,16 +123,27 @@ public class ShareInReceiverActivity : Activity() {
             }
         }
 
-        private fun <T> ingestItems(items: List<T>, byteLimit: Long, write: (T, Long) -> File?): ShareInIngestResult {
+        private fun <T> ingestItems(
+            items: List<T>,
+            byteLimit: Long,
+            oncePerSource: Boolean = false,
+            write: (T, Long) -> File?,
+        ): ShareInIngestResult {
+            val batch = items.take(MAX_SHARE_ITEMS)
+            val savedSources = if (oncePerSource) mutableSetOf<T>() else null
             var remaining = byteLimit.coerceIn(0L, ShareInboxWriter.MAX_FILE_BYTES)
             var written = 0
-            for (item in items.take(MAX_SHARE_ITEMS)) {
+            for (item in batch) {
                 if (remaining == 0L) break
+                if (savedSources?.contains(item) == true) continue
                 val saved = runCatching { write(item, remaining) }.getOrNull() ?: continue
+                savedSources?.add(item)
                 remaining -= File(saved, ShareInboxWriter.PAYLOAD_FILE).length()
                 written += 1
             }
-            return ShareInIngestResult(written, items.size - written)
+            val requested = if (oncePerSource) batch.toSet().size else batch.size
+            val overLimit = items.size - batch.size
+            return ShareInIngestResult(written, requested - written + overLimit)
         }
 
         private fun writeStream(

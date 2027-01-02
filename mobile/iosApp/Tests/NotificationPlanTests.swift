@@ -1,4 +1,6 @@
+import CoreLocation
 import Foundation
+import UserNotifications
 import XCTest
 
 @testable import CentraidApp
@@ -7,6 +9,64 @@ import XCTest
 /// set from Rust, the explicit withdrawals, what the OS holds pending and delivered, and the plan
 /// that follows. The Android shell's `NotifyPlanTest` reads the same file.
 final class NotificationPlanTests: XCTestCase {
+    func testOnlyFloatingAlertsKeepTheSameLocalTimeAfterTravel() throws {
+        var device = Calendar(identifier: .gregorian)
+        device.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Kolkata"))
+        let wall = DateComponents(year: 2030, month: 4, day: 12, hour: 22, minute: 19)
+        let instant = try XCTUnwrap(device.date(from: wall))
+        let now = instant.addingTimeInterval(-3600)
+        var item = Centraid_Core_V1_PendingNotification()
+        item.notificationID = "travel"
+        item.zone = device.timeZone.identifier
+        item.fireLocal = "2030-04-12T22:19"
+        item.fireAtMs = Int64(instant.timeIntervalSince1970 * 1000)
+
+        let fixed = try XCTUnwrap(Notifications.request(item, now: now)?.trigger as? UNCalendarNotificationTrigger)
+        item.followsDeviceZone = true
+        let floating = try XCTUnwrap(Notifications.request(item, now: now)?.trigger as? UNCalendarNotificationTrigger)
+        XCTAssertEqual(fixed.dateComponents.timeZone, device.timeZone)
+        XCTAssertNil(floating.dateComponents.timeZone)
+        XCTAssertEqual(device.date(from: floating.dateComponents), instant)
+
+        device.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Dubai"))
+        XCTAssertEqual(device.date(from: fixed.dateComponents), instant)
+        XCTAssertEqual(device.date(from: floating.dateComponents), device.date(from: wall))
+        XCTAssertNotEqual(device.date(from: floating.dateComponents), instant)
+    }
+
+    func testChangingZonePolicyDoesNotReschedulePastAlertsOrDelayReceipts() throws {
+        let now = Date(timeIntervalSince1970: 60)
+        var item = Centraid_Core_V1_PendingNotification()
+        item.notificationID = "past"
+        item.fireAtMs = 60_000
+        item.fireLocal = "1970-01-01T00:01"
+        item.zone = "UTC"
+        for follows in [false, true] {
+            item.followsDeviceZone = follows
+            item.immediate = false
+            XCTAssertNil(Notifications.request(item, now: now))
+            item.immediate = true
+            let receipt = try XCTUnwrap(Notifications.request(item, now: now))
+            XCTAssertNil(receipt.trigger)
+        }
+    }
+
+    func testAPlaceIsWatchedOnTheWayInOrOutForAsLongAsItIsWanted() throws {
+        for leave in [false, true] {
+            let item: Centraid_Core_V1_PendingNotification = .with {
+                $0.notificationID = "market"
+                $0.place = .with { $0.lat = 12.97; $0.lon = 77.59; $0.radiusM = 150; $0.leave = leave }
+            }
+            let request = try XCTUnwrap(Notifications.request(item, now: Date()))
+            let trigger = try XCTUnwrap(request.trigger as? UNLocationNotificationTrigger)
+            let region = try XCTUnwrap(trigger.region as? CLCircularRegion)
+            XCTAssertTrue(trigger.repeats)
+            XCTAssertEqual([region.notifyOnEntry, region.notifyOnExit], [!leave, leave])
+            XCTAssertEqual(region.radius, 150)
+            XCTAssertEqual(region.center.latitude, 12.97)
+        }
+    }
+
     private func fixture() throws -> [String: Any] {
         // Tests/ -> iosApp -> mobile -> the repository root.
         let root = URL(fileURLWithPath: #filePath)
@@ -28,6 +88,7 @@ final class NotificationPlanTests: XCTestCase {
                 out.notificationID = item["id"] as? String ?? ""
                 out.fireAtMs = (item["fire_at_ms"] as? NSNumber)?.int64Value ?? 0
                 out.immediate = item["immediate"] as? Bool ?? false
+                if item["place"] as? Bool == true { out.place = .init() }
                 return out
             }
             let plan = NotificationPlan.reconcile(
@@ -43,6 +104,22 @@ final class NotificationPlanTests: XCTestCase {
             XCTAssertEqual(plan.schedule.map(\.notificationID), expected["schedule"], name)
             XCTAssertEqual(plan.post.map(\.notificationID), expected["post"], name)
         }
+    }
+
+    func testADoseOffersTakenSkipAndSnoozeAndEachPressKeepsItsVerb() throws {
+        var category = Centraid_Core_V1_NotificationCategory()
+        category.categoryID = "alert.medicine"
+        let pairs: [(Centraid_Core_V1_NotificationVerb, String)] = [(.done, "Taken"), (.skip, "Skip")]
+        category.actions = pairs.map { verb, label in
+            var action = Centraid_Core_V1_NotificationAction()
+            action.verb = verb
+            action.label = label
+            return action
+        }
+        let built = try XCTUnwrap(Notifications.notificationCategories(from: [category]).first)
+        XCTAssertEqual(built.actions.map(\.title), ["Taken", "Skip"])
+        let verbs = built.actions.map { Notifications.verb(forActionIdentifier: $0.identifier) }
+        XCTAssertEqual(verbs, [.done, .skip])
     }
 
     func testRetainedFiredCardSurvivesAnEmptyFutureAndLiveSet() {

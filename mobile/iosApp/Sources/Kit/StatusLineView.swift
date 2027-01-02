@@ -16,6 +16,7 @@ enum StatusLineDismiss {
 struct StatusLineView: View {
     let status: Centraid_Core_V1_StatusLine
     var identifier: String = "status-action"
+    var onDismiss: (() -> Void)? = nil
     var onAct: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -72,6 +73,7 @@ struct StatusLineView: View {
     }
 
     private func dismiss() {
+        onDismiss?()
         if reduceMotion {
             gone = message
         } else {
@@ -89,7 +91,7 @@ struct StatusLineView: View {
             let stacked = StatusLineVerb.standsBelow(status.actionLabel, largest: dynamicTypeSize.isAccessibilitySize)
             let layout = stacked
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 12))
             let line = layout {
                 Text(status.sentence)
                     .kitType(.row)
@@ -105,9 +107,9 @@ struct StatusLineView: View {
                             .fixedSize(horizontal: !stacked, vertical: true)
                             .multilineTextAlignment(.leading)
                             .foregroundStyle(Theme.adaptive("onAccent"))
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 14)
                             .padding(.vertical, stacked ? 4 : 0)
-                            .frame(minHeight: 28)
+                            .frame(minHeight: 32)
                             .background(Surface.ink, in: KitPillShape())
                             .padding(.vertical, stacked ? 8 : 0)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -141,6 +143,33 @@ struct StatusLineView: View {
     }
 }
 
+private extension Centraid_Core_V1_RoomStatusLine {
+    var kitStatus: Centraid_Core_V1_StatusLine {
+        .with {
+            $0.sentence = sentence
+            $0.actionLabel = actionLabel
+            $0.refused = refused
+            $0.kind = kind
+            $0.seq = seq
+        }
+    }
+}
+
+extension StatusLineView {
+    init(roomStatus: Centraid_Core_V1_RoomStatusLine, onTap: @escaping (String) -> Void) {
+        let selector = roomStatus.actionSelectorID
+        self.init(
+            status: roomStatus.kitStatus,
+            identifier: selector.isEmpty ? "status-action" : selector,
+            onAct: selector.isEmpty ? nil : { onTap(selector) }
+        )
+    }
+
+    init(notice: Centraid_Core_V1_RoomStatusLine, onDismiss: @escaping () -> Void) {
+        self.init(status: notice.kitStatus, identifier: "status-dismiss", onDismiss: onDismiss, onAct: onDismiss)
+    }
+}
+
 enum StatusLineVerb {
     /// A key of a few words has no room beside the sentence.
     static func standsBelow(_ label: String, largest: Bool) -> Bool { largest || label.count > 14 }
@@ -152,15 +181,11 @@ struct KitStatusPill: ViewModifier {
     var refused = false
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private var beside: Bool { acts && !dynamicTypeSize.isAccessibilitySize }
 
     func body(content: Content) -> some View {
         content
             .padding(.leading, 16)
-            .padding(.trailing, beside ? 6 : 16)
-            .padding(.vertical, acts && (refused || !beside) ? 6 : 0)
+            .padding(.trailing, acts ? 6 : 16)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)
             .background(Surface.card, in: shape)
             .overlay(shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))

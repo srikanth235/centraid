@@ -9,6 +9,7 @@ use centraid_vault::CommandStatus;
 use super::desired::Words;
 use super::outbox::{self, Ran, Runner};
 use super::scheduler::{Said, Scheduler, watches};
+use super::snooze::Choices;
 use crate::error::Result;
 use crate::handle::HandleState;
 use crate::screens::ScreenCtx;
@@ -37,7 +38,11 @@ impl Service {
     }
 }
 
-struct Commands<'a>(&'a HandleState);
+struct Commands<'a> {
+    state: &'a HandleState,
+    zone: &'a str,
+    now_ms: i64,
+}
 
 impl Runner for Commands<'_> {
     fn run(
@@ -46,11 +51,19 @@ impl Runner for Commands<'_> {
         input: &serde_json::Value,
         key: &str,
     ) -> std::result::Result<Ran, String> {
-        match self.0.command(name, input, key) {
+        match self.state.command(name, input, key) {
             Ok(outcome) if outcome.status == CommandStatus::Executed || outcome.replayed => {
                 Ok(Ran::Done)
             }
             Ok(outcome) => Ok(Ran::Declined(outcome.reason.unwrap_or_default())),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn snooze_cycle(&self, until_ms: i64) -> std::result::Result<Ran, String> {
+        match self.state.snooze_cycle(self.zone, self.now_ms, until_ms) {
+            Ok(true) => Ok(Ran::Done),
+            Ok(false) => Ok(Ran::Declined(String::new())),
             Err(error) => Err(error.to_string()),
         }
     }
@@ -83,6 +96,14 @@ impl HandleState {
         service.scheduler.ask_permission();
         self.notify_push();
         Ok(())
+    }
+
+    pub(crate) fn screen_place_cap(&self) -> usize {
+        self.notify
+            .get()
+            .map_or(super::desired::DEFAULT_PLACE_CAP, |service| {
+                service.scheduler.place_cap()
+            })
     }
 
     pub(crate) fn screen_notify_facts(&self) -> Option<wire::NotificationsScheduled> {
@@ -128,11 +149,34 @@ impl HandleState {
         }
     }
 
-    /// The set as it should be now, when it moved.
-    fn notify_set(&self, service: &Service) -> Result<Option<wire::ScheduleNotifications>> {
+    fn snooze_choices(&self) -> Choices {
+        let stored = self
+            .device()
+            .ok()
+            .and_then(|store| store.get(super::snooze::KEY).ok().flatten());
+        Choices::read(stored.as_deref())
+    }
+
+    /// The set as it should be now: when it moved, or always when it is asked for `whole`.
+    fn notify_set(
+        &self,
+        service: &Service,
+        whole: bool,
+    ) -> Result<Option<wire::ScheduleNotifications>> {
         let now = ScreenCtx::now_ms(self).unwrap_or_default();
         let owner_vault_id = self.device_vault_id();
-        service.scheduler.set_details(self.details_shown());
+        let details = self.details_shown();
+        service.scheduler.set_details(details);
+        service.scheduler.offer(
+            "health",
+            self.health_offer(
+                &service.scheduler.zone(),
+                now,
+                details,
+                service.words.as_ref(),
+            ),
+        );
+        service.scheduler.set_snoozes(self.snooze_choices());
         self.with_vault(|vault| {
             if vault.self_id()?.is_none() {
                 return Err(crate::error::CoreError::Unpaired);
@@ -146,12 +190,17 @@ impl HandleState {
             }
             vault
                 .read(|connection| {
-                    Ok(service.scheduler.refresh(
-                        connection,
-                        &owner_vault_id,
-                        now,
-                        service.words.as_ref(),
-                    ))
+                    let words = service.words.as_ref();
+                    Ok(if whole {
+                        service
+                            .scheduler
+                            .whole(connection, &owner_vault_id, now, words)
+                            .map(Some)
+                    } else {
+                        service
+                            .scheduler
+                            .refresh(connection, &owner_vault_id, now, words)
+                    })
                 })
                 .map_err(Into::into)
         })?
@@ -173,6 +222,9 @@ impl HandleState {
                 type_url: "centraid.core.v1.NotifyRequest".to_owned(),
             })?;
         let mut results = Vec::new();
+        // The event stream may give the same set first. A launch learns its vault from the answer,
+        // and an app opened only for a press may be gone before it hears an event.
+        let whole = matches!(&request.kind, Some(K::Launched(_) | K::Presses(_)));
         match &request.kind {
             Some(K::Launched(launched)) => {
                 service.scheduler.launched(launched);
@@ -198,11 +250,17 @@ impl HandleState {
                     .replay
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let zone = service.scheduler.zone();
                 results = outbox::replay(
                     &presses.items,
                     &self.device_vault_id(),
                     now,
-                    &Commands(self),
+                    &zone,
+                    &Commands {
+                        state: self,
+                        zone: &zone,
+                        now_ms: now,
+                    },
                     &outbox::DeviceLedger(&device),
                 );
             }
@@ -210,7 +268,14 @@ impl HandleState {
         }
         Ok(wire::NotifyResponse {
             results,
-            schedule: self.notify_set(service)?,
+            schedule: self
+                .notify_set(service, whole)
+                .map_err(|error| match error {
+                    crate::error::CoreError::Unpaired if self.vault_unopened() => {
+                        crate::error::CoreError::VaultNotOpen
+                    }
+                    error => error,
+                })?,
         })
     }
 
@@ -220,12 +285,10 @@ impl HandleState {
         let Some(service) = self.notify.get() else {
             return;
         };
-        if tables.iter().any(|table| {
-            matches!(
-                table.as_str(),
-                "event" | "task" | "entity" | "vault" | "measurement" | "workout" | "reading"
-            )
-        }) {
+        if tables
+            .iter()
+            .any(|table| centraid_domain::apps::widgets::watches(table))
+        {
             self.widget_refresh(service);
         }
         if !tables.iter().any(|table| watches(table)) {
@@ -242,20 +305,28 @@ impl HandleState {
             .is_some_and(|service| service.scheduler.hour_cycle_12())
     }
 
-    /// The shell reported the phone's 12 or 24 hour setting (`Environment.hour_cycle_12`). When it
-    /// changed, what words a time is written again: the widgets, the pending notifications and
-    /// every open room.
-    pub(crate) fn hear_hour_cycle(&self, twelve: bool) {
-        let Some(service) = self.notify.get() else {
-            return;
-        };
-        if !service.scheduler.hear_hour_cycle(twelve) {
-            return;
+    pub(crate) fn hear_clock(&self, environment: &wire::Environment) {
+        let zone = environment.zone.as_str();
+        let zone = (!zone.is_empty() && centraid_vault::time::FireZone::named(zone).is_ok())
+            .then_some(zone);
+        let mut changed = false;
+        if let Some(service) = self.notify.get() {
+            changed = service
+                .scheduler
+                .hear_clock(environment.hour_cycle_12, zone);
+            if changed {
+                self.widget_refresh(service);
+                self.events().refresh_notifications();
+            }
         }
-        self.widget_refresh(service);
-        self.events().refresh_notifications();
         if let Some(rooms) = self.rooms.get() {
-            rooms.environment_changed(self);
+            rooms.environment_changed(self, zone, changed);
+        }
+    }
+
+    pub(crate) fn refresh_visible_widgets(&self) {
+        if let Some(service) = self.notify.get() {
+            self.widget_refresh(service);
         }
     }
 
@@ -267,10 +338,8 @@ impl HandleState {
         match self.with_vault(|vault| Ok(vault.self_id()?.is_some())) {
             Ok(true) => {}
             Ok(false) | Err(crate::error::CoreError::Unpaired) => {
-                for key in ["widget.today", "widget.health"] {
-                    if let Err(reason) = store.delete_core_owned(key) {
-                        tracing::warn!(key, %reason, "could not clear an unowned widget snapshot");
-                    }
+                if let Err(reason) = store.delete_core_owned(crate::device::member_widgets::KEY) {
+                    tracing::warn!(%reason, "could not clear an unowned widget snapshot");
                 }
                 self.widget_snapshots_changed();
                 return;
@@ -284,13 +353,12 @@ impl HandleState {
         let refresh = self.with_vault(|vault| {
             vault
                 .read(|connection| {
-                    Ok(crate::device::widget::refresh(
+                    Ok(crate::device::member_widgets::refresh(
                         connection,
                         &store,
                         now,
                         &zone,
                         &self.device_vault_id(),
-                        service.words.as_ref(),
                         service.scheduler.hour_cycle_12(),
                     ))
                 })
@@ -318,9 +386,11 @@ impl HandleState {
         let Some(service) = self.notify.get() else {
             return Ok(None);
         };
-        Ok(self.notify_set(service)?.map(|schedule| wire::Event {
-            kind: Some(wire::event::Kind::Notify(Box::new(schedule))),
-        }))
+        Ok(self
+            .notify_set(service, false)?
+            .map(|schedule| wire::Event {
+                kind: Some(wire::event::Kind::Notify(Box::new(schedule))),
+            }))
     }
 
     /// The scheduler, for a producer that offers notices of its own (the backup's).

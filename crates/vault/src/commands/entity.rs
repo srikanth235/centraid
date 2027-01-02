@@ -96,12 +96,23 @@ pub(crate) fn lookup_live(
     connection: &Connection,
     id: &str,
 ) -> Result<std::result::Result<Found, String>> {
-    Ok(lookup(connection, id)?.and_then(|found| {
-        if found.deleted_at.is_some() {
-            Err(format!("Restore “{}” from Trash first.", found.title))
-        } else {
-            Ok(found)
-        }
+    let found = match lookup(connection, id)? {
+        Ok(found) if found.deleted_at.is_some() => found,
+        other => return Ok(other),
+    };
+    let title = if found.kind == Kind::Note && found.title.trim().is_empty() {
+        connection.query_row(
+            "SELECT sort_title FROM note WHERE id = ?1",
+            [crate::id::parse_id_bytes(id)?],
+            |row| row.get(0),
+        )?
+    } else {
+        found.title
+    };
+    Ok(Err(if title.trim().is_empty() {
+        format!("Restore this {} from Trash first.", found.kind.noun())
+    } else {
+        format!("Restore “{title}” from Trash first.")
     }))
 }
 
@@ -124,12 +135,11 @@ fn expected_rev(ctx: &CommandCtx<'_, '_>) -> Option<i64> {
         .and_then(serde_json::Value::as_i64)
 }
 
-/// The record a guarded save is of: `id`, or `item_id` for Locker's commands, or the one line a
+/// The record a guarded save is of: `id`, or the one line a
 /// command that files many (`ids`) was given. A save of several records names no revision, so
 /// none is held to one.
 fn subject<'a>(ctx: &'a CommandCtx<'_, '_>) -> Option<&'a str> {
     ctx.optional_str("id")
-        .or_else(|| ctx.optional_str("item_id"))
         .or_else(|| match ctx.input.get("ids")?.as_array()?.as_slice() {
             [only] => only.as_str(),
             _ => None,
@@ -391,13 +401,10 @@ pub(crate) fn home_refusal(
         if kind.spec().may_be_top {
             return Ok(None);
         }
-        let homes: Vec<String> = connection
-            .prepare_cached("SELECT home_kind FROM home_shape WHERE kind = ?1 ORDER BY home_kind")?
-            .query_map([kind.as_str()], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let homes: Vec<String> = homes
+        let homes: Vec<String> = kind
+            .parent_kinds()
             .iter()
-            .map(|home| Kind::parse(home).map_or_else(|| home.clone(), Kind::noun))
+            .map(|home| Kind::parse(home).map_or_else(|| home.to_string(), Kind::noun))
             .collect();
         return Ok(Some(format!(
             "That {} has to go in a {}.",
@@ -410,26 +417,29 @@ pub(crate) fn home_refusal(
         Err(sentence) => return Ok(Some(sentence)),
     };
     let parent_bytes = crate::id::parse_id_bytes(parent_id)?;
-    let allowed: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM home_shape WHERE kind = ?1 AND home_kind = ?2)",
-        [kind.as_str(), parent.kind.as_str()],
-        |row| row.get(0),
-    )?;
-    if !allowed {
+    if !kind.parent_kinds().contains(&parent.kind.as_str()) {
         return Ok(Some(format!(
             "That {} can’t go inside a {}.",
             kind.noun(),
             parent.kind.noun()
         )));
     }
-    let shallow = |kind: &str, home: &str| -> Result<bool> {
-        Ok(connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM home_shape WHERE kind = ?1 AND home_kind = ?2 AND shallow = 1)",
-            [kind, home],
+    if kind == Kind::Goal
+        && let Some(id) = id
+    {
+        let same_currency: bool = connection.query_row(
+            "SELECT a.currency = b.currency FROM entity e JOIN account a ON a.id=e.parent_id
+             JOIN account b ON b.id=?2 WHERE e.id=?1",
+            rusqlite::params![crate::id::parse_id_bytes(id)?, parent_bytes],
             |row| row.get(0),
-        )?)
-    };
-    if shallow(kind.as_str(), parent.kind.as_str())? {
+        )?;
+        if !same_currency {
+            return Ok(Some(
+                "Choose an account in the same currency as the goal.".to_owned(),
+            ));
+        }
+    }
+    if kind.shallow_parent_kinds().contains(&parent.kind.as_str()) {
         let parent_is_nested: bool = connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM entity p JOIN home_shape h
                               ON h.kind = p.kind AND h.home_kind = p.parent_kind AND h.shallow = 1
@@ -448,7 +458,7 @@ pub(crate) fn home_refusal(
             let has_nested: bool = connection.query_row(
                 "SELECT EXISTS (SELECT 1 FROM entity c JOIN home_shape h
                                   ON h.kind = c.kind AND h.home_kind = c.parent_kind AND h.shallow = 1
-                                 WHERE c.parent_id = ?1 AND c.deleted_at IS NULL)",
+                                 WHERE c.parent_id = ?1)",
                 [id_bytes],
                 |row| row.get(0),
             )?;
@@ -532,13 +542,13 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.connection(),
         found.kind,
         Some(&found.id),
-        ctx.optional_str("parent"),
+        ctx.optional_str("parent_id"),
     )
 }
 
 #[derive(serde::Deserialize)]
 struct MoveInput {
-    parent: Option<String>,
+    parent_id: Option<String>,
 }
 
 fn pre_move_each(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -551,7 +561,7 @@ fn move_entity(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let ids = ctx.target_ids();
     let mut moved = Vec::new();
     for id in &ids {
-        if move_home(ctx, id, input.parent.as_deref())? {
+        if move_home(ctx, id, input.parent_id.as_deref())? {
             moved.push(id.clone());
         }
     }
@@ -651,9 +661,33 @@ fn category_purge_scope(connection: &Connection, root: &str) -> Result<Vec<Strin
 }
 
 /// A sentence when this kind of entity cannot be purged as it stands.
-fn purge_refusal(connection: &Connection, found: &Found) -> Result<Option<String>> {
+fn purge_refusal(
+    connection: &Connection,
+    found: &Found,
+    due_by: Option<i64>,
+    remaining: Option<usize>,
+) -> Result<Option<String>> {
     if let Some(sentence) = protected(connection, found)? {
         return Ok(Some(sentence));
+    }
+    if found.kind == Kind::Account {
+        let account = crate::id::parse_id_bytes(&found.id)?;
+        let limit = remaining.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1);
+        let protected: bool = connection.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM (SELECT id FROM txn WHERE account_id = ?1 LIMIT ?2) t
+                JOIN entity e ON e.id = t.id
+                WHERE e.deleted_at IS NULL OR e.purge_at > ?3
+            )",
+            rusqlite::params![account, limit, due_by],
+            |row| row.get(0),
+        )?;
+        if protected {
+            return Ok(Some(format!(
+                "This account has a restored transaction. Restore “{}” before deleting it.",
+                found.title
+            )));
+        }
     }
     if found.kind == Kind::Category {
         let found_bytes = crate::id::parse_id_bytes(&found.id)?;
@@ -667,7 +701,7 @@ fn purge_refusal(connection: &Connection, found: &Found) -> Result<Option<String
             .optional()?;
         if live_group.is_none() {
             let scope = category_purge_scope(connection, &found.id)?;
-            let affected = crate::commands::txn::ungrouped_purge_transactions(connection, &scope)?;
+            let affected = crate::commands::txn::ungrouped_purge_txns(connection, &scope)?;
             if affected > 0 {
                 return Ok(Some(format!(
                     "“{}” is used in {affected} {}. Reassign their parts before permanently deleting this category.",
@@ -1084,6 +1118,7 @@ const fn is_told_by_name(kind: Kind) -> bool {
         Kind::Place
             | Kind::List
             | Kind::TaskList
+            | Kind::TaskFilter
             | Kind::Notebook
             | Kind::WorkoutKind
             | Kind::TouchKind
@@ -1092,7 +1127,7 @@ const fn is_told_by_name(kind: Kind) -> bool {
 }
 
 /// The refusal when another live item of `kind` in the same home is called `title`, whatever its
-/// case. `own` is the item being renamed; `parent` the home of one being made.
+/// case. Omit the parent to check the existing home. An explicit null checks the root.
 ///
 /// # Errors
 /// SQLite's refusal.
@@ -1101,21 +1136,21 @@ pub(crate) fn name_refusal(
     kind: Kind,
     title: &str,
     own: Option<&str>,
-    parent: Option<&str>,
+    parent: Option<Option<&str>>,
 ) -> Result<Option<String>> {
     if !is_told_by_name(kind) {
         return Ok(None);
     }
     let own = crate::id::parse_opt_id_bytes(own)?;
-    let parent = crate::id::parse_opt_id_bytes(parent)?;
+    let destination = crate::id::parse_opt_id_bytes(parent.flatten())?;
     let other: Option<String> = connection
         .query_row(
             "SELECT title FROM entity INDEXED BY entity_by_title_nocase
               WHERE kind = ?1 AND title = ?2 COLLATE NOCASE AND deleted_at IS NULL
                 AND id IS NOT ?3
-                AND parent_id IS COALESCE((SELECT parent_id FROM entity WHERE id = ?3), ?4)
+                AND parent_id IS CASE WHEN ?4 THEN ?5 ELSE (SELECT parent_id FROM entity WHERE id = ?3) END
               LIMIT 1",
-            rusqlite::params![kind.as_str(), title.trim(), own, parent],
+            rusqlite::params![kind.as_str(), title.trim(), own, parent.is_some(), destination],
             |row| row.get(0),
         )
         .optional()?;
@@ -1402,7 +1437,7 @@ fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if found.kind.has_trash() && found.deleted_at.is_none() {
         return Ok(Some(format!("Move “{}” to Trash first.", found.title)));
     }
-    purge_refusal(ctx.connection(), &found)
+    purge_refusal(ctx.connection(), &found, None, None)
 }
 
 fn purge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
@@ -1555,6 +1590,25 @@ fn empty_trash_cursor(at: i64, n: i64, deferred: bool) -> String {
     format!("{at}\u{1f}{n}\u{1f}{}", u8::from(deferred))
 }
 
+// A capture trashed with its owner belongs to that owner's Trash. An independently
+// trashed file can also go with its owner, because a purge removes everything still homed there.
+macro_rules! in_trash_scope {
+    ($kinds:literal) => {
+        concat!(
+            "((e.kind IN (", $kinds, ") AND (e.trashed_by IS NULL OR e.kind NOT IN ('document', 'photo') OR e.parent_kind = 'folder')) \
+              OR (e.kind IN ('document', 'photo') AND e.parent_kind IN (", $kinds, ") \
+                  AND EXISTS (SELECT 1 FROM entity h WHERE h.id = e.parent_id AND h.deleted_at IS NOT NULL)))"
+        )
+    };
+}
+
+pub const TRASH_COUNT_SQL: &str = concat!(
+    "SELECT coalesce(sum(1 + CASE WHEN e.kind = 'person' THEN \
+         (SELECT count(*) FROM reading r WHERE r.person_id = e.id) ELSE 0 END), 0) AS count \
+     FROM entity e INDEXED BY entity_trashed WHERE e.deleted_at IS NOT NULL AND ",
+    in_trash_scope!(":first, :second, :third")
+);
+
 fn trash_candidates(
     connection: &Connection,
     due_by: Option<i64>,
@@ -1575,10 +1629,12 @@ fn trash_candidates(
     };
     let mut select = format!("SELECT e.id, {time}, e.n FROM entity e WHERE {eligible}");
     if !kinds.is_empty() {
-        let marks = std::iter::repeat_n("?", kinds.len())
+        let marks = (1..=kinds.len())
+            .map(|i| format!("?{}", binds.len() + i))
             .collect::<Vec<_>>()
             .join(",");
-        select.push_str(&format!(" AND e.kind IN ({marks})"));
+        select.push_str(" AND ");
+        select.push_str(&format!(in_trash_scope!("{marks}"), marks = marks));
         binds.extend(kinds.iter().cloned().map(Value::Text));
     }
     let read = |seek: &str, cursor: &[i64], take: i64| -> Result<Vec<_>> {
@@ -1674,26 +1730,33 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 break 'pass;
             }
             page_cursor = Some((*order_at, *n, deferred));
-            if purge_refusal(ctx.connection(), &found)?.is_some() {
+            let remaining = limit.map(|n| n.saturating_sub(purged.len()));
+            if purge_refusal(
+                ctx.connection(),
+                &found,
+                due_only.then_some(ctx.now_ms),
+                remaining,
+            )?
+            .is_some()
+            {
                 continue;
             }
             // A limited pass stops closure traversal after the remaining row budget. Oversized
             // ancestors stay in the trash while the keyset scan advances through their due
             // descendants, each of which can later fit on its own. This bounds both rows and
             // candidate visits per call without losing progress on deep trees.
-            if let Some(limit) = limit {
-                let remaining = limit.saturating_sub(purged.len());
-                if !purge_closure_fits(ctx.connection(), id, remaining)? {
-                    deferred = true;
-                    page_cursor = Some((*order_at, *n, true));
-                    if found.kind == Kind::Person && remaining > 0 {
-                        // A due Person authorizes purging all of its reading rows. Remove only
-                        // the bounded FK-index prefix now; the Person remains due for a later
-                        // pass, which starts at the new first child.
-                        purge_person_reading_prefix(ctx, id, remaining, &mut purged)?;
-                    }
-                    continue;
+            if let Some(remaining) = remaining
+                && !purge_closure_fits(ctx.connection(), id, remaining)?
+            {
+                deferred = true;
+                page_cursor = Some((*order_at, *n, true));
+                if found.kind == Kind::Person && remaining > 0 {
+                    // A due Person authorizes purging all of its reading rows. Remove only
+                    // the bounded FK-index prefix now; the Person remains due for a later
+                    // pass, which starts at the new first child.
+                    purge_person_reading_prefix(ctx, id, remaining, &mut purged)?;
                 }
+                continue;
             }
             purge_one(ctx, id, &mut purged)?;
         }
@@ -1717,6 +1780,9 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     // A pass in batches collects once at its end (`defer_collect`): collecting is one walk of
     // every blob, and a batch that paid it each time paid the whole library for a handful of rows.
     let released = if defer_collect {
+        if due_only && !purged.is_empty() {
+            crate::tidy::defer_collection(ctx.vault_path())?;
+        }
         Vec::new()
     } else {
         crate::blob::collect(ctx.connection())?
@@ -1767,7 +1833,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "id": { "type": "string", "minLength": 1 },
                 "ids": { "type": "array", "minItems": 1, "maxItems": 500,
                          "items": { "type": "string", "minLength": 1 } },
-                "parent": { "type": ["string", "null"] }
+                "parent_id": { "type": ["string", "null"] }
               }
             }"#,
             Idempotency::Idempotent,

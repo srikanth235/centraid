@@ -8,6 +8,7 @@ use crate::commands::reminder::{self, MAX_OFFSET_MIN};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk};
 use crate::error::{Result, VaultError};
 use crate::model::{DEFAULT_CALENDAR_ID, Kind};
+use crate::time::recurrence::Semantics;
 use crate::time::rrule;
 
 use super::guests::{self, GuestIn};
@@ -15,7 +16,7 @@ use super::split;
 use super::times::{
     DayTimes, Times, day_times, occurrence_at, rekey_stranded, row_of, rule_refusal, times,
 };
-use super::{AttachmentIn, NewEvent, found, set_attachments};
+use super::{AttachmentIn, NewEvent, found, reminders_held, set_attachments};
 
 // ---------------------------------------------------------------------------
 // Preconditions
@@ -123,18 +124,23 @@ fn references_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(sentence));
     }
-    if let Some(leads) = ctx.input.get("reminders").and_then(Json::as_array)
-        && leads.iter().any(|lead| {
-            !lead
-                .as_i64()
-                .is_some_and(|m| (0..=MAX_OFFSET_MIN).contains(&m))
-        })
-    {
-        return Ok(Some(
-            "Choose a reminder time up to a year before.".to_owned(),
-        ));
-    }
     Ok(None)
+}
+
+pub(super) const LEAD_OUT_OF_RANGE: &str = "Choose an alert time up to a year before.";
+
+/// Why the alerts a command states cannot go on an event of that timing which holds `held` now.
+fn leads_refusal(ctx: &CommandCtx<'_, '_>, timing: Semantics, held: usize) -> Option<String> {
+    let leads = ctx.input.get("reminders").and_then(Json::as_array)?;
+    let within = crate::alerts::least_lead(timing == Semantics::AllDay)..=MAX_OFFSET_MIN;
+    if leads
+        .iter()
+        .any(|lead| !lead.as_i64().is_some_and(|m| within.contains(&m)))
+    {
+        return Some(LEAD_OUT_OF_RANGE.to_owned());
+    }
+    let most = held.max(crate::alerts::MAX_ALERTS);
+    (leads.len() > most).then(|| format!("An event can have up to {most} alerts."))
 }
 
 fn guests_stated(ctx: &CommandCtx<'_, '_>) -> Result<Option<Vec<GuestIn>>> {
@@ -169,22 +175,52 @@ fn pre_propose(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.connection(),
         Kind::Event,
         None,
-        Some(
-            ctx.optional_str("calendar_id")
-                .unwrap_or(DEFAULT_CALENDAR_ID),
-        ),
+        Some(ctx.optional_str("parent_id").unwrap_or(DEFAULT_CALENDAR_ID)),
     )? {
         return Ok(Some(sentence));
     }
     if let Some(sentence) = references_refusal(ctx)? {
         return Ok(Some(sentence));
     }
-    Ok(times(ctx, None).err())
+    Ok(match times(ctx, None) {
+        Ok(after) => leads_refusal(ctx, after.timing, 0),
+        Err(sentence) => Some(sentence),
+    })
 }
+
+/// The page and the write transaction agree even if the calendar starts
+/// following a store without changing this event's revision. The member can
+/// be listed as the organizer of their own event without being a guest.
+pub const INLINE_ELIGIBLE: &str = "SELECT count(*) > 0
+    FROM entity e JOIN event v ON v.id = e.id
+    JOIN entity c ON c.id = e.parent_id
+    WHERE e.id = :id AND e.deleted_at IS NULL AND e.arrived_via IS NULL
+      AND c.kind = 'calendar' AND c.deleted_at IS NULL AND c.arrived_via IS NULL
+      AND v.rule IS NULL AND v.status <> 'cancelled'
+      AND NOT EXISTS (SELECT 1 FROM source WHERE entity_id = e.id)
+      AND NOT EXISTS (SELECT 1 FROM origin WHERE fills = c.id
+                      AND system = 'calendar' AND retired_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id = e.id
+                      AND (g.organizer = 0 OR g.person_id IS NULL
+                           OR g.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1)))";
 
 fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Err(sentence) = live_event(ctx, "id")? {
         return Ok(Some(sentence));
+    }
+    // A calendar can start following the phone without moving the event's
+    // revision. Verify eligibility inside the same transaction as the edit.
+    if ctx.input.get("inline").is_some() {
+        let eligible: bool = ctx.connection().query_row(
+            INLINE_ELIGIBLE,
+            [crate::id::parse_id_bytes(ctx.required_str("id")?)?],
+            |row| row.get(0),
+        )?;
+        if !eligible {
+            return Ok(Some(
+                "It changed somewhere else since you opened it".to_owned(),
+            ));
+        }
     }
     if ctx.input.get("title").is_some() && ctx.required_str("title")?.trim().is_empty() {
         return Ok(Some("Enter a title for the event.".to_owned()));
@@ -196,7 +232,11 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     let row = row_of(ctx.connection(), ctx.required_str("id")?)?;
-    Ok(times(ctx, Some(&row.times)).err())
+    let held = reminders_held(ctx.connection(), ctx.required_str("id")?)?.len();
+    Ok(match times(ctx, Some(&row.times)) {
+        Ok(after) => leads_refusal(ctx, after.timing, held),
+        Err(sentence) => Some(sentence),
+    })
 }
 
 fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -370,7 +410,7 @@ struct ProposeInput {
     id: Option<String>,
     title: String,
     rule: Option<String>,
-    calendar_id: Option<String>,
+    parent_id: Option<String>,
     description: Option<String>,
     location: Option<String>,
     lat: Option<f64>,
@@ -390,7 +430,15 @@ struct ProposeInput {
 fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ProposeInput = ctx.parse_input()?;
     let times = times(ctx, None).map_err(refused)?;
-    let reminders = input.reminders.unwrap_or_default();
+    let typed = ctx.input.get("arrived_via").is_none_or(Json::is_null);
+    let reminders = match input.reminders {
+        None if typed && ctx.input.get("reminders").is_none() => super::new_alerts::starting_leads(
+            ctx.connection(),
+            input.parent_id.as_deref().unwrap_or(DEFAULT_CALENDAR_ID),
+            times.timing,
+        )?,
+        stated => stated.unwrap_or_default(),
+    };
     let attachments = input.attachments.unwrap_or_default();
     let rule = input.rule.as_deref().map(rrule::canonicalize);
     let id = found(
@@ -403,7 +451,7 @@ fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             timing: times.timing,
             zone: times.zone.as_deref(),
             rule: rule.as_deref(),
-            calendar_id: input.calendar_id.as_deref(),
+            parent_id: input.parent_id.as_deref(),
             reminders: &reminders,
             description: input.description.as_deref(),
             location: input.location.as_deref().map(str::trim),
@@ -516,7 +564,11 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
     }
     if let Some(location) = &input.location {
         connection.execute(
-            "UPDATE event SET location = ?2 WHERE id = ?1",
+            "UPDATE event SET location = ?2,
+                    lat = CASE WHEN location = ?2 THEN lat END,
+                    lon = CASE WHEN location = ?2 THEN lon END,
+                    place_id = CASE WHEN location = ?2 THEN place_id END
+              WHERE id = ?1",
             rusqlite::params![id_bytes, location.as_deref().map(str::trim)],
         )?;
     }
@@ -571,6 +623,12 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
     }
     if let Some(reminders) = &input.reminders {
         reminder::set_leads(ctx, id, reminders.as_deref().unwrap_or_default())?;
+    } else if after.timing != Semantics::AllDay {
+        let held = reminders_held(connection, id)?;
+        if held.iter().any(|lead| *lead < 0) {
+            let leads: Vec<i64> = held.into_iter().map(|lead| lead.max(0)).collect();
+            reminder::set_leads(ctx, id, &leads)?;
+        }
     }
     if let Some(title) = input.title.as_deref() {
         entity::rename(ctx, id, title.trim())?;
@@ -918,7 +976,7 @@ const PROPOSE_SCHEMA: &str = concat!(
     "timing": { "type": "string", "enum": ["zoned", "floating", "all-day"] },
     "zone": { "type": ["string", "null"], "description": "An IANA zone; with it a wall clock is that zone's." },
     "rule": { "type": ["string", "null"], "description": "An RFC 5545 recurrence rule." },
-    "calendar_id": { "type": "string", "minLength": 1, "description": "The calendar it is on (its home); the vault's own when none." },
+    "parent_id": { "type": "string", "minLength": 1, "description": "The calendar it is on (its home); the vault's own when none." },
     "location": { "type": ["string", "null"], "description": "Free text for where; it never becomes a place." },
     "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
     "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
@@ -927,8 +985,8 @@ const PROPOSE_SCHEMA: &str = concat!(
     "conference_url": { "type": ["string", "null"], "maxLength": 2048 },
     "travel_min": { "type": ["integer", "null"], "minimum": 0,
       "description": "Minutes of travel to allow before it starts." },
-    "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 0, "maximum": 525600 },
-      "description": "Minutes before it starts, one per alert. An event has no alert unless it is given one." },
+    "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": -899, "maximum": 525600 },
+      "description": "Minutes before it starts, one per alert. An all-day event counts back from 09:00 on its day, and takes a negative one for later that day. An event typed without this starts with the alert the member chose for new events, or none." },
     "guests": "#,
     guests_schema!(),
     r#",
@@ -978,7 +1036,7 @@ macro_rules! edit_schema {
     "url": { "type": ["string", "null"] },
     "conference_url": { "type": ["string", "null"], "maxLength": 2048 },
     "travel_min": { "type": ["integer", "null"], "minimum": 0 },
-    "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 0, "maximum": 525600 } },
+    "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": -899, "maximum": 525600 } },
     "guests": "#,
             guests_schema!(),
             r#",
@@ -999,7 +1057,10 @@ macro_rules! edit_schema {
     };
 }
 
-const EDIT_SCHEMA: &str = edit_schema!(r#"["id"]"#, "");
+const EDIT_SCHEMA: &str = edit_schema!(
+    r#"["id"]"#,
+    r#""inline": { "type": "boolean", "const": true },"#
+);
 
 const SPLIT_SCHEMA: &str = edit_schema!(
     r#"["id", "original_start"]"#,
@@ -1118,7 +1179,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
     };
     vec![
         CommandDefinition::plain(
-            "event.propose",
+            "event.add",
             "event",
             PROPOSE_SCHEMA,
             Idempotency::Once,

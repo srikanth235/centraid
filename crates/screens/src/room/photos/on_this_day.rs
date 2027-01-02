@@ -15,7 +15,7 @@ use super::{EN, taken_wall};
 use crate::kit::civil;
 use crate::strings::{photos as words, shared};
 
-pub(super) const ROUTE: &str = "photos/on-this-day/";
+pub(in crate::room) const ROUTE: &str = "photos/on-this-day/";
 const DAY_MS: i64 = 86_400_000;
 const YEARS_BACK: i32 = 30;
 /// The most photos one past day shows.
@@ -141,11 +141,16 @@ impl RoomScreen for DayPage {
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&title)
-                    .back(&mut b.sel, &words::collections_title(EN))
+                    .back_from(b, &words::collections_title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
         };
+        let mut line = civil::long(EN, &self.day, &today);
+        if !tiles.is_empty() {
+            let videos = tiles.iter().filter(|tile| tile.form == "video").count();
+            line = format!("{line} · {}", gallery::counted(tiles.len(), videos));
+        }
         let content = if tiles.is_empty() {
             vec![blocks::empty(
                 glyph("Image", "photos"),
@@ -161,12 +166,27 @@ impl RoomScreen for DayPage {
                 String::new(),
             )]
         };
-        room(wire::RoomKind::PushedPage, &self.key())
+        let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
-            .subtitle(&civil::long(EN, &self.day, &today))
-            .back(&mut b.sel, &words::collections_title(EN))
-            .ready(content)
-            .build()
+            .subtitle(&line)
+            .back_from(b, &words::collections_title(EN));
+        let from_photos = b
+            .parent_key
+            .as_deref()
+            .is_some_and(|key| key.split('/').next() == Some(super::PHOTOS));
+        if !from_photos {
+            page = page.lead(wire::RoomKey {
+                selector_id: b
+                    .sel
+                    .on("header/library", Handler::Open(super::PHOTOS.to_owned())),
+                role: wire::RoomKeyRole::Verb as i32,
+                label: words::filter_all_photos(EN),
+                icon: "ChevronRight".to_owned(),
+                enabled: true,
+                ..Default::default()
+            });
+        }
+        page.ready(content).build()
     }
 
     fn on(&mut self, _e: &mut Event<'_>, _tag: &str, _input: &Input) -> Outcome {

@@ -76,6 +76,8 @@ actor Core {
     struct Configuration: Encodable, Sendable {
         var shelf: String
         var devSeed: String?
+        /// The folder of the sealed copy the fill extension reads. Without one the core keeps no copy.
+        var fillFolder: String?
         var uiThreadName = "main"
         var expectedIdentity: String?
         /// Sent only after an open answered `VAULT_DAMAGED`: the core opens the same shelf without

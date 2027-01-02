@@ -40,13 +40,13 @@ fn the_best_match_is_said_once_and_see_all_only_where_there_is_more() {
     for n in 1..=6 {
         made(
             &handle,
-            "note.create",
+            "note.add",
             json!({ "title": format!("Day {n}"), "body": format!("Morning in Lisbon, walk {n}"), "format": "plain" }),
         );
     }
     let list = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Travel" }),
     );
     let adapter = made(
@@ -102,7 +102,7 @@ fn the_best_match_says_what_it_is_once() {
     let handle = phone(dir.path(), "home-search-album");
     made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Lisbon" }),
     );
     let text = plain(&searched(&handle, "home", "lisbon"));
@@ -122,7 +122,7 @@ fn one_letter_lists_what_starts_with_it_and_calls_nothing_the_best() {
     }
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Zoo trip", "body": "Tickets", "format": "plain" }),
     );
     let text = plain(&searched(&handle, "home", "z"));
@@ -133,4 +133,56 @@ fn one_letter_lists_what_starts_with_it_and_calls_nothing_the_best() {
     assert!(zara < zoe, "names in order: {people}");
     assert!(!text.contains("Lia Zeta"), "{text}");
     assert!(section(&text, "notes").contains("Zoo trip"), "{text}");
+}
+
+#[test]
+fn a_home_refresh_keeps_matches_from_every_app_as_the_index_catches_up() {
+    use centraid_screens::room::Ui;
+    use centraid_search::runner::{Batch, HOME_ROWS_PER_APP};
+    use centraid_search::{Page, Target};
+
+    let mut ui = Ui::default();
+    ui.open_search();
+    ui.set_term("Fjord");
+    ui.begin_search("Fjord");
+    let batch = |rows, indexing| Batch {
+        page: Page { rows, next: None },
+        corrected: String::new(),
+        indexing,
+        scope: String::new(),
+    };
+    let first = ui
+        .next_search(true, &[], HOME_ROWS_PER_APP)
+        .expect("first read");
+    assert!(!first.refresh);
+    ui.accept_search(batch(Vec::new(), true));
+    assert!(ui.search_changed(centraid_vault::index::SEARCH_ANY));
+    let again = ui
+        .next_search(true, &[], HOME_ROWS_PER_APP)
+        .expect("after indexing");
+    assert!(again.refresh);
+    let kinds = [
+        "person", "photo", "document", "event", "task", "note", "txn",
+    ];
+    let rows = kinds
+        .iter()
+        .map(|kind| Target {
+            entity: (*kind).to_owned(),
+            id: format!("id-{kind}"),
+            ..Target::default()
+        })
+        .collect();
+    ui.accept_search(batch(rows, false));
+    assert_eq!(
+        ui.search_hits()
+            .iter()
+            .map(|hit| hit.entity.as_str())
+            .collect::<Vec<_>>(),
+        kinds
+    );
+    assert!(!ui.search_indexing);
+    assert!(
+        !ui.has_more_search_hits(),
+        "Home has no next page for grouped hits"
+    );
 }

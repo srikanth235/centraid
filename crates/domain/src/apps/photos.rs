@@ -42,6 +42,8 @@ pub struct PhotoTile {
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub duration_s: Option<f64>,
+    /// A Live Photo: a short clip was taken with it.
+    pub live: bool,
 }
 
 impl PhotoTile {
@@ -58,6 +60,7 @@ impl PhotoTile {
             width: row.get("width")?,
             height: row.get("height")?,
             duration_s: row.get("duration_s")?,
+            live: row.get("live")?,
         })
     }
 }
@@ -214,6 +217,7 @@ impl RollGone {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrashedPhoto {
+    pub is_video: bool,
     pub id: String,
     pub blob: String,
     pub motion_blob: Option<String>,
@@ -227,6 +231,7 @@ impl TrashedPhoto {
             id: id(row, "id")?,
             blob: blob_hash(row, "blob")?,
             motion_blob: opt_blob_hash(row, "motion_blob")?,
+            is_video: row.get("is_video")?,
             deleted_at: instant(row, "deleted_at")?,
             n: row.get("n")?,
         })
@@ -307,7 +312,8 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
         name: "photos.library_grid",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                     p.motion_blob IS NOT NULL AS live \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                 AND (p.effective_at, p.id) < (:a, :b) \
@@ -346,6 +352,58 @@ macro_rules! hidden_photos {
            UNION ALL SELECT id FROM entity INDEXED BY entity_live_kind WHERE kind='photo' AND deleted_at IS NULL AND parent_id IS NOT NULL) "
     };
 }
+
+/// The count supplies a shorter seek from the oldest end only while its stamp is current.
+#[must_use]
+pub fn window_args(newer: usize, cached: Option<&(Stamp, Tally)>) -> Args {
+    let newer = i64::try_from(newer).unwrap_or(i64::MAX);
+    let (owner, writes, older) = cached.map_or(("", -1, -1), |(stamp, tally)| {
+        (stamp.owner.as_str(), stamp.writes, tally.count - 1 - newer)
+    });
+    Args::new()
+        .int("newer", newer)
+        .int("older", older)
+        .text("owner", owner)
+        .int("writes", writes)
+}
+
+pub const LIBRARY_WINDOW: Read<PhotoTile> = read(
+    ReadDecl {
+        name: "photos.library_window",
+        shape: Shape::PagedList,
+        sql: concat!(
+            hidden_photos!(),
+            "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
+                    p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                    p.motion_blob IS NOT NULL AS live \
+             FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
+             WHERE (p.effective_at,p.id) <= ( \
+                SELECT a.effective_at,a.id FROM photo a WHERE a.id = CASE \
+                  WHEN :older >= 0 AND :older < :newer AND EXISTS ( \
+                    SELECT 1 FROM vault WHERE id=1 AND self_id=:owner AND writes=:writes) THEN \
+                    (SELECT w.id FROM photo w INDEXED BY photo_by_effective \
+                     WHERE w.effective_at >= -9223372036854775808 AND w.id NOT IN hidden \
+                     ORDER BY w.effective_at ASC,w.id ASC LIMIT 1 OFFSET :older) \
+                  ELSE (SELECT w.id FROM photo w INDEXED BY photo_by_effective \
+                        WHERE w.effective_at >= -9223372036854775808 AND w.id NOT IN hidden \
+                        ORDER BY w.effective_at DESC,w.id DESC LIMIT 1 OFFSET :newer) END) \
+               AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+               AND (p.effective_at,p.id) < (:a,:b) \
+             ORDER BY p.effective_at DESC,p.id DESC LIMIT :n"
+        ),
+        params: &[
+            param("newer", ParamTy::Int),
+            param("older", ParamTy::Int),
+            param("owner", ParamTy::OptId),
+            param("writes", ParamTy::Int),
+        ],
+        reads: &["photo", "entity", "vault"],
+        across: &[],
+        bound: 200,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    PhotoTile::of,
+);
 
 // Keep the rank and both seeks in one SQLite snapshot. Only the anchor carries
 // the counts. The previous strip's ranks expire on any vault write.
@@ -487,7 +545,8 @@ pub const BY_TAKEN: Read<PhotoTile> = read(
         name: "photos.by_taken",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                     p.motion_blob IS NOT NULL AS live \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL \
                 AND (p.effective_at, p.id) < (:a, :b) \
@@ -506,7 +565,8 @@ pub const TAKEN_BETWEEN: Read<PhotoTile> = read(
         name: "photos.taken_between",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                     p.motion_blob IS NOT NULL AS live \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                 AND p.taken_at IS NOT NULL \
@@ -675,21 +735,114 @@ pub const TAG_ORDER: Read<Ordered> = ordered!(
     &["edge", "entity", "photo"]
 );
 
+/// The ids [`tiles_of`] names, for an `IN (…)`.
+macro_rules! requested_ids {
+    () => {
+        ":i0, :i1, :i2, :i3, :i4, :i5, :i6, :i7, :i8, :i9, \
+         :i10, :i11, :i12, :i13, :i14, :i15, :i16, :i17, :i18, :i19, \
+         :i20, :i21, :i22, :i23, :i24, :i25, :i26, :i27, :i28, :i29, \
+         :i30, :i31, :i32, :i33, :i34, :i35, :i36, :i37, :i38, :i39, \
+         :i40, :i41, :i42, :i43, :i44, :i45, :i46, :i47, :i48, :i49"
+    };
+}
+pub(super) use requested_ids;
+
+macro_rules! requested_photos {
+    () => {
+        concat!(
+            " FROM photo p CROSS JOIN entity e ON e.id = p.id WHERE p.id IN (",
+            requested_ids!(),
+            ") AND e.parent_id IS NULL AND e.deleted_at IS NULL"
+        )
+    };
+}
+
+pub const LIBRARY_MEMBERS: Read<String> = read(
+    ReadDecl {
+        name: "photos.library_members",
+        sql: concat!(
+            "SELECT p.id",
+            requested_photos!(),
+            " AND e.archived_at IS NULL LIMIT 51"
+        ),
+        ..TILES.decl
+    },
+    |row| id(row, "id"),
+);
+
+/// The current values a selection can change. No image, EXIF or coordinates are needed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedPhoto {
+    pub id: String,
+    pub revision: i64,
+    pub starred: bool,
+    pub archived: bool,
+    pub place_id: Option<String>,
+    pub at: i64,
+    pub offset_min: Option<i64>,
+}
+
+pub const SELECTION: Read<SelectedPhoto> = read(
+    ReadDecl {
+        name: "photos.selection",
+        sql: concat!(
+            "SELECT p.id, e.edit_version, e.starred_at IS NOT NULL AS starred, \
+                    e.archived_at IS NOT NULL AS archived, p.place_id, p.effective_at, p.offset_min",
+            requested_photos!(),
+            " LIMIT 51"
+        ),
+        ..TILES.decl
+    },
+    |row| {
+        Ok(SelectedPhoto {
+            id: id(row, "id")?,
+            revision: row.get("edit_version")?,
+            starred: row.get("starred")?,
+            archived: row.get("archived")?,
+            place_id: opt_id(row, "place_id")?,
+            at: row.get("effective_at")?,
+            offset_min: row.get("offset_min")?,
+        })
+    },
+);
+
+pub const SELECTION_PEOPLE: Read<(String, String)> = read(
+    ReadDecl {
+        name: "photos.selection_people",
+        shape: Shape::PagedList,
+        sql: concat!(
+            "SELECT x.from_id, x.to_id FROM edge x CROSS JOIN entity person ON person.id = x.to_id \
+             WHERE x.from_id IN (SELECT p.id",
+            requested_photos!(),
+            ") AND x.rel = 'depicts' AND person.kind = 'person' AND person.deleted_at IS NULL \
+               AND (x.from_id, x.to_id) > (:after_photo, :after_person) \
+             ORDER BY x.from_id, x.to_id LIMIT :n"
+        ),
+        params: TILES.decl.params,
+        reads: &["photo", "entity", "edge"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc_id("from_id", "after_photo"),
+            asc_id("to_id", "after_person"),
+        ],
+    },
+    |row| Ok((id(row, "from_id")?, id(row, "to_id")?)),
+);
+
 /// The tiles of up to [`TILES_AT_ONCE`] photos named by id, in no order of their own. An id left
 /// empty names nothing.
 pub const TILES: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.tiles",
         shape: Shape::BoundedChild,
-        sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
-              FROM photo p CROSS JOIN entity e ON e.id = p.id \
-              WHERE p.id IN (:i0, :i1, :i2, :i3, :i4, :i5, :i6, :i7, :i8, :i9, \
-                             :i10, :i11, :i12, :i13, :i14, :i15, :i16, :i17, :i18, :i19, \
-                             :i20, :i21, :i22, :i23, :i24, :i25, :i26, :i27, :i28, :i29, \
-                             :i30, :i31, :i32, :i33, :i34, :i35, :i36, :i37, :i38, :i39, \
-                             :i40, :i41, :i42, :i43, :i44, :i45, :i46, :i47, :i48, :i49) \
-                AND e.parent_id IS NULL AND e.deleted_at IS NULL LIMIT 51",
+        sql: concat!(
+            "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
+                    p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                    p.motion_blob IS NOT NULL AS live",
+            requested_photos!(),
+            " LIMIT 51"
+        ),
         params: &[
             param("i0", ParamTy::OptId),
             param("i1", ParamTy::OptId),
@@ -770,6 +923,31 @@ pub fn tiles_of(ids: &[String]) -> Args {
         })
 }
 
+pub const ATTACHED_BY_ID: Read<(PhotoTile, Option<String>)> = read(
+    ReadDecl {
+        name: "photos.attached_by_id",
+        shape: Shape::ByKey,
+        sql: "WITH capture AS ( \
+                SELECT id, title, starred_at, parent_id, parent_kind FROM entity \
+                WHERE id = :id AND kind = 'photo' AND deleted_at IS NULL AND archived_at IS NULL \
+              ) SELECT photo.id, capture.title, photo.effective_at AS at, capture.starred_at IS NOT NULL AS starred, \
+                       photo.blob, photo.form, photo.taken_at, photo.offset_min, photo.width, photo.height, photo.duration_s, \
+                       photo.motion_blob IS NOT NULL AS live, \
+                       CASE WHEN entity.kind = 'event' THEN entity.parent_id END AS parent_id \
+                FROM capture JOIN photo ON photo.id = capture.id \
+                JOIN entity ON entity.id = capture.parent_id AND entity.kind = capture.parent_kind \
+                WHERE entity.deleted_at IS NULL AND entity.archived_at IS NULL \
+                  AND entity.kind IN ('txn','event','workout','note','task','person') \
+                  AND (entity.kind <> 'event' OR EXISTS (SELECT 1 FROM event WHERE id = entity.id AND status <> 'cancelled'))",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity", "photo"],
+        across: &["event"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| Ok((PhotoTile::of(row)?, opt_id(row, "parent_id")?)),
+);
+
 pub const BY_ID: Read<PhotoDetail> = read(
     ReadDecl {
         name: "photos.by_id",
@@ -799,8 +977,9 @@ pub const BURST: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.burst",
         shape: Shape::BoundedChild,
-        sql: "SELECT p.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+        sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                     p.motion_blob IS NOT NULL AS live \
               FROM photo p INDEXED BY photo_by_burst JOIN entity e ON e.id = p.id \
               WHERE p.burst = :burst AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               ORDER BY p.effective_at ASC, p.id ASC \
@@ -1074,7 +1253,8 @@ pub const TRASHED_BY_ID: Read<TrashedPhoto> = read(
     ReadDecl {
         name: "photos.trashed_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT entity.id, photo.blob, photo.motion_blob, entity.deleted_at, entity.n
+        sql: "SELECT entity.id, photo.blob, photo.motion_blob, entity.deleted_at, entity.n,
+                     photo.form = 'video' AS is_video
               FROM entity INDEXED BY sqlite_autoindex_entity_1 JOIN photo ON photo.id=entity.id
               WHERE entity.id=:id AND entity.deleted_at IS NOT NULL AND entity.trashed_by IS NULL",
         params: &[param("id", ParamTy::Id)],
@@ -1090,7 +1270,7 @@ pub const TRASH_PHOTOS: Read<TrashedPhoto> = read(
     ReadDecl {
         name: "photos.trash_photos",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, p.blob, p.motion_blob, e.deleted_at, e.n \
+        sql: "SELECT e.id, p.blob, p.motion_blob, e.deleted_at, e.n, p.form = 'video' AS is_video \
               FROM entity e INDEXED BY entity_trashed JOIN photo p ON p.id = e.id \
               WHERE e.deleted_at IS NOT NULL AND e.trashed_by IS NULL AND e.kind = 'photo' \
                 AND (e.deleted_at, e.n) < (:a, :b) \
@@ -1133,15 +1313,16 @@ pub const TRASH: Read<Trashed> = read(
         name: "photos.trash",
         shape: Shape::PagedList,
         sql: concat!(
-            "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, ",
+            "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, 0 AS protected_account, ",
+            "coalesce(p.form = 'video', 0) AS is_video, ",
             super::went_sql!(),
-            " FROM entity t INDEXED BY entity_trashed \
+            " FROM entity t INDEXED BY entity_trashed LEFT JOIN photo p ON p.id = t.id \
               WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL \
                 AND t.kind IN ('photo', 'album', 'place') AND (t.deleted_at, t.n) > (:a, :b) \
               ORDER BY t.deleted_at, t.n LIMIT :n"
         ),
         params: &[],
-        reads: &["entity"],
+        reads: &["entity", "photo"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[asc_int("deleted_at", "a"), asc_int("n", "b")],
@@ -1160,13 +1341,18 @@ pub const READS: &[ReadDecl] = &[
     PLACE_ORDER.decl,
     TAG_ORDER.decl,
     TILES.decl,
+    LIBRARY_MEMBERS.decl,
+    SELECTION.decl,
+    SELECTION_PEOPLE.decl,
     LIBRARY.decl,
     LIBRARY_GRID.decl,
+    LIBRARY_WINDOW.decl,
     LIBRARY_STRIP.decl,
     LIBRARY_JUMP.decl,
     LIBRARY_COUNT.decl,
     BY_TAKEN.decl,
     TAKEN_BETWEEN.decl,
+    ATTACHED_BY_ID.decl,
     BY_ID.decl,
     BURST.decl,
     ALBUMS.decl,
@@ -1188,13 +1374,12 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "photo",
+        centraid_vault::model::Kind::Photo,
         "photos",
         "photo",
         "photos",
         Trash::Listed("photos.trash"),
     )
-    .sits_in(&["txn", "event", "workout", "note", "task", "person"])
     .footers(&[
         Footer::Linked,
         Footer::MentionedIn,
@@ -1207,7 +1392,7 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "album",
+        centraid_vault::model::Kind::Album,
         "photos",
         "album",
         "albums",
@@ -1215,7 +1400,7 @@ pub const KINDS: &[KindDecl] = &[
     )
     .exports(Export::Within("photo")),
     KindDecl::new(
-        "place",
+        centraid_vault::model::Kind::Place,
         "photos",
         "place",
         "places",

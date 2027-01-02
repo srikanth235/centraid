@@ -170,7 +170,7 @@ impl World {
 
     pub fn container(&self, kind: &str, title: &str) -> String {
         self.ok(
-            "container.create",
+            "container.add",
             serde_json::json!({"kind": kind, "title": title}),
         )["id"]
             .as_str()
@@ -225,6 +225,31 @@ pub fn host_row(
         Kind::Account => {
             db.execute(
                 "INSERT INTO account(id,type,currency) VALUES (?,'checking','USD')",
+                [key],
+            )?;
+        }
+        Kind::Goal => {
+            db.execute(
+                "INSERT INTO goal(id,target_minor,starting_minor) VALUES (?1,1000,0)",
+                [key],
+            )?;
+        }
+        Kind::Widget => {
+            let recipe = serde_json::json!({"size":"small","layout":"single","look":"own","parts":[{"source":"water"}]});
+            db.execute(
+                "INSERT INTO widget(id,recipe) VALUES (?1,?2)",
+                rusqlite::params![key, recipe.to_string()],
+            )?;
+        }
+        Kind::Medicine => {
+            db.execute("INSERT INTO medicine(id) VALUES (?1)", [key])?;
+        }
+        Kind::CycleDay => {
+            db.execute("INSERT INTO cycle_day(id,day,bleeding,feelings) SELECT ?1,date('2026-01-01','+'||count(*)||' days'),'light','[]' FROM cycle_day", [key])?;
+        }
+        Kind::FoodEntry => {
+            db.execute(
+                "INSERT INTO food_entry(id,day,meal) VALUES (?1,'2026-06-15','snacks')",
                 [key],
             )?;
         }

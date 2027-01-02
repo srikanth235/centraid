@@ -37,6 +37,9 @@ rand.workspace = true
 # workspace manifest's note beside `sha1`.
 hmac.workspace = true
 sha1.workspace = true
+# A Locker passkey's P-256 key and signature, in `locker_fill::passkey` only. Already linked by the
+# gateway client's TLS.
+aws-lc-rs = { version = "1", default-features = false, features = ["alloc", "aws-lc-sys"] }
 # THE ONE CONTENT STORE (#1025 S3, D-1025-S3-1). A core opens the vault, so a
 # core is what attaches the byte door; `centraid_blobs::ContentBytes` is the
 # door and this is the crate that has both halves in scope.
@@ -105,5 +108,7 @@ tokio = { workspace = true, features = ["test-util"] }
 # crate's own test harness, the whole server, spawned on 127.0.0.1:0.
 centraid-gateway = { path = "../gateway", features = ["test-harness"] }
 tempfile.workspace = true
+# A second library checks every passkey signature the first one makes.
+ring = "0.17"
 # The log-hygiene test captures every `tracing` line a driven run writes (#1202).
 tracing-subscriber.workspace = true

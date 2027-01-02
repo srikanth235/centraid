@@ -1,6 +1,9 @@
+import Observation
+import PDFKit
 import SwiftUI
 
 #if canImport(UIKit)
+import AVFoundation
 import Photos
 import UIKit
 #endif
@@ -8,21 +11,40 @@ import UIKit
 struct PhotoContentLocation: Equatable, Sendable {
     var path: String?
     var assetIdentifier: String?
+    var videoMediaType: String? = nil
+
+    static let batchSize = 100
+
+    static func isOpaque(_ value: String) -> Bool {
+        guard !value.isEmpty, !value.hasPrefix("/") else { return false }
+        if UUID(uuidString: value) != nil { return true }
+        if value.contains(":") {
+            let lower = value.lowercased()
+            if value.contains("://") || ["file:", "http:", "https:", "content:", "ph:", "assets-library:"]
+                .contains(where: lower.hasPrefix) { return false }
+        }
+        return !FileManager.default.fileExists(atPath: value)
+    }
 }
 
 struct ContentImage: View {
     var path: String? = nil
     var assetIdentifier: String? = nil
+    var videoMediaType: String?
+    var onVideoDuration: ((String) -> Void)?
     var targetEdge: CGFloat = 768
     /// Fitted whole, for a document's page at the head of its page; filled and clipped otherwise.
     var fit = false
     /// A hairline around a white page, which nothing else sets off from a white card.
     var edged = false
+    var placeholderIcon: String?
 
     private struct Source: Equatable {
         let path: String?
         let asset: String?
+        let videoMediaType: String?
         let edge: CGFloat
+        let generation: Int
     }
 
     @State private var loaded: (source: Source, image: UIImage)?
@@ -32,8 +54,9 @@ struct ContentImage: View {
     var body: some View {
         #if canImport(UIKit)
         let source = scenePhase == .active ? Source(
-            path: path, asset: assetIdentifier,
-            edge: assetIdentifier == nil ? 0 : (targetEdge * displayScale).rounded(.up)
+            path: path, asset: assetIdentifier, videoMediaType: videoMediaType,
+            edge: assetIdentifier == nil ? 0 : (targetEdge * displayScale).rounded(.up),
+            generation: ImageCache.shared.generation
         ) : nil
         Group {
             if let loaded, loaded.source == source {
@@ -43,6 +66,10 @@ struct ContentImage: View {
                     .overlay { if edged { Rectangle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline) } }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+            } else if let placeholderIcon {
+                CentraidIconView(iconKey: placeholderIcon, tint: Surface.meta, size: 28)
+                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
+                    .background(Surface.fill, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius))
             } else {
                 Color.clear
             }
@@ -55,10 +82,18 @@ struct ContentImage: View {
             if let asset = source.asset, !asset.isEmpty {
                 image = await ImageCache.shared.image(forAsset: asset, targetEdge: source.edge)
             }
-            if image == nil, !Task.isCancelled, let path = source.path {
-                image = await ImageCache.shared.image(at: path)
+            guard !Task.isCancelled, source.generation == ImageCache.shared.generation else { return }
+            if image == nil, let path = source.path {
+                if let type = source.videoMediaType, source.asset == nil {
+                    let poster = await ImageCache.shared.videoPoster(at: path, mediaType: type)
+                    guard !Task.isCancelled, source.generation == ImageCache.shared.generation else { return }
+                    image = poster?.image
+                    onVideoDuration?(poster?.duration ?? "")
+                } else {
+                    image = await ImageCache.shared.image(at: path)
+                }
             }
-            guard !Task.isCancelled, let image else { return }
+            guard !Task.isCancelled, source.generation == ImageCache.shared.generation, let image else { return }
             loaded = (source, image)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -76,21 +111,69 @@ struct ContentImage: View {
 ///
 /// Shared store paths reuse one decode, and PhotoKit thumbnails share one decode per size.
 @MainActor
-final class ImageCache {
+@Observable
+final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
     static let shared = ImageCache()
 
-    private let cache = NSCache<NSString, UIImage>()
-    private let files = DispatchQueue(label: "org.centraid.image-files", qos: .userInitiated)
-    private var generation = 0
+    private enum PhotoKitStartup {
+        case idle, starting(PhotoImageRequest), started
+    }
 
-    private init() {
+    private let cache = NSCache<NSString, UIImage>()
+    private let posters = NSCache<NSString, VideoPoster>()
+    private let files = DispatchQueue(label: "org.centraid.image-files", qos: .userInitiated)
+    private let assets = PhotoAssetLookup<PHAsset>.library()
+    @ObservationIgnored private var photoKit: PhotoKitStartup = .idle
+    @ObservationIgnored private var observedAccess: PHAuthorizationStatus?
+    @ObservationIgnored private var hasContents = false
+    private(set) var generation = 0
+
+    private override init() {
+        super.init()
         // `NSCache` drops decoded pictures under memory pressure; count and cost
         // limits keep a scroll's working set bounded before that point.
+        posters.countLimit = 24
+        posters.totalCostLimit = 8 * 1_024 * 1_024
         cache.countLimit = 100
         cache.totalCostLimit = 32 * 1_024 * 1_024
     }
 
+    final class VideoPoster: Sendable {
+        let image: UIImage
+        let duration: String
+
+        private init(image: UIImage, duration: String) {
+            self.image = image
+            self.duration = duration
+        }
+
+        nonisolated static func load(path: String, mediaType: String) async -> VideoPoster? {
+            let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetOverrideMIMETypeKey: mediaType])
+            let reader = AVAssetImageGenerator(asset: asset)
+            reader.maximumSize = CGSize(width: 360, height: 360)
+            reader.appliesPreferredTrackTransform = true
+            guard !Task.isCancelled, let frame = try? await reader.image(at: .zero), !Task.isCancelled else { return nil }
+            let seconds = (try? await asset.load(.duration))?.seconds ?? 0
+            let clock = seconds.isFinite && seconds > 0 && seconds < Double(Int64.max)
+                ? MediaClock.of(seconds: seconds) : ""
+            return VideoPoster(image: UIImage(cgImage: frame.image), duration: clock)
+        }
+    }
+
+    func videoPoster(at path: String, mediaType: String) async -> VideoPoster? {
+        guard !Task.isCancelled else { return nil }
+        hasContents = true
+        if let cached = posters.object(forKey: path as NSString) { return cached }
+        let started = generation
+        guard let poster = await VideoPoster.load(path: path, mediaType: mediaType),
+              !Task.isCancelled, started == generation else { return nil }
+        posters.setObject(poster, forKey: path as NSString, cost: Self.cost(of: poster.image))
+        return poster
+    }
+
     func image(at path: String) async -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        hasContents = true
         let key = path as NSString
         if let cached = cache.object(forKey: key) { return cached }
         let started = generation
@@ -115,56 +198,78 @@ final class ImageCache {
     }
 
     func clear() {
+        guard hasContents else { return }
+        if observedAccess != nil {
+            PHPhotoLibrary.shared().unregisterChangeObserver(self)
+            observedAccess = nil
+        }
+        hasContents = false
         generation &+= 1
+        if case .starting(let first) = photoKit { first.cancel() }
+        assets.clear()
+        posters.removeAllObjects()
         cache.removeAllObjects()
     }
 
+    nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
+        Task { @MainActor in
+            if self.observedAccess != nil { self.clear() }
+        }
+    }
+
     func image(forAsset identifier: String, targetEdge: CGFloat) async -> UIImage? {
-        let edge = min(max(1, Int(targetEdge.rounded(.up))), 2_048)
-        guard Self.canReadPhotoLibrary,
-              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject else {
-            return nil
+        guard !Task.isCancelled, !identifier.isEmpty else { return nil }
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if let observedAccess, observedAccess != access { clear() }
+        guard access == .authorized || access == .limited else { return nil }
+        if observedAccess == nil {
+            PHPhotoLibrary.shared().register(self)
+            observedAccess = access
         }
-        let version = "\(asset.modificationDate?.timeIntervalSince1970 ?? 0):\(asset.pixelWidth)x\(asset.pixelHeight)"
-        let key = "photo-library:\(identifier):\(version):\(edge)" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.resizeMode = .fast
-        options.isNetworkAccessAllowed = false
+        hasContents = true
         let started = generation
-        let manager = PHImageManager.default()
-        let request = PhotoImageRequest()
-        let image: UIImage? = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                request.install(continuation)
-                let id = manager.requestImage(
-                    for: asset,
-                    targetSize: CGSize(width: edge, height: edge),
-                    contentMode: .aspectFit,
-                    options: options
-                ) { @Sendable image, info in
-                    guard info?[PHImageResultIsDegradedKey] as? Bool != true else { return }
-                    request.finish(image)
-                }
-                request.setRequestID(id) { requestID in
-                    Task { @MainActor in PHImageManager.default().cancelImageRequest(requestID) }
-                }
-            }
-        } onCancel: {
-            request.cancel()
+        let edge = min(max(1, Int(targetEdge.rounded(.up))), 2_048)
+        let key: String
+        let image: UIImage?
+        if case .idle = photoKit {
+            // PhotoKit's first decode is expensive. Start it on the worker without
+            // waiting for the main actor to finish drawing the first screen.
+            let request = PhotoImageRequest()
+            photoKit = .starting(request)
+            defer { photoKit = .started }
+            guard let first = await Self.firstImage(identifier, edge: edge, access: access, request: request) else { return nil }
+            (key, image) = first
+        } else {
+            guard let asset = await assets.asset(identifier, access: access),
+                  !Task.isCancelled, started == generation else { return nil }
+            key = Self.key(identifier, asset: asset, edge: edge)
+            if let cached = cache.object(forKey: key as NSString) { return cached }
+            image = await PhotoImageRequest().image(for: asset, edge: edge)
         }
-        guard !Task.isCancelled, started == generation, Self.canReadPhotoLibrary,
-              let current = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject,
-              "\(current.modificationDate?.timeIntervalSince1970 ?? 0):\(current.pixelWidth)x\(current.pixelHeight)" == version,
-              let image else { return nil }
-        cache.setObject(image, forKey: key, cost: Self.cost(of: image))
+        guard let image, !Task.isCancelled, started == generation,
+              let current = await assets.asset(identifier, access: access, refresh: true),
+              !Task.isCancelled, started == generation,
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == access,
+              Self.key(identifier, asset: current, edge: edge) == key else { return nil }
+        cache.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))
         return image
     }
 
-    private static var canReadPhotoLibrary: Bool {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        return status == .authorized || status == .limited
+    nonisolated private static func firstImage(
+        _ id: String, edge: Int, access: PHAuthorizationStatus, request: PhotoImageRequest
+    ) async -> (String, UIImage)? {
+        guard request.pending, !Task.isCancelled,
+              let asset = await PhotoAssetLookup<PHAsset>.snapshots(for: [id])[id],
+              request.pending, !Task.isCancelled,
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == access else { return nil }
+        let key = key(id, asset: asset, edge: edge)
+        guard let image = await request.image(for: asset, edge: edge) else { return nil }
+        return (key, image)
+    }
+
+    nonisolated private static func key(_ id: String, asset: PHAsset, edge: Int) -> String {
+        let version = "\(asset.modificationDate?.timeIntervalSince1970 ?? 0):\(asset.pixelWidth)x\(asset.pixelHeight)"
+        return "photo-library:\(id):\(version):\(edge)"
     }
 
     private static func cost(of image: UIImage) -> Int {
@@ -174,26 +279,8 @@ final class ImageCache {
 
     /// A PDF's first page on white, a document's face where a photograph's would be.
     nonisolated static func firstPage(ofPDF data: Data, longest: CGFloat = 1200) -> UIImage? {
-        guard data.starts(with: Array("%PDF".utf8)),
-              let provider = CGDataProvider(data: data as CFData),
-              let document = CGPDFDocument(provider),
-              let page = document.page(at: 1)
-        else { return nil }
-        let box = page.getBoxRect(.cropBox)
-        guard box.width > 0, box.height > 0 else { return nil }
-        let scale = longest / max(box.width, box.height)
-        let size = CGSize(width: (box.width * scale).rounded(), height: (box.height * scale).rounded())
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-            let cg = context.cgContext
-            cg.translateBy(x: 0, y: size.height)
-            cg.scaleBy(x: scale, y: -scale)
-            cg.translateBy(x: -box.minX, y: -box.minY)
-            cg.drawPDFPage(page)
-        }
+        guard data.starts(with: Array("%PDF".utf8)), let page = PDFDocument(data: data)?.page(at: 0) else { return nil }
+        return PdfFiles.drawn(page, longest: longest)
     }
 }
 
@@ -206,6 +293,36 @@ final class PhotoImageRequest: @unchecked Sendable {
     private var completed = false
 
     var pending: Bool { lock.withLock { !completed } }
+
+    func image(
+        for asset: PHAsset, edge: Int, isolation: isolated (any Actor)? = #isolation
+    ) async -> UIImage? {
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = false
+        let manager = PHImageManager.default()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                self.install(continuation)
+                guard self.pending else { return }
+                let id = manager.requestImage(
+                    for: asset,
+                    targetSize: CGSize(width: edge, height: edge),
+                    contentMode: .aspectFit,
+                    options: options
+                ) { @Sendable image, info in
+                    guard info?[PHImageResultIsDegradedKey] as? Bool != true else { return }
+                    self.finish(image)
+                }
+                self.setRequestID(id) { requestID in
+                    Task { @MainActor in PHImageManager.default().cancelImageRequest(requestID) }
+                }
+            }
+        } onCancel: {
+            self.cancel()
+        }
+    }
 
     func install(_ continuation: CheckedContinuation<UIImage?, Never>) {
         lock.lock()

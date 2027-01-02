@@ -50,6 +50,7 @@ pub enum SearchMode {
     All,
     Any,
     Mention,
+    LinkPicker,
 }
 
 impl SearchRequest {
@@ -95,6 +96,12 @@ impl SearchRequest {
         r.mode = SearchMode::Mention;
         r.include_related = false;
         r
+    }
+
+    pub fn link_picker(query: impl Into<String>, limit: usize) -> Self {
+        let mut request = Self::mentions(query, limit);
+        request.mode = SearchMode::LinkPicker;
+        request
     }
 
     #[must_use]

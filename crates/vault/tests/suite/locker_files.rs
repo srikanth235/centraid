@@ -271,7 +271,7 @@ fn a_file_field_holds_ciphertext_by_hash_and_a_replaced_or_removed_file_stays_re
     let (hash, cell) = sealed_file_for(&w, field, "passport.pdf", b"%PDF the first scan");
     let live = key_id(&w);
     let input = |hash: &str, cell: &str, changed: Option<bool>| {
-        let mut input = json!({ "item_id": item, "field_id": field, "label": "Scan", "kind": "file",
+        let mut input = json!({ "id": item, "field_id": field, "label": "Scan", "kind": "file",
                                 "value": cell, "blob": hash, "key_id": live });
         if let Some(changed) = changed {
             input["changed"] = json!(changed);
@@ -331,7 +331,7 @@ fn a_file_field_holds_ciphertext_by_hash_and_a_replaced_or_removed_file_stays_re
     assert!(
         w.refused(
             "locker.set_field",
-            json!({ "item_id": item, "field_key": "nationality", "value": "x", "blob": hash }),
+            json!({ "id": item, "field_key": "nationality", "value": "x", "blob": hash }),
         )
         .contains("only a file field")
     );
@@ -392,7 +392,7 @@ fn a_file_field_holds_ciphertext_by_hash_and_a_replaced_or_removed_file_stays_re
     // A removed file stays readable the same way.
     w.ok(
         "locker.remove_field",
-        json!({ "item_id": item, "field_id": field }),
+        json!({ "id": item, "field_id": field }),
     );
     let removed_at: i64 = w.one(
         "SELECT MAX(seq) FROM revision WHERE entity_id = ?1",
@@ -424,13 +424,13 @@ fn an_earlier_sealed_file_read_propagates_a_revision_blob_query_failure() {
     let key = key_id(&w);
     w.ok(
         "locker.set_field",
-        json!({ "item_id": item, "field_id": field, "label": "Scan", "kind": "file",
+        json!({ "id": item, "field_id": field, "label": "Scan", "kind": "file",
                 "value": first_cell, "blob": first_hash, "key_id": key }),
     );
     let (second_hash, second_cell) = sealed_file_for(&w, field, "deed-2.pdf", b"%PDF second");
     w.ok(
         "locker.set_field",
-        json!({ "item_id": item, "field_id": field, "label": "Scan", "kind": "file",
+        json!({ "id": item, "field_id": field, "label": "Scan", "kind": "file",
                 "value": second_cell, "blob": second_hash, "key_id": key, "changed": true }),
     );
     let earlier: i64 = w.one(
@@ -462,7 +462,7 @@ fn nothing_is_ever_made_from_a_sealed_file_and_it_is_always_kept_and_sent() {
     let (hash, cell) = sealed_file_for(&w, field, "deed.pdf", b"%PDF deed");
     w.ok(
         "locker.set_field",
-        json!({ "item_id": item, "field_id": field, "label": "Scan", "kind": "file",
+        json!({ "id": item, "field_id": field, "label": "Scan", "kind": "file",
                 "value": cell, "blob": hash, "key_id": key_id(&w) }),
     );
     // No derivative: the command refuses, and so does the file's door.
@@ -494,7 +494,7 @@ fn nothing_is_ever_made_from_a_sealed_file_and_it_is_always_kept_and_sent() {
     assert!(listed.sealed);
     w.ok(
         "locker.remove_field",
-        json!({ "item_id": item, "field_id": field }),
+        json!({ "id": item, "field_id": field }),
     );
     let sealed = w.vault().read(centraid_vault::blob::sealed_hashes).unwrap();
     assert!(

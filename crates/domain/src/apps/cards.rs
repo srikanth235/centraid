@@ -11,7 +11,7 @@ use super::money::TxnSummary;
 use super::notes::NoteRow;
 use super::people::PersonSummary;
 use super::reminders::TaskSummary;
-use super::{id, opt_instant};
+use super::{blob_hash, id, opt_id, opt_instant};
 
 /// The most items one read answers for.
 pub const BATCH: usize = 10;
@@ -94,7 +94,7 @@ pub const NOTES: Read<Filed<NoteRow>> = cards!(
     }),
     &["edge"],
     "SELECT e.id, n.sort_title AS title, e.parent_id, e.updated_at AS at, \
-            e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, substr(n.body, 1, 600) AS head, \
+            e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, n.teaching_starter, n.format='markdown' AS markdown, substr(n.body, 1, 600) AS head, \
             (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
               WHERE x.from_id = e.id AND x.rel = 'about' AND t.deleted_at IS NULL \
               ORDER BY x.to_id LIMIT 1) AS about_title, \
@@ -113,14 +113,44 @@ pub const DOCS: Read<DocRow> = cards!(
        FROM entity e CROSS JOIN document d ON d.id = e.id CROSS JOIN blob b ON b.hash = d.blob"
 );
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageSource {
+    pub id: String,
+    pub title: String,
+    pub parent_id: Option<String>,
+    pub document: bool,
+    pub media_type: String,
+    pub blob: String,
+    pub edit_version: i64,
+}
+
+pub const PAGE_SOURCES: Read<PageSource> = cards!(
+    "cards.page_sources",
+    "document",
+    |row: &Row<'_>| Ok(PageSource {
+        id: id(row, "id")?,
+        title: row.get("title")?,
+        parent_id: opt_id(row, "parent_id")?,
+        document: row.get("document")?,
+        media_type: row.get("media_type")?,
+        blob: blob_hash(row, "blob")?,
+        edit_version: row.get("edit_version")?,
+    }),
+    &["photo", "blob"],
+    "SELECT e.id, e.title, e.parent_id, d.id IS NOT NULL AS document, e.edit_version, \
+            coalesce(d.media_type, p.media_type) AS media_type, coalesce(d.blob, p.blob) AS blob \
+       FROM entity e LEFT JOIN document d ON d.id = e.id LEFT JOIN photo p ON p.id = e.id \
+       JOIN blob b ON b.hash = coalesce(d.blob, p.blob)"
+);
+
 pub const PAYMENTS: Read<TxnSummary> = cards!(
     "cards.payments",
     "txn",
     TxnSummary::of,
-    &["account", "txn_split", "transfer"],
+    &["account", "txn_split", "transfer", "money_repeat_day"],
     "SELECT t.id AS id, e.title AS title, t.account_id AS account_id, ae.title AS account_title, \
             a.currency AS currency, t.posted_on AS posted_on, t.amount_minor AS amount_minor, \
-            t.status AS status, t.entered AS entered, t.memo AS memo, e.starred_at AS starred_at, \
+            t.status AS status, t.entered AS entered, (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, t.memo AS memo, e.starred_at AS starred_at, \
             (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
               ORDER BY s.position LIMIT 1) AS category_id, \
             (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
@@ -136,9 +166,9 @@ pub const WORKOUTS: Read<WorkoutSummary> = cards!(
     "activity",
     WorkoutSummary::of,
     &[],
-    "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
+    "SELECT w.id, e.title, w.type_id, te.title AS kind, w.starts, w.ends, w.offset_min, \
             w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
-       FROM entity e CROSS JOIN activity w ON w.id = e.id CROSS JOIN entity te ON te.id = w.type_id"
+       FROM entity e CROSS JOIN activity w ON w.id = e.id AND w.kind = 'workout' CROSS JOIN entity te ON te.id = w.type_id"
 );
 
 pub const PEOPLE: Read<PersonSummary> = cards!(
@@ -183,6 +213,7 @@ pub const READS: &[ReadDecl] = &[
     TASKS.decl,
     NOTES.decl,
     DOCS.decl,
+    PAGE_SOURCES.decl,
     PAYMENTS.decl,
     WORKOUTS.decl,
     PEOPLE.decl,

@@ -4,7 +4,7 @@
 //! A document is an entity of kind `document` over one blob: the bytes' hash and what they are
 //! (`media_type`) are columns of its row. **A folder is a place** (C2): a document sits in exactly
 //! one folder or at the top level, and that is its home, `entity.parent_id`, like every kind's. A
-//! document is made in a folder (`folder_id` at add) and moved with the shared `entity.move`; a
+//! document is made in a folder (`parent_id` at add) and moved with the shared `entity.move`; a
 //! folder sits in a folder the same way; trashing a folder takes everything in it to the trash
 //! (`trashed_by`) and restoring it brings back exactly that, and a document restored out of a
 //! trashed folder lands at the top level. A document that belongs in two places gets a tag. Two
@@ -14,7 +14,7 @@
 //!
 //! Everything else a member does to a document is a shared verb: the name (`entity.retitle`), the
 //! trash, the purge and the emptied trash (`entity.*`), a star (`entity.star`), a label
-//! (`tag.add`), a folder (`container.create` of kind `folder`), an attachment to anything
+//! (`tag.add`), a folder (`container.add` of kind `folder`), an attachment to anything
 //! (`edge.add`), and the words extracted from the bytes (`derivative.write` of variant `text`).
 //! What is here is what only a document has.
 //!
@@ -29,11 +29,11 @@
 //!
 //! ## Text
 //!
-//! A document whose media type is `text/*` can be written in place: `document.create_text` and
+//! A document whose media type is `text/*` can be written in place: `document.add` and
 //! `document.edit` put the words into the content store through the command's blob door, claim the
 //! blob, and keep the words as the blob's `text` derivative, which is what the search index reads.
-//! The words are bounded like a note's body; a larger file is added as bytes, and its extracted
-//! text is the phone's `derivative.write` (or the `text` a command carries with the file).
+//! Editing uses the note body budget. A text file may be larger and still searchable. The phone
+//! can supply extracted text for other formats with `derivative.write` or alongside the file.
 //!
 //! ## A followed folder
 //!
@@ -58,18 +58,12 @@ use crate::commands::{
 use crate::error::{Result, VaultError};
 use crate::model::{Kind, fold_label};
 
-/// A sentence when the home the command names (`folder_id`, or `home` for a capture inside an item)
-/// cannot hold a document: it is not there, it is in the trash, or it is not a folder or an item a
-/// capture may be filed in.
+pub const AUTHORED_PARENTS: &[&str] = &["folder"];
+
 pub(crate) fn folder_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if ctx.optional_str("folder_id").is_some() && ctx.optional_str("home").is_some() {
-        return Ok(Some(
-            "a document is in a folder or inside an item, not both".to_owned(),
-        ));
-    }
-    if let Some(folder_id) = ctx.optional_str("folder_id") {
+    if let Some(folder_id) = ctx.optional_str("parent_id") {
         match lookup_live(ctx.connection(), folder_id)? {
-            Ok(folder) if folder.kind != Kind::Folder => {
+            Ok(folder) if !AUTHORED_PARENTS.contains(&folder.kind.as_str()) => {
                 return Ok(Some(format!(
                     "a document does not go inside a {} as a folder",
                     folder.kind.noun()
@@ -79,13 +73,7 @@ pub(crate) fn folder_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>>
             _ => {}
         }
     }
-    home_refusal(
-        ctx.connection(),
-        Kind::Document,
-        None,
-        ctx.optional_str("folder_id")
-            .or_else(|| ctx.optional_str("home")),
-    )
+    Ok(None)
 }
 
 /// A sentence when the bytes `key` names cannot be claimed: they are not claimed yet and the
@@ -206,7 +194,47 @@ fn instant_ms(stated: &str) -> Result<i64> {
         })
 }
 
+#[derive(Clone, Copy)]
+enum NewDocument {
+    Text,
+    File,
+    Pdf,
+}
+
+impl NewDocument {
+    fn from_input(input: &Json) -> Self {
+        if input.get("blob").is_some() {
+            Self::File
+        } else if input.get("sources").is_some() {
+            Self::Pdf
+        } else {
+            Self::Text
+        }
+    }
+}
+
 fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    match NewDocument::from_input(&ctx.input) {
+        NewDocument::Text => pre_create_text(ctx),
+        NewDocument::File
+            if matches!(ctx.settling_as().actor, crate::history::Actor::Assistant) =>
+        {
+            Ok(Some("Choose a file in Docs.".to_owned()))
+        }
+        NewDocument::File => pre_file(ctx),
+        NewDocument::Pdf => super::pdf::pre_create(ctx),
+    }
+}
+
+fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    match NewDocument::from_input(&ctx.input) {
+        NewDocument::Text => create_text(ctx),
+        NewDocument::File => add_file(ctx),
+        NewDocument::Pdf => super::pdf::create(ctx),
+    }
+}
+
+fn pre_file(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("title")?.trim().is_empty() {
         return Ok(Some("Enter a name for the document.".to_owned()));
     }
@@ -226,7 +254,12 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = edge::attach_refusal(ctx, Kind::Document)? {
         return Ok(Some(sentence));
     }
-    folder_refusal(ctx)
+    home_refusal(
+        ctx.connection(),
+        Kind::Document,
+        None,
+        ctx.optional_str("parent_id"),
+    )
 }
 
 fn pre_create_text(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -385,15 +418,16 @@ pub(crate) fn write_words(ctx: &CommandCtx<'_, '_>, words: &str) -> Result<Strin
     Ok(hash)
 }
 
-/// The words the phone read out of the bytes (a PDF's text, a scan's OCR), when it sent them with
-/// the file: they are the blob's `text` derivative, so the document is found by them from the
-/// first moment.
+/// Bound automatic extraction independently of the smaller in-place editing budget.
+const IMPORT_TEXT_BYTES: usize = 1024 * 1024;
+
+/// Keep supplied text (for example OCR) or read a local UTF-8 text file on first import and
+/// replacement. The text derivative feeds both document search and the inline viewer.
 fn sync_extracted_text(
     ctx: &CommandCtx<'_, '_>,
     blob: &str,
     media_type: &str,
     text: Option<&str>,
-    auto_extract_text: bool,
 ) -> Result<()> {
     match text {
         Some("") => {
@@ -413,11 +447,15 @@ fn sync_extracted_text(
                 Some(words),
             )?;
         }
-        None if auto_extract_text => {
+        None => {
             if crate::blob::base_media_type(media_type).starts_with("text/")
                 && let Some(store) = ctx.blobs()
+                && store
+                    .size(blob)
+                    .is_ok_and(|size| size <= IMPORT_TEXT_BYTES as u64)
                 && let Ok(bytes) = store.get(blob)
-                && bytes.len() <= BODY_BUDGET_BYTES
+                && bytes.len() <= IMPORT_TEXT_BYTES
+                && !bytes.contains(&0)
                 && let Ok(words) = std::str::from_utf8(&bytes)
             {
                 let blob_bytes = crate::blob::require_hash("blob", blob)?;
@@ -438,7 +476,6 @@ fn sync_extracted_text(
                 }
             }
         }
-        None => {}
     }
     Ok(())
 }
@@ -449,20 +486,24 @@ struct AddDocumentInput {
     title: String,
     blob: String,
     media_type: String,
-    folder_id: Option<String>,
-    home: Option<String>,
+    parent_id: Option<String>,
     attach_to: Option<String>,
-    text: Option<String>,
+    extracted_text: Option<String>,
     original_name: Option<String>,
     file_created_at: Option<String>,
     expires_on: Option<String>,
 }
 
-fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+fn add_file(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: AddDocumentInput = ctx.parse_input()?;
     claim(ctx, "blob", "size")?;
     let media_type = crate::blob::resolve_media_type(ctx.blobs(), &input.blob, &input.media_type);
-    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref(), false)?;
+    sync_extracted_text(
+        ctx,
+        &input.blob,
+        &media_type,
+        input.extracted_text.as_deref(),
+    )?;
     let original_name = input.original_name.as_deref();
     let file_created_at = input
         .file_created_at
@@ -475,7 +516,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         &input.title,
         &input.blob,
         &media_type,
-        input.home.as_deref().or(input.folder_id.as_deref()),
+        input.parent_id.as_deref(),
         original_name,
         file_created_at,
         input.expires_on.as_deref(),
@@ -491,7 +532,7 @@ struct CreateTextInput {
     title: String,
     body_text: Option<String>,
     media_type: Option<String>,
-    folder_id: Option<String>,
+    parent_id: Option<String>,
 }
 
 fn create_text(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
@@ -503,7 +544,7 @@ fn create_text(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         &input.title,
         &hash,
         input.media_type.as_deref().unwrap_or("text/plain"),
-        input.folder_id.as_deref(),
+        input.parent_id.as_deref(),
     )?;
     crate::commands::mention::stage_item_pins(ctx, &id, Kind::Document)?;
     Ok(serde_json::json!({ "id": id }))
@@ -556,7 +597,7 @@ struct ReplaceDocumentInput {
     blob: String,
     media_type: Option<String>,
     title: Option<String>,
-    text: Option<String>,
+    extracted_text: Option<String>,
     expires_on: Option<String>,
 }
 
@@ -568,7 +609,12 @@ fn replace(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     };
     claim(ctx, "blob", "size")?;
     let media_type = crate::blob::resolve_media_type(ctx.blobs(), &input.blob, &declared);
-    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref(), true)?;
+    sync_extracted_text(
+        ctx,
+        &input.blob,
+        &media_type,
+        input.extracted_text.as_deref(),
+    )?;
     let mut replaced = set_content(ctx, &input.id, &input.blob, &media_type)?;
     if let Some(expires_on) = input.expires_on.as_deref() {
         let id_bytes = crate::id::parse_id_bytes(&input.id)?;
@@ -1044,7 +1090,7 @@ fn settle_file(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
         && let Ok(arr) = <[u8; 32]>::try_from(hash_bytes.as_slice())
     {
         let blob = crate::blob::encode_hash(&arr);
-        sync_extracted_text(ctx, &blob, &media_type, None, true)?;
+        sync_extracted_text(ctx, &blob, &media_type, None)?;
     }
     Ok(())
 }
@@ -1073,12 +1119,8 @@ pub const FILES: SystemMap = SystemMap {
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
     const ADD: &[CommandCondition] = &[CommandCondition {
-        predicate: "document_has_a_name_arrived_bytes_and_a_folder",
+        predicate: "document_has_a_valid_source_and_folder",
         check: pre_add,
-    }];
-    const CREATE_TEXT: &[CommandCondition] = &[CommandCondition {
-        predicate: "document_has_a_name_words_within_budget_and_a_folder",
-        check: pre_create_text,
     }];
     const EDIT: &[CommandCondition] = &[
         STALE_GUARD[0],
@@ -1103,20 +1145,46 @@ pub fn definitions() -> Vec<CommandDefinition> {
             concat!(
                 r#"{
               "type": "object",
-              "required": ["title", "blob", "media_type"],
+              "required": ["title"],
               "additionalProperties": false,
+              "oneOf": [
+                {
+                  "title":"document.add",
+                  "propertyNames":{"enum":["id","title","parent_id","body_text","media_type","mentions"]},
+                  "properties":{"media_type":{"enum":["text/plain","text/markdown"]}}
+                },
+                {
+                  "title":"document.add/file",
+                  "required":["blob","media_type"],
+                  "propertyNames":{"enum":["id","title","parent_id","blob","media_type","size",
+                    "attach_to","extracted_text","original_name","file_created_at","expires_on","arrived_via","arrived_label"]}
+                },
+                {
+                  "title":"document.add/pdf",
+                  "required":["id","sources"],
+                  "propertyNames":{"enum":["id","title","parent_id","sources"]}
+                }
+              ],
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "maxLength": 1000 },
+                "body_text": { "type": "string" },
+                "sources":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object",
+                "required":["id","expected_rev"],"additionalProperties":false,"properties":{
+                  "id":{"type":"string","minLength":1},"expected_rev":{"type":"integer","minimum":0},
+                  "pages":{"type":["array","null"],"minItems":1,"maxItems":512,"items":{"type":"integer","minimum":1}}
+                }}},
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#",
                 "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
                 "media_type": { "type": "string", "minLength": 1 },
                 "size": { "type": "integer", "minimum": 0 },
-                "folder_id": { "type": ["string", "null"] },
-                "home": { "type": ["string", "null"],
-                  "description": "The item a capture is filed inside (a payment, an event, a workout, a note, a task, a person): it stays out of the top level and goes with the item." },
+                "parent_id": { "type": ["string", "null"],
+                  "description": "A folder, or for file captures only, the item that owns the capture." },
                 "attach_to": { "type": ["string", "null"],
                   "description": "The item it is attached to while it stays in Docs." },
-                "text": { "type": "string", "maxLength": 200000 },
+                "extracted_text": { "type": "string", "maxLength": 200000 },
                 "original_name": { "type": ["string", "null"], "maxLength": 1000 },
                 "file_created_at": { "type": ["string", "null"] },
                 "expires_on": { "type": ["string", "null"] },
@@ -1129,30 +1197,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Once,
             ADD,
             add,
-        ),
-        CommandDefinition::plain(
-            "document.create_text",
-            "document",
-            concat!(
-                r#"{
-              "type": "object",
-              "required": ["title"],
-              "additionalProperties": false,
-              "properties": {
-                "id": { "type": "string", "minLength": 1 },
-                "title": { "type": "string", "maxLength": 1000 },
-                "body_text": { "type": "string" },
-                "media_type": { "type": "string", "enum": ["text/plain", "text/markdown"] },
-                "folder_id": { "type": ["string", "null"] },
-                "#,
-                crate::commands::mention::pins_property!(),
-                r#"
-              }
-            }"#
-            ),
-            Idempotency::Once,
-            CREATE_TEXT,
-            create_text,
         ),
         CommandDefinition::plain(
             "document.edit",
@@ -1191,7 +1235,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "size": { "type": "integer", "minimum": 0 },
                 "media_type": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "maxLength": 1000 },
-                "text": { "type": "string", "maxLength": 200000 },
+                "extracted_text": { "type": "string", "maxLength": 200000 },
                 "expires_on": { "type": ["string", "null"] }
               }
             }"#,

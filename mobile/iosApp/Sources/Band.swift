@@ -420,15 +420,6 @@ enum BandMetrics {
     /// indicator's zone exactly as the system does — and by the whole 21 on a
     /// phone with no indicator.
     @MainActor static var floorPadding: CGFloat {
-        #if canImport(UIKit)
-        let bottom = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?
-            .safeAreaInsets.bottom ?? 0
-        return floor - bottom
-        #else
-        return floor
-        #endif
+        floor - AppWindow.safeAreaBottom
     }
 }

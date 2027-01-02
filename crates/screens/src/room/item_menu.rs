@@ -11,7 +11,6 @@ use crate::strings::{Locale, shared as words};
 const EN: Locale = Locale::En;
 const SHARE: &str = "item:share:";
 const DOWNLOAD: &str = "item:download:";
-const SNOOZE: &str = "item:snooze:";
 const TRASH_PERSON: &str = "item:trash-person:";
 const TRASH_THIS_PERSON: &str = "item:trash-this-person:";
 
@@ -48,27 +47,16 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     if let Some(id) = tag.strip_prefix(SHARE) {
         return Some(hand_over(e, id));
     }
-    if let Some(id) = tag.strip_prefix(SNOOZE) {
-        return Some(an_hour_later(e, id));
-    }
     if let Some(id) = tag.strip_prefix(TRASH_PERSON) {
         return Some(super::people::trash(e, id, false));
     }
     if let Some(id) = tag.strip_prefix(TRASH_THIS_PERSON) {
         return Some(super::people::trash(e, id, true));
     }
-    tag.strip_prefix(DOWNLOAD).map(|id| original(e, id))
-}
-
-fn an_hour_later(e: &mut Event<'_>, id: &str) -> Outcome {
-    let until = centraid_vault::clock::format_iso_ms(e.door.now_ms().saturating_add(3_600_000));
-    match e.door.act(&Act::new(
-        "alert.snooze",
-        json!({ "entity_id": id, "until": until }),
-    )) {
-        Ok(done) => Outcome::done(&done.sentence, done.undo),
-        Err(refused) => Outcome::refuse(&refused.0),
+    if let Some(id) = tag.strip_prefix(DOWNLOAD) {
+        return Some(original(e, id));
     }
+    super::calendar_move::handle(e, tag)
 }
 
 /// An occurrence is named `<event>/<its start>`.
@@ -105,7 +93,7 @@ fn original(e: &mut Event<'_>, id: &str) -> Outcome {
 
 #[must_use]
 pub fn snooze(id: &str) -> Handler {
-    Handler::Tag(format!("{SNOOZE}{id}"))
+    Handler::Open(super::snooze::route(id, None))
 }
 
 /// The menu of one thing, the same from its row and from its page: Share, Star, Tag, Link to…, its
@@ -198,6 +186,17 @@ impl<'a> ItemMenu<'a> {
     }
 
     #[must_use]
+    pub fn widget(self) -> Self {
+        let key = format!("settings/widgets/new/{}", self.id);
+        self.own(
+            "widget",
+            &crate::strings::settings::widget_add(EN),
+            "Grid",
+            Handler::Open(key),
+        )
+    }
+
+    #[must_use]
     pub fn own(mut self, name: &str, label: &str, icon: &str, handler: Handler) -> Self {
         let item = self.item(name, label, icon, handler);
         self.own.push(item);
@@ -208,6 +207,20 @@ impl<'a> ItemMenu<'a> {
     pub fn own_items(mut self, items: impl IntoIterator<Item = wire::RoomMenuItem>) -> Self {
         self.own.extend(items);
         self
+    }
+
+    #[must_use]
+    pub(super) fn location(self, recorded: bool) -> Self {
+        if !recorded {
+            return self;
+        }
+        let open = super::location::page(&self.id);
+        self.own(
+            "location",
+            &crate::strings::follow::location_saved(EN),
+            "MapPin",
+            open,
+        )
     }
 
     #[must_use]

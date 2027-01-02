@@ -25,7 +25,7 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
         json!({
             "account_id": account,
             "posted_on": "2026-11-28",
-            "amount_minor": -1200,
+            "amount": "12.00", "flow": "out",
             "title": "Lunch",
         }),
     );
@@ -36,7 +36,7 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
             "size": 1,
             "media_type": "image/png",
             "title": "Receipt capture",
-            "home": txn,
+            "parent_id": txn,
         }),
     );
     let home_document = world.made(
@@ -46,7 +46,7 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
             "size": 2,
             "media_type": "application/pdf",
             "title": "Statement capture",
-            "home": txn,
+            "parent_id": txn,
         }),
     );
     let library_photo = world.made(
@@ -87,7 +87,7 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
             "size": 4,
             "media_type": "image/png",
             "title": "Contact capture",
-            "home": person,
+            "parent_id": person,
         }),
     );
     let person_library_photo = world.made(
@@ -123,4 +123,40 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
         ids(people_rows.rows.into_iter().map(|row| row.id)),
         ids([person_capture, person_library_photo])
     );
+}
+
+#[test]
+fn attachment_pages_cross_from_homed_files_to_references_without_repeating_any_file() {
+    let world = World::new("attachment-pages");
+    let person = world.made("person.add", json!({"title":"Pat"}));
+    let mut expected = BTreeSet::new();
+    for index in 1..=93 {
+        let mut input = json!({
+            "title":format!("Photo {index}"),
+            "blob":format!("{index:064x}"),
+            "size":index,
+            "media_type":"image/png",
+        });
+        if index <= 43 {
+            input["parent_id"] = json!(person);
+        }
+        let id = world.made("photo.add", input);
+        if index >= 40 {
+            world.ok(
+                "edge.add",
+                json!({"from":person, "rel":"attached", "to":id}),
+            );
+        }
+        expected.insert(id);
+    }
+    let reader = world.reader();
+    let args = Args::new().text("id", &person);
+    let page = reader.run(&entity::ATTACHMENTS, &args).expect("first page");
+    assert_eq!(page.rows.len(), 40);
+    assert!(page.next.is_some());
+    let all = reader
+        .all(&entity::ATTACHMENTS, &args)
+        .expect("the entire footer");
+    assert_eq!(all.len(), expected.len());
+    assert_eq!(ids(all.into_iter().map(|row| row.id)), expected);
 }

@@ -2,7 +2,10 @@ package org.centraid.android.session
 
 import android.content.Context
 import centraid.core.v1.Room
+import org.centraid.android.kit.DevOwner
+import org.centraid.android.room.isWall
 import org.centraid.android.kit.OwnerPrompt
+import org.centraid.android.kit.DocumentTextIndex
 import android.database.ContentObserver
 import android.os.Handler
 import android.provider.Settings
@@ -13,18 +16,18 @@ import android.util.Log
 import android.Manifest
 import org.centraid.android.backup.LinkFacts
 import org.centraid.android.notify.Notify
-import org.centraid.android.glance.GlanceSnapshot
-import org.centraid.android.glance.GlanceWidgets
-import org.centraid.android.glance.HealthSnapshot
-import org.centraid.android.glance.HealthWidget
+import org.centraid.android.notify.NotifyOwner
+import org.centraid.android.glance.MemberWidgets
+import org.centraid.android.glance.QuickAddShortcut
 import org.centraid.android.room.RoomClient
 import org.centraid.android.share.ShareInboxWriter
 import org.centraid.android.theme.LastAppearance
 import org.centraid.core.CentraidCore
-import centraid.core.v1.DeviceGet
-import centraid.core.v1.DeviceRequest
 import centraid.core.v1.Envelope
 import centraid.core.v1.Request
+import centraid.core.v1.RoomChange
+import centraid.core.v1.RoomChatThread
+import centraid.core.v1.RoomShown
 import org.centraid.core.CoreConfiguration
 import org.centraid.core.CoreFailure
 import org.centraid.core.CoreOutcome
@@ -49,7 +52,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * THE PROCESS'S ONE CORE AND ITS SCREEN RUNTIME, WHOEVER ARRIVES FIRST (#1080; #1135).
@@ -72,22 +74,39 @@ import org.json.JSONObject
  * application class is never an opener.
  */
 internal object AppSession {
-    fun credentialHandoff(room: Room?, confirming: Boolean): Boolean =
-        confirming && room?.secure == true && room.ready?.blocks?.any { it.wall != null } == true
+    sealed interface Presence {
+        data object Front : Presence
+        data object HandedOff : Presence
+        data class Back(val ownerCheckEffectId: Long = 0L) : Presence {
+            val delivered = if (ownerCheckEffectId != 0L) CompletableDeferred<Unit>() else null
+        }
+    }
 
-    enum class Presence { Front, HandedOff, Back }
+    fun onStop(room: Room?, passcode: OwnerPrompt.Passcode?): Presence =
+        if (passcode?.effectId == 0L && room?.secure == true && room.isWall) {
+            Presence.HandedOff
+        } else {
+            Presence.Back(passcode?.effectId ?: 0L).also { passcode?.stop = it.delivered }
+        }
 
     /** A hand-off to the system's passcode screen leaves the rooms alone: the locked page's request is live. */
     class PresenceSteps(
-        private val leave: suspend (rooms: Boolean) -> Unit,
+        private val leave: suspend (rooms: Boolean, ownerCheckEffectId: Long) -> Unit,
         private val comeBack: suspend (rooms: Boolean) -> Unit,
     ) {
         private var at: Presence? = null
 
         suspend fun move(to: Presence) {
             val from = at
-            if (from == to || (from == Presence.Back && to == Presence.HandedOff)) return
-            if (to == Presence.Front) comeBack(from != Presence.HandedOff) else leave(to == Presence.Back)
+            if (from is Presence.Back && to == Presence.HandedOff) return
+            if (from != to) {
+                when (to) {
+                    Presence.Front -> comeBack(from != Presence.HandedOff)
+                    Presence.HandedOff -> leave(false, 0L)
+                    is Presence.Back -> leave(true, to.ownerCheckEffectId)
+                }
+            }
+            if (to is Presence.Back) to.delivered?.complete(Unit)
             at = to
         }
     }
@@ -100,11 +119,15 @@ internal object AppSession {
         val scope: CoroutineScope,
         val effects: ShellEffects,
         private val context: Context,
+        private val startChatFacts: () -> Unit = {},
     ) {
+        private var chatFactsStarted = false
+
         /** Prompt rendezvous survive Activity/Compose recreation while this session stays pinned. */
         val uiAsks = UiEffectAsks()
-        @Volatile private var currentVaultOwnerId: String = ""
-        private val initialOwnerReady = CompletableDeferred<Unit>()
+        val notificationOwner = NotifyOwner {
+            Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }
+        }
         private val presenceChanges = Channel<Presence>(Channel.UNLIMITED)
         private val presence = PresenceSteps(::leave, ::comeBack)
 
@@ -114,45 +137,25 @@ internal object AppSession {
             }
         }
 
-        suspend fun awaitCurrentVaultOwnerId(): String {
-            initialOwnerReady.await()
-            return currentVaultOwnerId
-        }
-
-        val activeVaultOwnerId: String get() = currentVaultOwnerId
+        val activeVaultOwnerId: String get() = notificationOwner.current
 
         suspend fun environment() = AppSession.environment(context, screens)
 
-        suspend fun refreshWidgets(refreshNotifications: Boolean) {
-            val owner = if (refreshNotifications) {
-                val launched = Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }
-                val current = launched.orEmpty()
-                currentVaultOwnerId = current
-                if (launched != null) initialOwnerReady.complete(Unit)
-                current
-            } else currentVaultOwnerId
-            val validOwner = owner.takeIf(String::isNotEmpty)
-            GlanceSnapshot.store(context, currentDeviceValue(GlanceSnapshot.KEY, validOwner))
-            HealthSnapshot.store(context, currentDeviceValue(HealthSnapshot.KEY, validOwner))
-            GlanceWidgets.reload(context)
-            HealthWidget.reload(context)
+        fun drainShareInbox() = rooms.requestShareInboxDrain(ShareInboxWriter.inboxDir(context))
+
+        /** The core opens before its vault does, and refuses a press until then. */
+        suspend fun replayPresses() {
+            notificationOwner.awaitOwner()
+            Notify.replayPresses(context, core)
         }
 
-        private suspend fun currentDeviceValue(key: String, owner: String?): String? {
-            if (owner == null) return null
-            val outcome = core.call(
-                Envelope(
-                    request_id = 0,
-                    request = Request(device = DeviceRequest(get_ = DeviceGet(key = key))),
-                ),
-            )
-            val value = when (outcome) {
-                is CoreOutcome.Answered -> outcome.value.response?.device?.takeIf { it.found }?.value_
-                is CoreOutcome.Failed -> null
-            } ?: return null
-            return runCatching {
-                value.takeIf { JSONObject(it).optString("owner_vault_id") == owner }
-            }.getOrNull()
+        private val widgetLock = Mutex()
+
+        suspend fun refreshWidgets(refreshNotifications: Boolean) = widgetLock.withLock {
+            val owner = if (refreshNotifications) notificationOwner.refresh() else activeVaultOwnerId
+            if (owner.isEmpty() && !notificationOwner.none) return@withLock
+            QuickAddShortcut.refresh(context, owner)
+            MemberWidgets.update(context, this, owner)
         }
 
         suspend fun unloadAssistModel() {
@@ -169,17 +172,15 @@ internal object AppSession {
         }
 
         fun leaving() {
+            uiAsks.preview.setBackground(true)
             val room = rooms.tabs.value[rooms.activeTab.value]?.room
-            // Android 10 opens Settings for a passcode. Backgrounding cancels the locked wall's own request.
-            if (credentialHandoff(room, OwnerPrompt.confirmingPasscode)) {
-                presenceChanges.trySend(Presence.HandedOff)
-                return
-            }
-            rooms.coverSecureRoomsImmediately()
-            presenceChanges.trySend(Presence.Back)
+            val next = onStop(room, OwnerPrompt.passcode)
+            if (next != Presence.HandedOff) rooms.coverSecureRoomsImmediately()
+            presenceChanges.trySend(next)
         }
 
         fun foreground() {
+            uiAsks.preview.setBackground(false)
             presenceChanges.trySend(Presence.Front)
         }
 
@@ -188,17 +189,21 @@ internal object AppSession {
             effects.shareReturned()
             effects.observeStoreAccess()
             if (withRooms) rooms.foreground()
+            if (!chatFactsStarted) {
+                chatFactsStarted = true
+                startChatFacts()
+            }
             AppSession.environment(context, screens)
-            AppSession.drainShareInbox(context, rooms)
+            drainShareInbox()
             refreshWidgets(refreshNotifications = true)
             screens.lifecycle(foreground = true)
         }
 
-        private suspend fun leave(withRooms: Boolean) {
+        private suspend fun leave(withRooms: Boolean, ownerCheckEffectId: Long) {
             effects.backgrounded()
             if (withRooms) rooms.background()
             unloadAssistModel()
-            screens.lifecycle(foreground = false)
+            screens.lifecycle(foreground = false, ownerCheckEffectId = ownerCheckEffectId)
         }
     }
 
@@ -260,11 +265,6 @@ internal object AppSession {
         reopenCount.value += 1
     }
 
-    /**
-     * The session, opened on first use; null when the core would not open (said in the log, and
-     * the screen stays on its ground). [devSeedHex] is a debug build's demo seed, read only by the
-     * open that actually happens.
-     */
     /** A debug build's UI test run ([UiTestShelf]), set before the first open. */
     @Volatile
     var uiTestRun: String? = null
@@ -288,11 +288,30 @@ internal object AppSession {
                 devShell.first { it == null }
                 continue
             }
+            if (id.startsWith("say:")) {
+                say(rooms, id.removePrefix("say:"))
+                continue
+            }
             val target = rooms.tabs.value[rooms.activeTab.value] ?: break
             rooms.tap(target.instance, id.trimStart('#'))
             awaitPresentedState(rooms)
         }
         android.util.Log.i("CentraidDev", "ready")
+    }
+
+    /** `say:What is due?` asks Chat a question and waits for the whole answer. */
+    private suspend fun say(rooms: RoomClient, question: String) {
+        fun thread(shown: Map<String, RoomShown>): RoomChatThread? =
+            shown[rooms.activeTab.value]?.room?.ready?.blocks?.firstNotNullOfOrNull { it.chat_thread }
+        val shown = rooms.tabs.first { thread(it)?.composer?.enabled == true }
+        val instance = shown[rooms.activeTab.value]?.instance ?: return
+        val composer = thread(shown)?.composer ?: return
+        val seq = (composer.draft?.accepted_seq ?: 0L) + 1
+        rooms.change(instance, RoomChange(selector_id = composer.text_selector_id, seq = seq, text = question))
+        rooms.tap(instance, composer.send_selector_id, composer.text_selector_id, seq + 1)
+        rooms.tabs.first { now ->
+            thread(now)?.let { it.composer?.streaming != true && it.messages.lastOrNull()?.mine == false } == true
+        }
     }
 
     private fun homeShown(rooms: RoomClient): Boolean {
@@ -304,9 +323,13 @@ internal object AppSession {
         rooms.tabs.first { tabs -> tabs[rooms.activeTab.value]?.room?.let { it.loading == null } == true }
     }
 
-    suspend fun acquire(context: Context, devSeedHex: String? = null): Open? = withContext(serial) {
+    /**
+     * The session, opened on first use; null when the core would not open (said in the log, and
+     * the screen stays on its ground).
+     */
+    suspend fun acquire(context: Context): Open? = withContext(serial) {
         lock.withLock {
-            val open = state.value ?: open(context.applicationContext, devSeedHex)?.also { state.value = it }
+            val open = state.value ?: open(context.applicationContext)?.also { state.value = it }
             if (open != null) holders += 1
             open
         }
@@ -399,13 +422,19 @@ internal object AppSession {
         scope.coroutineContext[Job]?.invokeOnCompletion { resolver.unregisterContentObserver(observer) }
     }
 
-    private suspend fun open(context: Context, devSeedHex: String?): Open? {
+    /** The vault did not open: nothing saved from it stays on the Home Screen as if it were current. */
+    fun vaultUnread(context: Context) {
+        QuickAddShortcut.refresh(context, "")
+        MemberWidgets.unopened(context)
+    }
+
+    private suspend fun open(context: Context): Open? {
         val restoring = restoreDamagedNext
         restoreDamagedNext = false
         val shelf = uiTestRun?.let { UiTestShelf.of(context.filesDir, context.cacheDir, it) } ?: context.filesDir
         val configuration = CoreConfiguration.shelf(
             shelf.absolutePath,
-            devSeedHex,
+            DevOwner.seed,
             restoreDamaged = restoring,
         )
         val core = when (
@@ -421,6 +450,7 @@ internal object AppSession {
                 Log.w("Centraid", "the core did not open: ${opened.failure}")
                 damagedFlag.value = opened.failure is CoreFailure.VaultDamaged
                 unopenedFlag.value = opened.failure !is CoreFailure.VaultDamaged
+                vaultUnread(context)
                 return null
             }
         }
@@ -434,6 +464,7 @@ internal object AppSession {
         val rooms = RoomClient(core, scope, LastAppearance.read(context)) { uri ->
             org.centraid.android.kit.mediaOpens(context.contentResolver, uri)
         }
+        rooms.canPinWidget = { MemberWidgets.canPin(context) }
         scope.launch { rooms.appearance.collect { LastAppearance.keep(context, it) } }
         rooms.attach()
         val effects = ShellEffects(context, core, screens, scope)
@@ -446,15 +477,18 @@ internal object AppSession {
         org.centraid.android.kit.ModelFileTransfer.onProgress = { transfer, done, waiting ->
             scope.launch { rooms.reportDownloadProgress(transfer.file_name, done, transfer.bytes, waiting) }
         }
-        val chatFacts = org.centraid.android.kit.ChatDeviceFacts(context.applicationContext, scope) { facts ->
-            rooms.reportDeviceFacts(facts, modelsDir, cacheDir) is CoreOutcome.Answered
+        val chatFacts = org.centraid.android.kit.ChatDeviceFacts(context.applicationContext, scope) { facts, reduceMotion ->
+            rooms.reportDeviceFacts(facts, reduceMotion, modelsDir, cacheDir) is CoreOutcome.Answered
         }
+        scope.launch { OwnerPrompt.resumed.collect { if (it) chatFacts.refresh() } }
         rooms.onChatRoomShown = { chatFacts.refresh(force = true) }
         scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion {
             effects.resetThumbnails(false)
             chatFacts.stop()
         }
-        val open = Open(core, screens, rooms, scope, effects, context.applicationContext)
+        val open = Open(core, screens, rooms, scope, effects, context.applicationContext) { chatFacts.start() }
+        val documentText = DocumentTextIndex(context.applicationContext, core)
+        scope.launch { documentText.run(OwnerPrompt.resumed) }
         effects.start()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.events.collect { event ->
@@ -465,9 +499,13 @@ internal object AppSession {
                         }
                     }
                 }
-                when (event.change?.table) {
+                val changed = event.change?.table
+                if (changed == "document" || changed == "vault" || changed == "shelf") {
+                    documentText.refresh(changed != "document")
+                }
+                when (changed) {
                     "widget.snapshots" -> open.refreshWidgets(refreshNotifications = false)
-                    "shelf" -> {
+                    "vault", "shelf" -> {
                         effects.resetThumbnails()
                         open.refreshWidgets(refreshNotifications = true)
                     }
@@ -476,7 +514,6 @@ internal object AppSession {
         }
         // The event stream has no replay. Attach its session consumers before the first read.
         core.startReader()
-        chatFacts.start()
         environment(context, screens)
         watchClockSetting(context, screens, scope)
         screens.start()
@@ -485,17 +522,10 @@ internal object AppSession {
             rooms.loadAppearance()
             rooms.open(RoomClient.DEFAULT_TAB, tab = RoomClient.DEFAULT_TAB, root = true)
             devRoom?.let { key -> launch { launchDevRoom(rooms, key) } }
-            drainShareInbox(context, rooms)
-            Notify.replayPresses(context, core)
+            open.drainShareInbox()
             open.refreshWidgets(refreshNotifications = true)
+            open.replayPresses()
         }
         return open
-    }
-
-    private suspend fun drainShareInbox(context: Context, rooms: RoomClient) {
-        val inbox = ShareInboxWriter.inboxDir(context)
-        if (ShareInboxWriter.hasPendingItems(inbox)) {
-            rooms.drainShareIn(inbox.absolutePath)
-        }
     }
 }

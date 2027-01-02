@@ -38,14 +38,14 @@ import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomPhotoShelf
 import centraid.core.v1.RoomPhotoShelves
 import org.centraid.android.kit.CentraidIcon
-import org.centraid.android.kit.ContentImage
-import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
+import org.centraid.android.kit.PhotoThumbnail
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.kitCard
 
 private val SHELF_SIDE = 150.dp
 
@@ -112,7 +112,7 @@ private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTa
     val stacked = rememberLargestText()
     Column(
         (if (stacked || fill) Modifier.fillMaxWidth() else Modifier.width(SHELF_SIDE))
-            .then(if (fill) Modifier.clip(RoundedCornerShape(20.dp)).background(Surface.card) else Modifier)
+            .then(if (fill) Modifier.kitCard(RoundedCornerShape(20.dp)) else Modifier)
             .clickable { onTap(shelf.selector_id) }
             .semantics { contentDescription = shelf.a11y_label }
             .testTag(shelf.selector_id),
@@ -126,7 +126,7 @@ private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTa
         ) {
             val path = shelf.cover?.ref?.let { resolved[it] }
             if (!path.isNullOrEmpty()) {
-                ContentImage(path = path, maxDimension = TILE_IMAGE_MAX_DIMENSION)
+                PhotoThumbnail(path)
             } else {
                 val glyph = shelf.glyph
                 CentraidIcon(

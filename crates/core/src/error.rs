@@ -32,6 +32,11 @@ pub enum CoreError {
     #[error("there is no vault at this path yet; create one, or restore one")]
     Unpaired,
 
+    /// A vault is on this phone, but it is not open yet or cannot be read. Unlike
+    /// [`Self::Unpaired`], what belongs to it must be kept.
+    #[error("a vault is on this phone, but it is not open")]
+    VaultNotOpen,
+
     /// THIS FILE ALREADY HOLDS A VAULT, AND FOUNDING WOULD LAY A SECOND OVER IT
     /// (#1025 S7-9, re-homed by #1029 W5).
     ///
@@ -186,6 +191,7 @@ impl CoreError {
             Self::GatewayRefused { .. } => ErrorCode::Unauthorized,
             Self::VaultMoved { .. } => ErrorCode::VaultMoved,
             Self::Unpaired => ErrorCode::NoVault,
+            Self::VaultNotOpen => ErrorCode::VaultNotOpen,
             Self::VaultAlreadyHeld { .. } => ErrorCode::VaultAlreadyHeld,
             Self::InvalidRequest { .. }
             | Self::Refused { .. }
@@ -278,6 +284,7 @@ pub fn sentence_for_code(code: ErrorCode) -> &'static str {
             "No backup device answered to that code. Check it’s running and on the same network."
         }
         C::NoVault => "There is no vault here yet. Create one or restore from backup.",
+        C::VaultNotOpen => "Your vault isn’t open. Restart Centraid.",
         // The sentence says the true reason no part of the answer is shown: a
         // part would read as the whole (#1046, D-1020-D3-12).
         C::ReadBoundReached => "Too much to show at once. Try a shorter range.",
@@ -479,7 +486,7 @@ mod tests {
 
     /// Every code the enum carries, so the sweep above cannot miss one: a new
     /// code with no sentence is a code whose refusal renders as nothing.
-    const EVERY_CODE: [ErrorCode; 19] = [
+    const EVERY_CODE: [ErrorCode; 20] = [
         ErrorCode::Unspecified,
         ErrorCode::Unauthorized,
         ErrorCode::VersionWindow,
@@ -491,6 +498,7 @@ mod tests {
         ErrorCode::RebootstrapRequired,
         ErrorCode::InvalidRequest,
         ErrorCode::NoVault,
+        ErrorCode::VaultNotOpen,
         ErrorCode::IntentIdReused,
         ErrorCode::IntentOutcomeExpired,
         ErrorCode::DowngradeRefused,

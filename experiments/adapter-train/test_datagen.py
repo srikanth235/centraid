@@ -94,6 +94,30 @@ class DatagenLoadTest(unittest.TestCase):
             with self.assertRaises(datagen.RecordError, msg=rec["id"]):
                 datagen.encode(rec)
 
+    def test_head_and_slice_metadata(self):
+        cases = (
+            ("SELECT * FROM txn", "SELECT"),
+            ("do(task.add(title='x'))", "do"),
+            ('OPEN("locker.wall")', "OPEN"),
+            ("MORE()", "MORE"),
+            ("CHAT()", "CHAT"),
+            ("CLARIFY()", "CLARIFY"),
+            ("UNDO()", "UNDO"),
+            ("CANCEL()", "CANCEL"),
+            ("EVAL 1 + 1", "EVAL"),
+            ("$1 = SELECT sum(amount) FROM txn; EVAL $1 / 30", "EVAL"),
+            ("unknown", "OTHER"),
+        )
+        for target_ir, expected in cases:
+            self.assertEqual(datagen.head_of({"target_ir": target_ir}), expected)
+        self.assertEqual(datagen.head_of({"head": "CUSTOM", "target_ir": "CHAT()"}), "CUSTOM")
+        rec = record("m", 20)
+        rec["slice"] = "S8"
+        rec["target_ir"] = "CLARIFY()"
+        enc = datagen.encode(rec)
+        self.assertEqual(enc["slice"], "S8")
+        self.assertEqual(enc["head"], "CLARIFY")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,10 @@ use super::selector::{Handler, Sel};
 use crate::kit::civil;
 use crate::strings::{Locale, calendar as words, fill};
 
-pub const VIEWS: [&str; 5] = ["day", "week", "month", "year", "list"];
+pub const VIEWS: [&str; 6] = ["day", "three", "week", "month", "year", "list"];
+
+/// The columns Three days shows, and how far one step moves it.
+pub const THREE: i64 = 3;
 
 #[must_use]
 pub fn weekday_initial(locale: Locale, day: &str) -> String {
@@ -83,12 +86,75 @@ pub fn week_days(anchor: &str, first_weekday: u32) -> Vec<String> {
         .collect()
 }
 
+#[must_use]
+pub fn three_days(anchor: &str) -> Vec<String> {
+    (0..THREE)
+        .filter_map(|offset| civil::plus_days(anchor, offset))
+        .collect()
+}
+
+/// An item of a day's all-day row, named the same on every day it runs over.
+pub struct AllDay {
+    pub what: String,
+    pub item: wire::RoomCalendarItem,
+}
+
+const BAR_ROWS: usize = 2;
+
+/// The all-day row over `columns`: each item once, across the days it runs over, in the first free
+/// row. Also how many items of each day found no row.
+#[must_use]
+pub fn bars(columns: Vec<Vec<AllDay>>) -> (Vec<wire::RoomCalendarBar>, Vec<usize>) {
+    let days = columns.len();
+    let named: Vec<std::collections::BTreeSet<String>> = columns
+        .iter()
+        .map(|items| items.iter().map(|all_day| all_day.what.clone()).collect())
+        .collect();
+    let mut taken = vec![[false; BAR_ROWS]; days];
+    let mut left_out = vec![0; days];
+    let mut bars = Vec::new();
+    for (column, items) in columns.into_iter().enumerate() {
+        for AllDay { what, item } in items {
+            if column > 0 && named[column - 1].contains(&what) {
+                continue;
+            }
+            let span = named[column..]
+                .iter()
+                .take_while(|day| day.contains(&what))
+                .count();
+            let over = column..column + span;
+            let free = (0..BAR_ROWS).find(|row| taken[over.clone()].iter().all(|day| !day[*row]));
+            if let Some(row) = free {
+                for day in &mut taken[over] {
+                    day[row] = true;
+                }
+                bars.push(wire::RoomCalendarBar {
+                    item: Some(item),
+                    column: column as u32,
+                    span: span as u32,
+                    row: row as u32,
+                });
+            } else {
+                for hidden in &mut left_out[over] {
+                    *hidden += 1;
+                }
+            }
+        }
+    }
+    (bars, left_out)
+}
+
 /// The period under the title and the way one level up from it: Day, Week and List to Month, Month
 /// to Year. Year has nowhere to go and says its year as a plain subtitle.
 #[must_use]
 pub fn period_line(sel: &mut Sel, locale: Locale, lens: &str, anchor: &str) -> wire::RoomKey {
     let year = anchor.get(..4).unwrap_or_default();
-    let period = civil::month_year(locale, anchor);
+    let period = if lens == "three" {
+        let last = civil::plus_days(anchor, THREE - 1).unwrap_or_else(|| anchor.to_owned());
+        civil::days_through(locale, anchor, &last)
+    } else {
+        civil::month_year(locale, anchor)
+    };
     let (up, spoken) = if lens == "month" {
         (
             "view:year",
@@ -115,6 +181,7 @@ pub fn period_line(sel: &mut Sel, locale: Locale, lens: &str, anchor: &str) -> w
 #[must_use]
 pub fn step_labels(locale: Locale, lens: &str) -> (String, String) {
     match lens {
+        "three" => (words::previous_three(locale), words::next_three(locale)),
         "week" => (words::previous_week(locale), words::next_week(locale)),
         "month" => (words::previous_month(locale), words::next_month(locale)),
         "year" => (words::previous_year(locale), words::next_year(locale)),
@@ -124,6 +191,7 @@ pub fn step_labels(locale: Locale, lens: &str) -> (String, String) {
 
 fn view_label(locale: Locale, lens: &str) -> String {
     match lens {
+        "three" => words::view_three(locale),
         "week" => words::view_week(locale),
         "month" => words::view_month(locale),
         "list" => words::view_list(locale),
@@ -132,7 +200,7 @@ fn view_label(locale: Locale, lens: &str) -> String {
     }
 }
 
-/// Day, Week, Month and Year by their length, then List.
+/// Day, 3 days, Week, Month and Year by their length, then List.
 pub fn view_menu(sel: &mut Sel, locale: Locale, id: &str, lens: &str) -> wire::RoomMenu {
     let views = VIEWS
         .iter()
@@ -185,6 +253,40 @@ mod tests {
             weekday_header(Locale::En, 1).first().map(String::as_str),
             Some("M")
         );
+    }
+
+    fn all_day(names: &[&str]) -> Vec<AllDay> {
+        names
+            .iter()
+            .map(|name| AllDay {
+                what: (*name).to_owned(),
+                item: wire::RoomCalendarItem {
+                    title: (*name).to_owned(),
+                    ..wire::RoomCalendarItem::default()
+                },
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_all_day_item_is_one_bar_over_the_days_it_runs() {
+        let (drawn, left_out) = bars(vec![
+            all_day(&["birthday"]),
+            all_day(&["visit", "fair", "sale"]),
+            all_day(&["fair", "visit", "party"]),
+        ]);
+        let placed: Vec<_> = drawn
+            .iter()
+            .map(|bar| {
+                let title = bar.item.as_ref().expect("item").title.as_str();
+                (title, bar.column, bar.span, bar.row)
+            })
+            .collect();
+        assert_eq!(
+            placed,
+            [("birthday", 0, 1, 0), ("visit", 1, 2, 0), ("fair", 1, 2, 1)]
+        );
+        assert_eq!(left_out, [0, 1, 1]);
     }
 
     #[test]

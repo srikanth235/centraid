@@ -1631,17 +1631,17 @@ fn a_tasks_next_occurrence_follows_the_new_shapes() {
         Some("2026-03-31T13:00:00.000Z"),
         "March is EDT: the 09:00 clock held"
     );
-    // A completion anchor measures from the completion, Wednesday the 4th.
+    // A completion anchor is whole weeks after the day it was done, at the scheduled 09:00.
     assert_eq!(
         next(
-            "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR",
+            "FREQ=WEEKLY;INTERVAL=2",
             "2026-02-02T14:00:00.000Z",
             "2026-03-04T15:00:00.000Z",
             RecurrenceAnchor::Completion,
         )
         .as_deref(),
-        Some("2026-03-06T15:00:00.000Z"),
-        "the Friday of the completion's own week"
+        Some("2026-03-18T13:00:00.000Z"),
+        "two weeks after Wednesday the 4th, 09:00 EDT"
     );
     // A sparse rule still answers: every 12 years, beyond the ten-year default.
     assert_eq!(
@@ -1802,8 +1802,8 @@ fn a_tasks_next_occurrence_and_collapse_follow_the_skip_and_the_forward_gap() {
         .as_deref(),
         Some("2026-03-31T13:00:00.000Z")
     );
-    // A completion anchor takes its implied day from the completion: done on
-    // Jan 31, the next 31st is March 31.
+    // A completion anchor counts one month from the day it was done, and a month too short for
+    // the day ends on its last.
     assert_eq!(
         next(
             "FREQ=MONTHLY",
@@ -1813,7 +1813,7 @@ fn a_tasks_next_occurrence_and_collapse_follow_the_skip_and_the_forward_gap() {
             RecurrenceAnchor::Completion
         )
         .as_deref(),
-        Some("2026-03-31")
+        Some("2026-02-28")
     );
     // The gap: 02:30 on the 8th is 03:30 EDT, the next occurrence after the 7th.
     assert_eq!(

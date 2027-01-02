@@ -5,6 +5,7 @@ import centraid.core.v1.NotificationAnswered
 import centraid.core.v1.NotificationCategory
 import centraid.core.v1.NotificationVerb
 import centraid.core.v1.PendingNotification
+import centraid.core.v1.PendingPlace
 import centraid.core.v1.ScheduleNotifications
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,6 +45,7 @@ internal object NotifyCache {
     private fun encodePending(item: PendingNotification): JSONObject = JSONObject()
         .put("notification_id", item.notification_id)
         .put("fire_local", item.fire_local)
+        .put("follows_device_zone", item.follows_device_zone)
         .put("zone", item.zone)
         .put("fire_at_ms", item.fire_at_ms)
         .put("title", item.title)
@@ -55,13 +57,15 @@ internal object NotifyCache {
         .put("source_fingerprint", item.source_fingerprint)
         .put("open_url", item.open_url)
         .put("entity_id", item.entity_id)
-        .put("date_id", item.date_id)
-        .put("field_id", item.field_id)
+        .put("reminder_id", item.reminder_id)
+        .put("snooze_url", item.snooze_url)
         .put("owner_vault_id", item.owner_vault_id)
+        .putOpt("place", item.place?.let(::encodePlace))
 
     private fun decodePending(obj: JSONObject): PendingNotification = PendingNotification(
         notification_id = obj.string("notification_id"),
         fire_local = obj.string("fire_local"),
+        follows_device_zone = obj.optBoolean("follows_device_zone", false),
         zone = obj.string("zone"),
         fire_at_ms = obj.optLong("fire_at_ms", 0L),
         title = obj.string("title"),
@@ -73,9 +77,23 @@ internal object NotifyCache {
         source_fingerprint = obj.string("source_fingerprint"),
         open_url = obj.string("open_url"),
         entity_id = obj.string("entity_id"),
-        date_id = obj.string("date_id"),
-        field_id = obj.string("field_id"),
+        reminder_id = obj.string("reminder_id"),
+        snooze_url = obj.string("snooze_url"),
         owner_vault_id = obj.string("owner_vault_id"),
+        place = obj.optJSONObject("place")?.let(::decodePlace),
+    )
+
+    private fun encodePlace(place: PendingPlace): JSONObject = JSONObject()
+        .put("lat", place.lat)
+        .put("lon", place.lon)
+        .put("radius_m", place.radius_m)
+        .put("leave", place.leave)
+
+    private fun decodePlace(obj: JSONObject): PendingPlace = PendingPlace(
+        lat = obj.getDouble("lat"),
+        lon = obj.getDouble("lon"),
+        radius_m = obj.getDouble("radius_m"),
+        leave = obj.getBoolean("leave"),
     )
 
     private fun encodeCategory(category: NotificationCategory): JSONObject = JSONObject()
@@ -87,7 +105,8 @@ internal object NotifyCache {
                     put(
                         JSONObject()
                             .put("verb", action.verb.value)
-                            .put("label", action.label),
+                            .put("label", action.label)
+                            .put("snooze", action.snooze),
                     )
                 }
             },
@@ -99,6 +118,7 @@ internal object NotifyCache {
             NotificationAction(
                 verb = NotificationVerb.fromValue(action.optInt("verb", 0)) ?: NotificationVerb.NOTIFICATION_VERB_UNSPECIFIED,
                 label = action.string("label"),
+                snooze = action.string("snooze"),
             )
         },
     )

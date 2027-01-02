@@ -28,7 +28,7 @@ fn seed_of(words: &[String]) -> String {
 
 fn note(core: &Handle, title: &str) {
     core.command(
-        "note.create",
+        "note.add",
         &serde_json::json!({ "title": title, "body": "a note" }),
         title,
     )
@@ -323,7 +323,15 @@ fn a_backed_up_vault_is_replaced_after_one_question_and_comes_back_with_its_own_
     let (mine_id, core) = front(&phone);
     let mine_home = home_of(&core);
     let mine_identity = core.vault_hex().expect("keyed");
+    keep_login(&core, "Login of mine");
     drop(core);
+    assert_eq!(phone.say_fill_key([1; 32]), wire::LockerFillCopied::Kept);
+    assert!(
+        phone
+            .fill_copy([1; 32])
+            .is_some_and(|copy| copy.contains("Login of mine"))
+    );
+    back_up(&mut phone);
 
     let (at, asked) = restore_typed(&mut phone, &words_b(), &gateway.payload());
     let asked = asked.expect("a different vault is asked about");
@@ -355,6 +363,17 @@ fn a_backed_up_vault_is_replaced_after_one_question_and_comes_back_with_its_own_
         "one vault is here"
     );
     assert!(!mine_home.exists());
+    assert!(
+        phone.fill_copy([1; 32]).is_none(),
+        "nothing of the one that left is filled"
+    );
+    assert_eq!(phone.say_fill_key([1; 32]), wire::LockerFillCopied::NewKey);
+    assert_eq!(phone.say_fill_key([2; 32]), wire::LockerFillCopied::Kept);
+    assert!(
+        phone
+            .fill_copy([2; 32])
+            .is_some_and(|copy| !copy.contains("Login of mine"))
+    );
 
     settle(&mut phone);
     assert_eq!(tokens_of(&phone, &mine_identity), 0);
@@ -433,6 +452,50 @@ fn a_vault_nobody_used_gives_way_without_a_question_of_its_own() {
     assert!(!mine_home.exists());
     assert!(!phone.shell.synced.contains_key(secrets::SEED_KEY));
     assert_ne!(phone.shelf.foreground_id(), Some(mine_id));
+}
+
+#[test]
+fn the_replacement_warning_keeps_other_kinds_in_order_and_cycle_private() {
+    use crate::room_support::command;
+    use centraid_vault::clock::{Ids as _, SeededIds};
+    use serde_json::json;
+
+    let dir = scratch();
+    let phone = made(&dir, &words_a());
+    let ids = SeededIds::new("held-kinds");
+    let (_, core) = front(&phone);
+    let theirs = phone.dir.join("vault-elsewhere");
+    let here = || phone.shelf.vault_here(std::slice::from_ref(&theirs));
+    assert!(here().is_none());
+    command(
+        &core,
+        "cycle_day.add",
+        json!({"id": ids.next(), "day": "2026-11-26", "bleeding": "medium"}),
+        "private",
+    );
+    let private = here().expect("a vault with private entries must not be replaced silently");
+    assert_eq!(private.stop(), Stop::NoBackup);
+    assert!(private.held.iter().all(|row| row.kind != "cycle_day"));
+    command(
+        &core,
+        "medicine.add",
+        json!({"id": ids.next(), "title": "Example", "zone": "UTC", "plan": {
+            "starts_on": "2026-01-01", "dose": "1 tablet", "rule": "FREQ=DAILY", "times": ["08:00"]
+        }}),
+        "medicine",
+    );
+    note(&core, "First");
+    note(&core, "Second");
+    let inventory = here().expect("the vault still needs a backup").held;
+    assert!(inventory.windows(2).all(|pair| pair[0].kind < pair[1].kind));
+    assert_eq!(
+        inventory
+            .iter()
+            .filter(|row| matches!(row.kind.as_str(), "cycle_day" | "medicine" | "note"))
+            .map(|row| (row.kind.as_str(), row.count))
+            .collect::<Vec<_>>(),
+        [("medicine", 1), ("note", 2)]
+    );
 }
 
 fn stopped_at(phone: &mut Phone, gateway: &Gateway) -> (u64, wire::WordsEnterState) {
@@ -584,6 +647,7 @@ fn a_damaged_backup_record_stops_another_vaults_restore_until_backup_is_set_up_a
     let record = home_of(&core).join("vault.state.db");
     let shell = phone.shell.clone();
     drop((core, phone));
+    centraid_vault::pagesource::fold_wal(&record).expect("the backup record is checkpointed");
     let mut bytes = std::fs::read(&record).expect("the record");
     bytes[..4096].fill(0xa5);
     std::fs::write(&record, &bytes).expect("it is damaged");

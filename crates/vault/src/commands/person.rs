@@ -25,7 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value as Json, json};
 
 use crate::commands::contact_point::{self, reach_key};
@@ -461,16 +461,15 @@ fn lists_take(
 fn relationships_read(connection: &Connection, person: &str) -> Result<Json> {
     let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut stmt = connection.prepare_cached(
-        "SELECT t.title, COALESCE(c.key, l.title, '')
+        "SELECT t.title, c.key
            FROM edge x
            JOIN entity t ON t.id = x.to_id
-           LEFT JOIN entity l ON l.id = x.label_id
-           LEFT JOIN grouping c ON c.id = x.label_id
-          WHERE x.from_id = ?1 AND x.rel = 'related' AND t.deleted_at IS NULL
+           JOIN grouping c ON c.id = x.label_id
+          WHERE x.from_id = ?1 AND x.rel = 'related' AND t.deleted_at IS NULL AND c.key <> ?2
           ORDER BY lower(trim(t.title)), x.to_id",
     )?;
     let rows = stmt
-        .query_map([person_bytes], |row| {
+        .query_map(params![person_bytes, NO_WORD], |row| {
             Ok(json!({
                 "name": row.get::<_, String>(0)?,
                 "kind": row.get::<_, String>(1)?,
@@ -526,7 +525,6 @@ fn relationships_items(value: &Json) -> BTreeMap<String, Json> {
 
 struct HeldRelation {
     target_id: String,
-    label_id: String,
     name: String,
     kind: String,
 }
@@ -537,57 +535,148 @@ fn relationships_held(
 ) -> Result<BTreeMap<String, HeldRelation>> {
     let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut stmt = connection.prepare_cached(
-        "SELECT x.to_id, x.label_id, t.title, COALESCE(c.key, l.title, '')
+        "SELECT x.to_id, t.title, c.key
            FROM edge x
            JOIN entity t ON t.id = x.to_id
-           LEFT JOIN entity l ON l.id = x.label_id
-           LEFT JOIN grouping c ON c.id = x.label_id
-          WHERE x.from_id = ?1 AND x.rel = 'related' AND t.deleted_at IS NULL
+           JOIN grouping c ON c.id = x.label_id
+          WHERE x.from_id = ?1 AND x.rel = 'related' AND t.deleted_at IS NULL AND c.key <> ?2
           ORDER BY t.created_at, x.to_id",
     )?;
     let rows = stmt
-        .query_map([person_bytes], |row| {
+        .query_map(params![person_bytes, NO_WORD], |row| {
             Ok(HeldRelation {
                 target_id: crate::id::get_id(row, 0)?,
-                label_id: crate::id::get_opt_id(row, 1)?.unwrap_or_default(),
-                name: row.get(2)?,
-                kind: row.get(3)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut out = BTreeMap::new();
     for rel in rows {
-        let key = rel.name.trim().to_lowercase();
-        if !rel.kind.is_empty() {
-            out.entry(key).or_insert(rel);
-        }
+        out.entry(rel.name.trim().to_lowercase()).or_insert(rel);
     }
     Ok(out)
 }
 
-fn remove_relation_pair(
-    connection: &Connection,
-    person: &str,
-    held: &HeldRelation,
-) -> Result<bool> {
-    let person_bytes = crate::id::parse_id_bytes(person)?;
-    let target_bytes = crate::id::parse_id_bytes(&held.target_id)?;
-    let label_bytes = crate::id::parse_label_id_bytes(&held.label_id)?;
-    let deleted = connection.execute(
-        "DELETE FROM edge WHERE from_id = ?1 AND rel = 'related' AND to_id = ?2 AND label_id = ?3",
-        rusqlite::params![person_bytes, target_bytes, label_bytes.as_slice()],
-    )?;
-    let reciprocal_kind = reciprocal_relation(&held.kind);
-    if let Some(rec_label_id) =
-        crate::commands::tag::find_concept(connection, Kind::Relation, reciprocal_kind)?
-    {
-        let rec_bytes = crate::id::parse_label_id_bytes(&rec_label_id)?;
-        connection.execute(
-            "DELETE FROM edge WHERE from_id = ?1 AND rel = 'related' AND to_id = ?2 AND label_id = ?3",
-            rusqlite::params![target_bytes, person_bytes, rec_bytes.as_slice()],
+fn relation_word(connection: &Connection, from: &str, to: &str) -> Result<Option<String>> {
+    Ok(connection
+        .query_row(
+            "SELECT c.key FROM edge x JOIN grouping c ON c.id = x.label_id
+              WHERE x.from_id = ?1 AND x.rel = 'related' AND x.to_id = ?2 AND c.key <> ?3
+              ORDER BY x.created_at, x.label_key LIMIT 1",
+            params![
+                crate::id::parse_id_bytes(from)?,
+                crate::id::parse_id_bytes(to)?,
+                NO_WORD
+            ],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn unrelate(connection: &Connection, one: &str, other: &str) -> Result<bool> {
+    Ok(connection.execute(
+        "DELETE FROM edge
+          WHERE rel = 'related'
+            AND ((from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1))",
+        params![
+            crate::id::parse_id_bytes(one)?,
+            crate::id::parse_id_bytes(other)?
+        ],
+    )? > 0)
+}
+
+/// What `relative` is to `person`, and what `person` is to them. Two blanks: they are not related.
+#[derive(serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+struct Relationship {
+    id: String,
+    related_id: String,
+    kind: Option<String>,
+    back: Option<String>,
+}
+
+fn relationship(connection: &Connection, person: &str, relative: &str) -> Result<Relationship> {
+    Ok(Relationship {
+        id: person.to_owned(),
+        related_id: relative.to_owned(),
+        kind: relation_word(connection, person, relative)?,
+        back: relation_word(connection, relative, person)?,
+    })
+}
+
+fn put_relationship(ctx: &CommandCtx<'_, '_>, wanted: &Relationship) -> Result<()> {
+    let (person, relative) = (wanted.id.as_str(), wanted.related_id.as_str());
+    unrelate(ctx.connection(), person, relative)?;
+    if wanted.kind.is_none() && wanted.back.is_none() {
+        return Ok(());
+    }
+    for (from, to, word) in [
+        (person, relative, &wanted.kind),
+        (relative, person, &wanted.back),
+    ] {
+        let label = ensure_concept(ctx, Kind::Relation, word.as_deref().unwrap_or(NO_WORD))?;
+        edge::put(
+            ctx,
+            from,
+            Rel::Related,
+            to,
+            Some(&label),
+            &Extras::default(),
         )?;
     }
-    Ok(deleted > 0)
+    Ok(())
+}
+
+/// `relative` is `word` to `person`: one word each way, in place of what the two were. A word with no
+/// known other side keeps the one said by hand there, else leaves it unsaid.
+fn relate(
+    ctx: &CommandCtx<'_, '_>,
+    person: &str,
+    relative: &str,
+    word: &str,
+) -> Result<Relationship> {
+    let was = relationship(ctx.connection(), person, relative)?;
+    let back = reciprocal_relation(word).map(str::to_owned).or_else(|| {
+        let worked_out = was.kind.as_deref().and_then(reciprocal_relation);
+        was.back
+            .clone()
+            .filter(|back| worked_out != Some(back.as_str()))
+    });
+    put_relationship(
+        ctx,
+        &Relationship {
+            id: person.to_owned(),
+            related_id: relative.to_owned(),
+            kind: Some(word.to_owned()),
+            back,
+        },
+    )?;
+    Ok(was)
+}
+
+/// Two people who are one are related to anyone else once: each way, the word of the one who stays,
+/// or of the one who goes where the first has none.
+fn merge_relationships(connection: &Connection, loser: &str, winner: &str) -> Result<()> {
+    let loser = crate::id::parse_id_bytes(loser)?;
+    let winner = crate::id::parse_id_bytes(winner)?;
+    for (own, other) in [("from_id", "to_id"), ("to_id", "from_id")] {
+        connection.execute(
+            &format!(
+                "DELETE FROM edge WHERE rel = 'related' AND {own} = ?1 AND {other} IN (
+                   SELECT x.{other} FROM edge x JOIN grouping c ON c.id = x.label_id
+                    WHERE x.{own} = ?2 AND x.rel = 'related' AND c.key <> ?3)"
+            ),
+            params![loser, winner, NO_WORD],
+        )?;
+        connection.execute(
+            &format!(
+                "DELETE FROM edge WHERE rel = 'related' AND {own} = ?2 AND {other} IN (
+                   SELECT {other} FROM edge WHERE {own} = ?1 AND rel = 'related')"
+            ),
+            params![loser, winner],
+        )?;
+    }
+    Ok(())
 }
 
 fn put_relation_pair(
@@ -604,7 +693,7 @@ fn put_relation_pair(
     }
     let mut changed = false;
     if let Some(old) = held {
-        changed |= remove_relation_pair(connection, person, old)?;
+        changed |= unrelate(connection, person, &old.target_id)?;
     }
     if let Some((name, kind)) = wants {
         let person_bytes = crate::id::parse_id_bytes(person)?;
@@ -628,29 +717,8 @@ fn put_relation_pair(
                 },
             )?,
         };
-        let label = ensure_concept(ctx, Kind::Relation, kind)?;
-        let reciprocal_kind = reciprocal_relation(kind);
-        let reciprocal_label = if reciprocal_kind.eq_ignore_ascii_case(kind.trim()) {
-            label.clone()
-        } else {
-            ensure_concept(ctx, Kind::Relation, reciprocal_kind)?
-        };
-        changed |= edge::put(
-            ctx,
-            person,
-            Rel::Related,
-            &target,
-            Some(&label),
-            &Extras::default(),
-        )?;
-        changed |= edge::put(
-            ctx,
-            &target,
-            Rel::Related,
-            person,
-            Some(&reciprocal_label),
-            &Extras::default(),
-        )?;
+        relate(ctx, person, &target, kind)?;
+        changed = true;
     }
     Ok(changed)
 }
@@ -1760,9 +1828,10 @@ fn pre_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(sentence));
     }
-    Ok((relative(ctx)?.as_deref() == ctx.optional_str("id"))
-        .then(|| "a person cannot be related to themselves".to_owned()))
+    Ok((relative(ctx)?.as_deref() == ctx.optional_str("id")).then(|| NOT_THEMSELVES.to_owned()))
 }
+
+const NOT_THEMSELVES: &str = "a person cannot be related to themselves";
 
 #[derive(serde::Deserialize)]
 struct AddRelationshipInput {
@@ -1772,24 +1841,33 @@ struct AddRelationshipInput {
     pet: Option<String>,
 }
 
-fn reciprocal_relation(kind: &str) -> &str {
-    match kind.trim().to_ascii_lowercase().as_str() {
-        "parent" => "child",
-        "child" => "parent",
+/// The label of a side nobody has said a word for: the vault's own, seeded in every one.
+const NO_WORD: &str = "related";
+
+/// What someone is to the person who is `word` to them. None for a word of the member's own. A word
+/// never guesses a man or a woman: a mother's other side is a child.
+#[must_use]
+pub fn reciprocal_relation(word: &str) -> Option<&'static str> {
+    Some(match word.trim().to_lowercase().as_str() {
+        "parent" | "mother" | "father" => "child",
+        "child" | "daughter" | "son" => "parent",
+        "sibling" | "sister" | "brother" => "sibling",
         "manager" => "report",
         "report" => "manager",
         "mentor" => "mentee",
         "mentee" => "mentor",
+        "doctor" => "patient",
+        "patient" => "doctor",
         "partner" => "partner",
         "spouse" => "spouse",
-        "sibling" => "sibling",
         "friend" => "friend",
-        _ => kind,
-    }
+        "colleague" => "colleague",
+        "neighbour" => "neighbour",
+        _ => return None,
+    })
 }
 
-/// A `related` edge from the person to a relative, labelled by what the relative is to them,
-/// paired with the reciprocal edge in the opposite direction so both people's cards show it.
+/// A relative of the person, by what the relative is to them, so both people's cards show it.
 /// A relative not yet in the vault is founded: a pet is a person of form `pet` whose `role` is its
 /// species.
 fn add_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -1807,30 +1885,35 @@ fn add_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             },
         )?,
     };
-    let label = ensure_concept(ctx, Kind::Relation, &input.kind)?;
-    let reciprocal_kind = reciprocal_relation(&input.kind);
-    let reciprocal_label = if reciprocal_kind.eq_ignore_ascii_case(input.kind.trim()) {
-        label.clone()
-    } else {
-        ensure_concept(ctx, Kind::Relation, reciprocal_kind)?
-    };
-    edge::put(
-        ctx,
-        &input.id,
-        Rel::Related,
-        &target,
-        Some(&label),
-        &Extras::default(),
-    )?;
-    edge::put(
-        ctx,
-        &target,
-        Rel::Related,
-        &input.id,
-        Some(&reciprocal_label),
-        &Extras::default(),
-    )?;
-    Ok(json!({ "related_id": target }))
+    let was = relate(ctx, &input.id, &target, &input.kind)?;
+    Ok(json!({ "related_id": target, "replaced": was }))
+}
+
+fn pre_set_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let related = ctx.required_str("related_id")?;
+    if related == ctx.required_str("id")? {
+        return Ok(Some(NOT_THEMSELVES.to_owned()));
+    }
+    if let Some(sentence) = pre_live_person(ctx)? {
+        return Ok(Some(sentence));
+    }
+    refusal_unless_live_person(ctx.connection(), related)
+}
+
+/// Both words at once, as the member said them, so that setting it again takes it back.
+fn set_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let mut wanted: Relationship = ctx.parse_input()?;
+    for word in [&mut wanted.kind, &mut wanted.back] {
+        *word = word
+            .take()
+            .filter(|word| !matches!(fold_label(word).as_str(), "" | NO_WORD));
+    }
+    let was = relationship(ctx.connection(), &wanted.id, &wanted.related_id)?;
+    if was == wanted {
+        return Ok(json!({ "changed": false }));
+    }
+    put_relationship(ctx, &wanted)?;
+    Ok(json!({ "changed": true, "replaced": was }))
 }
 
 // ---------------------------------------------------------------------------
@@ -2017,6 +2100,14 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let loser_bytes = crate::id::parse_id_bytes(loser)?;
     let winner_bytes = crate::id::parse_id_bytes(winner)?;
 
+    let inherit_cadence_alert: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM reminder r JOIN person p ON p.id = ?2
+                         WHERE r.entity_id = ?1 AND r.cadence_from IS NOT NULL
+                           AND p.cadence_days IS NULL AND p.id IS NOT (SELECT self_id FROM vault))",
+        rusqlite::params![loser_bytes, winner_bytes],
+        |row| row.get(0),
+    )?;
+
     // Blanks are filled from the person who goes; what the survivor says stands.
     connection.execute(
         "UPDATE person SET
@@ -2060,7 +2151,9 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     };
     // Every link, edge (a touch `with`, a list `contains`, a note `about`, a relation, a photo
     // `depicts`) and `[[mention]]`, with no duplicate in either direction.
+    merge_relationships(connection, loser, winner)?;
     let repointed = links::repoint(connection, loser, winner)?;
+    super::birthday::merge(connection, loser, winner)?;
     let dates = merge_dates(ctx, loser, winner)?;
     let (points, same_points) = merge_points(connection, loser, winner)?;
     // The invitations the loser was a guest of, and the readings and daily figures they own.
@@ -2117,6 +2210,15 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
     }
 
+    if inherit_cadence_alert {
+        // The old notification opens the purged card. Give the new target its own firing ID.
+        let new_id = crate::id::parse_id_bytes(&ctx.next_id())?;
+        connection.execute(
+            "UPDATE reminder SET entity_id = ?2, id = ?3
+              WHERE entity_id = ?1 AND cadence_from IS NOT NULL",
+            rusqlite::params![loser_bytes, winner_bytes, new_id],
+        )?;
+    }
     let mut purged = Vec::new();
     purge_one(ctx, loser, &mut purged)?;
     ctx.touch(winner)?;
@@ -2503,7 +2605,10 @@ struct ImportInput {
 /// matches are left alone and only new people are added. Importing a file twice adds nothing: the
 /// second time every card is the person the first made. A person this makes **arrived** (their
 /// `arrived_via` and file name); nothing follows the file.
-fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
+fn import_cards(
+    ctx: &CommandCtx<'_, '_>,
+    (parsed, unreadable): (Vec<Card>, usize),
+) -> Result<Json> {
     let input: ImportInput = ctx.parse_input()?;
     let dry_run = input.dry_run.unwrap_or(false);
     let merge = input.merge.unwrap_or(true);
@@ -2629,6 +2734,7 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
         "declined": declined,
         "repeated": repeated,
         "truncated": truncated,
+        "unreadable": unreadable,
         "proposals": proposals,
         "dry_run": dry_run,
         "created_ids": created_ids,
@@ -2641,7 +2747,7 @@ fn import_vcf(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ImportInput = ctx.parse_input()?;
     import_cards(
         ctx,
-        portable::parse(input.cards.as_deref().unwrap_or_default()),
+        portable::parse_with_skips(input.cards.as_deref().unwrap_or_default()),
     )
 }
 
@@ -2649,7 +2755,7 @@ fn import_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ImportInput = ctx.parse_input()?;
     import_cards(
         ctx,
-        portable::csv_parse(input.csv.as_deref().unwrap_or_default()),
+        portable::csv_parse_with_skips(input.csv.as_deref().unwrap_or_default()),
     )
 }
 
@@ -2966,7 +3072,6 @@ const ADD_NOTE: &str = r#"{
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "note_id": { "type": "string", "minLength": 1 },
-    "text": { "type": "string", "minLength": 1 },
     "title": { "type": "string", "minLength": 1 },
     "body": { "type": "string" }
   }
@@ -2982,6 +3087,20 @@ const RELATIONSHIP: &str = r#"{
     "kind": { "type": "string", "minLength": 1 },
     "pet": { "type": "string" },
     "related_id": { "type": "string", "minLength": 1 }
+  }
+}"#;
+
+const SET_RELATIONSHIP: &str = r#"{
+  "type": "object",
+  "required": ["id", "related_id", "kind", "back"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "related_id": { "type": "string", "minLength": 1 },
+    "kind": { "type": ["string", "null"], "maxLength": 200,
+      "description": "What the related person is to this one; null when nobody has said." },
+    "back": { "type": ["string", "null"], "maxLength": 200,
+      "description": "What this person is to the related one. Null for both ends the relationship." }
   }
 }"#;
 
@@ -3218,6 +3337,17 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 check: pre_relationship,
             }],
             add_relationship,
+        ),
+        CommandDefinition::plain(
+            "person.set_relationship",
+            "person",
+            SET_RELATIONSHIP,
+            Idempotency::Idempotent,
+            &[CommandCondition {
+                predicate: "two_live_people",
+                check: pre_set_relationship,
+            }],
+            set_relationship,
         ),
         permanent(CommandDefinition::plain(
             "person.merge",
@@ -3463,16 +3593,32 @@ mod tests {
     use super::reciprocal_relation;
 
     #[test]
-    fn reciprocal_labels_round_trip_and_keep_custom_spelling() {
-        for (left, right) in [
+    fn the_other_side_is_known_or_left_unsaid_and_never_guesses_a_man_or_a_woman() {
+        for (word, back) in [
             ("parent", "child"),
+            ("mother", "child"),
+            ("father", "child"),
+            ("daughter", "parent"),
+            ("son", "parent"),
+            ("sister", "sibling"),
+            ("brother", "sibling"),
+            ("doctor", "patient"),
             ("manager", "report"),
             ("mentor", "mentee"),
+            ("partner", "partner"),
+            ("friend", "friend"),
+            ("colleague", "colleague"),
+            ("neighbour", "neighbour"),
+            ("  PARTNER ", "partner"),
         ] {
-            assert_eq!(reciprocal_relation(left), right);
-            assert_eq!(reciprocal_relation(right), left);
+            assert_eq!(reciprocal_relation(word), Some(back), "{word}");
         }
-        assert_eq!(reciprocal_relation("  PARTNER "), "partner");
-        assert_eq!(reciprocal_relation("  Co-Author "), "  Co-Author ");
+        for word in ["child", "report", "mentee", "patient", "sibling", "spouse"] {
+            let back = reciprocal_relation(word).expect("a known word");
+            assert_eq!(reciprocal_relation(back), Some(word), "{word}");
+        }
+        for own in ["godmother", "Co-Author", "dog", ""] {
+            assert_eq!(reciprocal_relation(own), None, "{own}");
+        }
     }
 }

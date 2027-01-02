@@ -120,6 +120,11 @@ struct ChartBarRect: Equatable, Sendable {
     let slotCount: Int
     let yBase: Double
     let yTop: Double
+    var running = false
+
+    static func strength(running: Bool, faded: Bool) -> Double {
+        faded ? 0.32 : running ? 0.5 : 1
+    }
 
     /// A small amount still shows as a line; nothing shows as nothing.
     static func height(from baseY: CGFloat, to topY: CGFloat, value: Double) -> CGFloat {
@@ -233,7 +238,8 @@ struct ChartLayout: Sendable {
                             slotIndex: slot,
                             slotCount: max(barSlotCount, 1),
                             yBase: yBase,
-                            yTop: yDisp
+                            yTop: yDisp,
+                            running: pt.running
                         )
                     )
                 }
@@ -772,13 +778,9 @@ struct ChartCanvasView: View {
             let top = bar.yTop > bar.yBase ? y1 - height : y1
             let rect = CGRect(x: left, y: top, width: barWidth, height: height)
             let radius = min(3, barWidth / 2, height / 2)
-            let baseColor = seriesColors[bar.seriesIndex]
-            let fillColor: Color
-            if hasActiveBar && bar.pointID != activePointID {
-                fillColor = baseColor.opacity(0.32)
-            } else {
-                fillColor = baseColor
-            }
+            let faded = hasActiveBar && bar.pointID != activePointID
+            let strength = ChartBarRect.strength(running: bar.running, faded: faded)
+            let fillColor = seriesColors[bar.seriesIndex].opacity(strength)
             context.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(fillColor))
         }
     }

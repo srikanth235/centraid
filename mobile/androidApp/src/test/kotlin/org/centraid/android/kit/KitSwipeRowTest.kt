@@ -11,6 +11,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -85,6 +88,22 @@ class KitSwipeRowTest {
         assertTrue(row("trash").top > row("star").bottom)
     }
 
+    @Test
+    fun theActionsReachTheRowHoweverFarItIsDragged() {
+        draw()
+        val bounds = { tag: String -> rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+        rule.onNodeWithTag("swipe").performTouchInput { down(Offset(right - 2f, centerY)) }
+        for (step in 1..9) {
+            rule.onNodeWithTag("swipe").performTouchInput { moveBy(Offset(-width * 0.1f, 0f)) }
+            rule.waitForIdle()
+            val row = bounds("swipe")
+            val gap = bounds("row-action-details").left - (bounds("foreground").left + row.width)
+            assertTrue("gap $gap at step $step", gap <= 1f)
+            assertEquals(row.right, bounds("row-action-trash").right, 0.5f)
+        }
+        rule.onNodeWithTag("swipe").performTouchInput { cancel() }
+    }
+
     private fun swipeBy(fraction: Float, millis: Long) {
         rule.onNodeWithTag("swipe").performTouchInput {
             val y = centerY
@@ -94,6 +113,21 @@ class KitSwipeRowTest {
     }
 
     private fun foregroundLeft() = rule.onNodeWithTag("foreground", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+
+    @Test
+    fun hiddenButtonsAreAbsentUntilRevealAndDisappearAfterAction() {
+        draw()
+        val action = rule.onNodeWithTag("row-action-star", useUnmergedTree = true)
+        action.assertDoesNotExist()
+        val semantics = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+            .fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(listOf("Details", "Star", "Move to trash"), semantics.map { it.label })
+        swipeBy(0.3f, 800)
+        action.performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("star"), pressed)
+        action.assertDoesNotExist()
+    }
 
     @Test
     fun aFastPartialSwipeRevealsTheActionsAndLeavesThemOpen() {

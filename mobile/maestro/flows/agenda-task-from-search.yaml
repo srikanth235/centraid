@@ -1,7 +1,6 @@
 # A task found by Home's search opens its page, and closing it lands back on the results.
 #
-# THE DEMO VAULT (`mobile/scripts/demo-vault.sh`), as `home.yaml`. The flow adds "Flow task" first, as
-# `agenda-todo.yaml` does, in the run's own copy of the vault (`centraidUiTestRun`). Ids are Home's and Reminders' room selector ids.
+# Create a reminder in this run’s own copy of the vault.
 appId: org.centraid.Centraid
 name: agenda-task-from-search
 ---
@@ -9,42 +8,45 @@ name: agenda-task-from-search
 - launchApp:
     arguments:
       centraidUiTestRun: ${output.run}
+- scrollUntilVisible:
+    element:
+      id: "tile/reminders"
+    direction: DOWN
 - tapOn:
     id: "tile/reminders"
 - tapOn:
     id: "key/add"
 - tapOn:
-    id: "field/title"
-- inputText: "Flow task"
+    id: "field/quick(-input)?"
+- inputText: "Indigo Comet"
 - tapOn:
-    id: "form/save"
+    id: "key/done"
 - extendedWaitUntil:
     visible:
-      id: "room-reminders"
+      id: "inbox/new"
     timeout: 5000
-- launchApp:
-    arguments:
-      centraidUiTestRun: ${output.run}
+- tapOn:
+    id: "band/home"
 - tapOn:
     id: "band[-/]search"
 - tapOn:
     id: "search/input/.*"
-- inputText: "Flow task"
+- inputText: "Indigo Comet"
 - extendedWaitUntil:
     visible:
-      id: "search/hit/.*"
+      id: "search/(top|hit)/[0-9a-f-]+"
     timeout: 5000
-# A hit's row is one spoken element and its text is also the field's, so the tap names the row by id.
+# A single hit can be promoted to the top. Match the row and exclude its checkbox.
 - tapOn:
-    id: "search/hit/.*"
+    id: "search/(top|hit)/[0-9a-f-]+"
 - extendedWaitUntil:
     visible:
-      id: "hero/done"
+      id: "task/done"
     timeout: 5000
 - tapOn:
     id: "back"
 - assertVisible:
-    id: "search/section/.*"
+    id: "search/(top|hit)/[0-9a-f-]+"
 # Reminders' own search finds the task too.
 - tapOn:
     id: "search/close"
@@ -54,7 +56,16 @@ name: agenda-task-from-search
     id: "band[-/]search"
 - tapOn:
     id: "search/input/.*"
-- inputText: "Flow task"
+- inputText: "Indigo Comet"
 - extendedWaitUntil:
-    visible: "Flow task"
+    visible:
+      id: "search/hit/[0-9a-f-]+"
     timeout: 5000
+- tapOn:
+    id: "search/hit/[0-9a-f-]+"
+- assertVisible:
+    id: "task/done"
+- tapOn:
+    id: "back"
+- assertVisible:
+    id: "search/hit/[0-9a-f-]+"

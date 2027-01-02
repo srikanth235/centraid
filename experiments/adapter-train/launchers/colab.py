@@ -21,6 +21,17 @@ from adapter_train import config as cfg  # noqa: E402
 from adapter_train import llama_pin  # noqa: E402
 
 
+def is_ephemeral_colab_path(uri: str) -> bool:
+    if "://" in uri:
+        return False
+    normalized = uri.strip()
+    if normalized == "/content":
+        return True
+    if not normalized.startswith("/content/"):
+        return False
+    return not normalized.startswith("/content/drive/") and normalized != "/content/drive"
+
+
 def build_plan(config_path: Path, out_dir: Path) -> dict[str, object]:
     job = cfg.loads(config_path.read_text(encoding="utf-8"))
     out_resolved = out_dir.resolve()
@@ -28,11 +39,15 @@ def build_plan(config_path: Path, out_dir: Path) -> dict[str, object]:
     if "://" in job.outputs:
         raise cfg.ConfigError("Colab export needs a local or mounted outputs directory")
     adapter_out = Path(job.outputs) / "adapter"
+    run_json = Path(job.outputs) / "run.json"
     gguf_out = out_resolved / "outputs" / "centraid-adapter.gguf"
+    storage_ephemeral = is_ephemeral_colab_path(job.checkpoints) or is_ephemeral_colab_path(job.outputs)
+    resumable = not is_ephemeral_colab_path(job.checkpoints)
 
     install_steps = [
         "python3 -m pip install --quiet -r experiments/adapter-train/requirements.txt",
-        "python3 -m pip install --quiet flash-linear-attention causal-conv1d",
+        "python3 -m pip install --quiet --prefer-binary --only-binary=causal-conv1d flash-linear-attention einops || true",
+        "python3 -m pip install --quiet --only-binary=causal-conv1d causal-conv1d || true",
         """python3 -c 'import sys, torch; torch.cuda.is_available() or sys.exit("Colab requires CUDA-enabled PyTorch and a GPU")'""",
     ]
 
@@ -61,12 +76,17 @@ def build_plan(config_path: Path, out_dir: Path) -> dict[str, object]:
         "",
         ': "${HF_TOKEN:?set HF_TOKEN in the Colab environment before running}"',
         "export PYTHONPATH=experiments/adapter-train:${PYTHONPATH:-}",
+        "export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True",
         "",
         *install_steps,
         "",
         f"python3 -m adapter_train check --config {shlex.quote(str(config_resolved))}",
-        " ".join(shlex.quote(part) for part in train_cmd),
-        " ".join(shlex.quote(part) for part in export_cmd),
+        f"if [ ! -f {shlex.quote(str(run_json))} ]; then",
+        "  " + " ".join(shlex.quote(part) for part in train_cmd),
+        "fi",
+        f"if [ -f {shlex.quote(str(run_json))} ] && [ ! -s {shlex.quote(str(gguf_out))} ]; then",
+        "  " + " ".join(shlex.quote(part) for part in export_cmd),
+        "fi",
         "",
     ]
 
@@ -76,6 +96,8 @@ def build_plan(config_path: Path, out_dir: Path) -> dict[str, object]:
         "job_digest": job.digest(),
         "config_path": str(config_resolved),
         "out_dir": str(out_resolved),
+        "storage_ephemeral": storage_ephemeral,
+        "resumable": resumable,
         "base": {
             "model": job.base_model,
             "revision": job.base_revision,

@@ -24,20 +24,26 @@ enum NotificationVerb {
   NOTIFICATION_VERB_UNSPECIFIED = 0;
   // The notification itself was tapped: open what it is about.
   NOTIFICATION_VERB_OPEN = 1;
-  // Mark the task as done.
+  // Mark the task as done, or a medicine's dose as taken.
   NOTIFICATION_VERB_DONE = 2;
-  // Remind again in an hour.
-  NOTIFICATION_VERB_SNOOZE_HOUR = 3;
+  // Move this alert to the moment the action's `snooze` names.
+  NOTIFICATION_VERB_SNOOZE = 3;
   // Move the task to tomorrow.
   NOTIFICATION_VERB_TOMORROW = 4;
   // Reverse the action a receipt names.
   NOTIFICATION_VERB_UNDO = 5;
+  // Open the Snooze sheet for this alert (`PendingNotification.snooze_url`).
+  NOTIFICATION_VERB_SNOOZE_MORE = 6;
+  // Record a medicine's dose as skipped.
+  NOTIFICATION_VERB_SKIP = 7;
 }
 
 // One button, worded in the device's locale.
 message NotificationAction {
   NotificationVerb verb = 1;
   string label = 2;
+  // Which snooze the button is, sent back unread in `NotifyPress.snooze`.
+  string snooze = 3;
 }
 
 // A set of buttons a notification can carry (iOS `UNNotificationCategory`,
@@ -82,8 +88,34 @@ message PendingNotification {
   // Empty for a notice that names no item (the backup's, the paused one).
   string open_url = 12;
   string entity_id = 13;
-  string date_id = 14;
-  string field_id = 15;
+  string reminder_id = 14;
+  // What "Snooze…" opens: the Snooze sheet for this alert.
+  string snooze_url = 15;
+  // Keep the wall time in the device's current zone when travelling.
+  bool follows_device_zone = 17;
+  // The alert rings here and has no moment: `fire_local`, `zone` and `fire_at_ms` are empty.
+  PendingPlace place = 18;
+}
+
+// A circle the phone's own system watches, on each way in or, with `leave`, each way out.
+message PendingPlace {
+  double lat = 1;
+  double lon = 2;
+  double radius_m = 3;
+  bool leave = 4;
+}
+
+// Whether the phone can ring a place alert; where more than one thing stops it, the first to mend.
+enum LocationAccess {
+  LOCATION_ACCESS_UNSPECIFIED = 0;
+  LOCATION_ACCESS_GRANTED = 1;
+  LOCATION_ACCESS_NOT_ASKED = 2;
+  LOCATION_ACCESS_DENIED = 3;
+  // Only the rough location, which no circle this small can be watched with.
+  LOCATION_ACCESS_IMPRECISE = 4;
+  LOCATION_ACCESS_SWITCHED_OFF = 5;
+  // Android tells only an open app until the member allows it all the time.
+  LOCATION_ACCESS_WHILE_OPEN = 6;
 }
 
 // Effect 120: make the operating system hold exactly `all`.
@@ -92,10 +124,9 @@ message ScheduleNotifications {
   // inside ninety days; iOS keeps at most 64 pending).
   repeated PendingNotification all = 1;
   repeated NotificationCategory categories = 2;
-  // PERMISSION IS ASKED ONLY WHEN IT IS FIRST NEEDED: true when `all` holds a
-  // notification that would fire. A shell whose permission was never asked
-  // asks then, and never otherwise. Refused is a quiet state: nothing is
-  // scheduled and nothing is said.
+  // An explicit opt-in can need permission even when the first alert is
+  // beyond the scheduling window and `all` is empty. Only ask if the OS
+  // has never recorded a decision.
   bool ask_permission = 3;
   // The Android channel's name, as the member sees it in system settings.
   string channel_name = 4;
@@ -153,6 +184,7 @@ message NotificationsScheduled {
   bool backup_channel_off = 6;
   string backup_channel_shown = 7;
   repeated DeliveredNotification delivered = 8;
+  LocationAccess location = 9;
 }
 
 // ShellFact 8: the member pressed a button on a notification, or tapped it.
@@ -179,6 +211,10 @@ message NotifyLaunched {
   // The member's zone and locale, as the phone says them.
   string zone = 2;
   string locale = 3;
+  // The most buttons the platform draws on a notification (iOS 4, Android 3).
+  uint32 button_cap = 4;
+  // The most places the platform watches for this app (iOS 20).
+  uint32 place_cap = 5;
 }
 
 // One press of a notification's button, as a shell's outbox (D7) keeps it. A shell writes it
@@ -189,9 +225,10 @@ message NotifyPress {
   string id = 1;
   NotificationVerb verb = 2;
   string entity_id = 3;
-  string date_id = 4;
-  string field_id = 5;
-  // When the member pressed it, on the phone's clock: a snooze is an hour from here.
+  string reminder_id = 4;
+  // `NotificationAction.snooze` of the button pressed.
+  string snooze = 5;
+  // When the member pressed it, on the phone's clock: a snooze is counted from here.
   int64 at_ms = 6;
   string key = 7;
   // The vault that issued the notification. Empty or mismatched owners are never run on the

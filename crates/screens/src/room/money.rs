@@ -4,8 +4,12 @@ use super::mint_uuid_v7;
 use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, money as reads};
-use centraid_domain::money::{self as fmt_money, CURRENCIES as CURRENCY_CODES, currency_name};
+use centraid_domain::money::{
+    self as fmt_money, BUDGET_HISTORY, BudgetMonth, CURRENCIES as CURRENCY_CODES, carried_into,
+    currency_name, shift_ym,
+};
 use centraid_domain::read::{Args, Read};
+use centraid_vault::commands::money as money_input;
 use centraid_vault::commands::txn_import::{
     self as statement_import, ImportRow, SignChoice, csv as statement_csv, date::DateOrder,
     ofx as statement_ofx,
@@ -101,6 +105,7 @@ pub const MONEY: &str = "money";
 pub const SPENDING: &str = "money/spending";
 pub const CASHFLOW: &str = "money/cashflow";
 pub const NEW_TXN: &str = "money/new";
+pub const NEW_REPEATING: &str = "money/new/repeating";
 pub const IMPORT_CSV: &str = "money/import-csv";
 pub const ACCOUNTS: &str = "money/accounts";
 const ADDED_ACCOUNT: &str = "new";
@@ -112,11 +117,28 @@ pub const CATEGORIES: &str = "money/categories";
 const NEW_RULE: &str = "money/rules/new";
 const NEW_CATEGORY: &str = "money/categories/new";
 pub const CATEGORIES_RULES: &str = "money/categories-rules";
-pub const IMPORT_EXPORT: &str = "money/import-export";
+pub const EXPORT: &str = "money/export";
 pub const TRASH: &str = "money/trash";
 const BUDGET: &str = "money/budget";
 const CATEGORIZE: &str = "money/categorize/";
 const PICK_CATEGORY: &str = "money/pick-category/";
+
+mod ahead;
+mod entry;
+mod goal;
+mod loan;
+mod repeat;
+pub(super) mod report;
+mod transfer;
+
+use super::money_metrics::Plans;
+use super::repeat_sheet::{Plan, RepeatSheet};
+pub(super) use ahead::RECURRING;
+use centraid_domain::apps::money::repeats::REPEAT_OF_TXN;
+use entry::TypedMoney;
+pub(super) use goal::GOALS_PAGE;
+pub(super) use loan::LOANS_PAGE;
+pub(super) use repeat::{DUE, repeat_words, waiting_count, waiting_row};
 
 const EN: Locale = Locale::En;
 const LOCALE_TAG: &str = "en-US";
@@ -149,6 +171,9 @@ pub fn registry() -> Registry {
         .exact(SPENDING, || Box::new(SpendingRoom::default()))
         .exact(CASHFLOW, || Box::new(CashflowRoom::default()))
         .exact(NEW_TXN, || Box::new(TxnForm::new_txn()))
+        .exact(NEW_REPEATING, || Box::new(TxnForm::repeating()))
+        .exact(RECURRING, || Box::new(ahead::ComingUpRoom))
+        .exact(DUE, || Box::new(repeat::DueRoom))
         .exact(IMPORT_CSV, || Box::new(CsvImportRoom::default()))
         .exact(ACCOUNTS, || Box::new(AccountsRoom))
         .exact(NEW_ACCOUNT, || Box::new(AccountForm::default()))
@@ -169,7 +194,7 @@ pub fn registry() -> Registry {
             })
         })
         .exact(CATEGORIES_RULES, || Box::new(CategoriesRulesRoom))
-        .exact(IMPORT_EXPORT, || Box::new(ImportExportRoom))
+        .exact(EXPORT, || Box::new(ExportRoom))
         .with(Box::new(|key| {
             if let Some((category, month)) = key
                 .strip_prefix("money/budget/")
@@ -192,7 +217,7 @@ pub fn registry() -> Registry {
             }
             if let Some(ids) = key.strip_prefix(CATEGORIZE) {
                 return super::organize::parse_ids(ids)
-                    .map(|ids| Box::new(TxnCategorySheet { ids }) as Box<dyn RoomScreen>);
+                    .map(|ids| Box::new(TxnCategorySheet::new(ids)) as Box<dyn RoomScreen>);
             }
             if let Some(rest) = key.strip_prefix("money/txn/") {
                 if let Some(page) = super::versions::resolve("money/txn", rest, &words::title(EN)) {
@@ -201,18 +226,31 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(TxnForm::edit_txn(id.to_owned())));
                 }
+                if let Some(id) = rest.strip_suffix("/repeat") {
+                    return Some(Box::new(repeat::RepeatFrom::of(id, false)));
+                }
+                if let Some(id) = rest.strip_suffix("/repeat/weekly") {
+                    return Some(Box::new(repeat::RepeatFrom::of(id, true)));
+                }
                 if let Some(id) = rest.strip_suffix("/transfer") {
                     return Some(Box::new(TransferSheet { id: id.to_owned() }));
                 }
                 if let Some(id) = rest.strip_suffix("/category") {
-                    return Some(Box::new(TxnCategorySheet {
-                        ids: vec![id.to_owned()],
-                    }));
+                    return Some(Box::new(TxnCategorySheet::new(vec![id.to_owned()])));
                 }
                 return Some(Box::new(TxnDetailRoom {
                     id: rest.to_owned(),
                     not_them: BTreeSet::new(),
                 }));
+            }
+            if let Some(id) = key.strip_prefix("money/repeat/") {
+                return Some(Box::new(repeat::PaymentForm::of(id, None)));
+            }
+            if let Some((id, day)) = key
+                .strip_prefix("money/due/")
+                .and_then(|rest| rest.split_once('/'))
+            {
+                return Some(Box::new(repeat::PaymentForm::of(id, Some(day))));
             }
             if let Some(rest) = key.strip_prefix("money/account/") {
                 if let Some(held) = rest.strip_prefix("new/currency/") {
@@ -236,9 +274,13 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/checkpoint") {
                     return Some(Box::new(CheckpointForm::new(id.to_owned())));
                 }
+                if let Some(page) = loan::resolve(rest) {
+                    return Some(page);
+                }
                 return Some(Box::new(AccountDetailRoom {
                     id: rest.to_owned(),
                     loaded: 50,
+                    extra: TypedMoney::default(),
                 }));
             }
             if let Some(rest) = key.strip_prefix("money/category/") {
@@ -266,6 +308,9 @@ pub fn registry() -> Registry {
             }
             None
         }))
+        .exact(LOANS_PAGE, || Box::new(loan::LoansRoom))
+        .with(Box::new(goal::resolve))
+        .with(Box::new(report::resolve))
         .merge(super::money_metrics::registry())
 }
 
@@ -419,7 +464,12 @@ pub(super) fn txn_look(
     } else {
         blocks::initials_mark(&merchant_initial(&txn.title), "", false)
     };
-    let mut row = blocks::row(sel, key, &payee(&txn.title), tap)
+    let title = if txn.transfer && txn.title.trim().is_empty() {
+        words::section_transfer(EN)
+    } else {
+        payee(&txn.title)
+    };
+    let mut row = blocks::row(sel, key, &title, tap)
         .meta(&txn_words(txn))
         .mark(mark)
         .amount(&amount, tone)
@@ -430,6 +480,12 @@ pub(super) fn txn_look(
         row = row.chip(blocks::chip(
             &words::no_category_chip(EN),
             wire::RoomTone::Warning,
+        ));
+    }
+    if txn.expected {
+        row = row.chip(blocks::chip(
+            &words::expected_chip(EN),
+            wire::RoomTone::Neutral,
         ));
     }
     if txn.status == "pending" {
@@ -563,17 +619,20 @@ fn month_overview(
         total.inflow = flow.inflow_minor;
         total.outflow = flow.outflow_minor;
     }
-    if let Ok(budgets) = b.run(
+    let Ok(budgets) = read_all_pages(
+        b,
         &reads::BUDGETS_FOR_MONTH,
-        &Args::new().text("month", ym_string(year, month)),
-    ) && !budgets.rows.is_empty()
-    {
+        Args::new().text("month", ym_string(year, month)),
+    ) else {
+        return Vec::new();
+    };
+    if !budgets.is_empty() {
         let Ok(used) = category_totals(b, &window.text("account", ""))
-            .and_then(|spent| spent_in_budgets(&budgets.rows, &spent))
+            .and_then(|spent| spent_in_budgets(&budgets, &spent))
         else {
             return Vec::new();
         };
-        for budget in budgets.rows {
+        for budget in budgets {
             let total = totals.entry(budget.currency).or_default();
             total.planned = total.planned.saturating_add(budget.amount_minor);
         }
@@ -735,17 +794,51 @@ fn well_formed(text: &str, currency: &str) -> bool {
     entered_minor(&Input::Text(zeros), currency) == Some(0)
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 enum AmountEdit {
     #[default]
     Valid,
     Invalid(String),
     TooLarge(String),
+    CurrencyMismatch {
+        minor: i64,
+        places: u8,
+    },
 }
 
 impl AmountEdit {
+    fn restored(fields: &Value) -> Self {
+        fields.get("amount_edit").map_or(Self::Valid, |edit| {
+            serde_json::from_value(edit.clone()).unwrap_or_else(|_| Self::Invalid(String::new()))
+        })
+    }
+
     fn valid(&self) -> bool {
         matches!(self, Self::Valid)
+    }
+
+    fn change_places(&mut self, minor: &mut i64, raw: &mut Option<i64>, old: u8, new: u8) {
+        let (original, places) = match self {
+            Self::Valid => (raw.unwrap_or(*minor), old),
+            Self::CurrencyMismatch { minor, places } => (*minor, *places),
+            Self::Invalid(_) | Self::TooLarge(_) => return,
+        };
+        let numerator = i128::from(original) * 10_i128.pow(u32::from(new));
+        if let Some(denominator) = 10_i128.checked_pow(u32::from(places))
+            && numerator % denominator == 0
+            && let Ok(scaled) = i64::try_from(numerator / denominator)
+        {
+            *self = Self::Valid;
+            *minor = scaled.checked_abs().unwrap_or_default();
+            *raw = (scaled == i64::MIN).then_some(scaled);
+        } else {
+            *self = Self::CurrencyMismatch {
+                minor: original,
+                places,
+            };
+            *minor = 0;
+            *raw = None;
+        }
     }
 
     fn read(&mut self, input: &Input, currency: &str) -> Option<i64> {
@@ -764,7 +857,10 @@ impl AmountEdit {
     fn magnitude(&mut self, input: &Input, currency: &str) -> Option<i64> {
         let minor = self.read(input, currency)?.checked_abs();
         if minor.is_none() {
-            *self = Self::TooLarge(String::new());
+            *self = Self::TooLarge(match input {
+                Input::Text(text) => text.clone(),
+                _ => String::new(),
+            });
         }
         minor
     }
@@ -782,6 +878,13 @@ impl AmountEdit {
         let field = form::money(sel, name, label, minor, currency, exponent, display);
         match self {
             Self::Valid => field,
+            Self::CurrencyMismatch { minor, places } => {
+                let amount = fmt_money::amount_text(*minor, u32::from(*places));
+                field.money_entry(&amount).error(&fill(
+                    &words::field_amount_currency(EN),
+                    &[("amount", &amount), ("currency", currency)],
+                ))
+            }
             Self::Invalid(text) => field
                 .money_entry(text)
                 .error(&words::field_amount_invalid(EN)),
@@ -881,13 +984,6 @@ fn current_ym(door: &dyn Door) -> (i32, u32) {
     let today = door.today();
     let part = |range: std::ops::Range<usize>| today.get(range).and_then(|part| part.parse().ok());
     (part(0..4).unwrap_or(1970), part(5..7).unwrap_or(1) as u32)
-}
-
-fn shift_ym(year: i32, month: u32, delta: i32) -> (i32, u32) {
-    let total = year * 12 + (month as i32 - 1) + delta;
-    let y = total.div_euclid(12);
-    let m = total.rem_euclid(12) as u32 + 1;
-    (y, m)
 }
 
 fn ym_string(year: i32, month: u32) -> String {
@@ -1016,8 +1112,16 @@ fn account_type_word(kind: AccountType) -> Option<String> {
         AccountType::CreditCard => words::type_credit(EN),
         AccountType::Cash => words::type_cash(EN),
         AccountType::Investment => words::type_investment(EN),
-        AccountType::Asset | AccountType::Loan => return None,
+        AccountType::Loan => words::type_loan(EN),
+        AccountType::Asset => return None,
     })
+}
+
+/// Whether the account is one the member owes on, so its balance is asked for as an amount owed.
+fn owes(code: &str) -> bool {
+    [AccountType::CreditCard, AccountType::Loan]
+        .iter()
+        .any(|kind| kind.as_str() == code)
 }
 
 fn account_type_label(code: &str) -> String {
@@ -1078,11 +1182,19 @@ pub(super) fn money_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
         ),
         row(
             sel,
-            "more/import-export",
-            &words::more_import_export(EN),
-            &words::more_import_export_meta(EN),
+            "more/import",
+            &words::more_import_csv(EN),
+            &words::more_import_meta(EN),
             "Download",
-            Handler::Open(IMPORT_EXPORT.to_owned()),
+            Handler::Open(IMPORT_CSV.to_owned()),
+        ),
+        row(
+            sel,
+            "more/export",
+            &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
+            Handler::Open(EXPORT.to_owned()),
         ),
         super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
@@ -1194,23 +1306,12 @@ fn first_open(b: &mut Build<'_>) -> wire::RoomBlock {
             sentence: home_words::first_open_money(EN),
             action: (
                 Handler::Open(IMPORT_CSV.to_owned()),
-                words::empty_action(EN),
+                words::more_import_csv(EN),
                 "Download",
             ),
             also: Some((Handler::Open(NEW_TXN.to_owned()), words::new_txn_title(EN))),
         },
     )
-}
-
-/// The "…" of a page whose filters have their own key: Select.
-pub(super) fn select_menu(sel: &mut Sel) -> wire::RoomMenu {
-    let select = blocks::menu_item(
-        sel,
-        "menu/select",
-        &shared::menu_select(EN),
-        Handler::SelectMode(true),
-    );
-    blocks::menu("menu", vec![blocks::menu_section("", vec![select])], sel)
 }
 
 fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
@@ -1280,7 +1381,8 @@ impl RoomScreen for ActivityRoom {
             .text("category_id", self.category_filter.as_deref().unwrap_or(""))
             .int("pending_only", if pending_only { 1 } else { 0 })
             .int("uncategorized_only", if uncategorized_only { 1 } else { 0 })
-            .int("transfers_only", if transfers_only { 1 } else { 0 });
+            .int("transfers_only", if transfers_only { 1 } else { 0 })
+            .text("title", "");
         let activity = if self
             .account_filter
             .as_deref()
@@ -1290,7 +1392,9 @@ impl RoomScreen for ActivityRoom {
         } else {
             &reads::TXN_ACTIVITY_FILTERED
         };
-        let answer = b.reload(activity, &query_args, self.page_size());
+        let answer = b.selectable(activity, &query_args, self.page_size(), |row| {
+            (&row.id, row.starred_at.is_some())
+        });
 
         let answer = match answer {
             Ok(ans) => ans,
@@ -1315,7 +1419,7 @@ impl RoomScreen for ActivityRoom {
         }
         let selecting = b.ui.selecting();
         let all_ids: Vec<String> = filtered.iter().map(|t| t.id.clone()).collect();
-        b.ui.list(all_ids);
+        b.list(all_ids);
 
         let mut account_items = vec![{
             let mut item = blocks::menu_item(
@@ -1423,23 +1527,22 @@ impl RoomScreen for ActivityRoom {
         };
 
         let funnel = blocks::menu("money/filter", Vec::new(), &mut b.sel);
-        let mut head = room(wire::RoomKind::AppPlace, MONEY).title(&words::title(EN));
-        if !filtered.is_empty() {
-            let more = select_menu(&mut b.sel);
-            head = head.menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), more);
+        let frame = room(wire::RoomKind::AppPlace, MONEY).title(&words::title(EN));
+        let mut frame = if filtered.is_empty() {
+            frame.filter(&mut b.sel, funnel, filters, b.ui)
+        } else {
+            frame.filter_select(&mut b.sel, funnel, filters, b.ui)
         }
-        let mut frame = head
-            .filter(&mut b.sel, funnel, filters, b.ui)
-            .filter_count(filtered.len(), answer.next.is_some())
-            .key(
-                &mut b.sel,
-                "key/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::new_txn_title(EN),
-                Handler::Open(NEW_TXN.to_owned()),
-            )
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
+        .filter_count(filtered.len(), answer.next.is_some())
+        .key(
+            &mut b.sel,
+            "key/add",
+            wire::RoomKeyRole::Add,
+            "Plus",
+            &words::new_txn_title(EN),
+            Handler::Open(NEW_TXN.to_owned()),
+        )
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
 
         if let Some(label) = scope_label {
             frame = frame.scope(&mut b.sel, &label, Handler::Tag("scope:clear".to_owned()));
@@ -1519,6 +1622,20 @@ impl RoomScreen for ActivityRoom {
                 vec![first_open(b)]
             }
         } else {
+            const ACTIVITY_DAY: &str = "section/activity/";
+            b.day_clock(|door, room| {
+                let Some(wire::room::State::Ready(ready)) = &mut room.state else {
+                    return;
+                };
+                let today = door.today();
+                for block in &mut ready.blocks {
+                    if let Some(wire::room_block::Kind::Section(section)) = &mut block.kind
+                        && let Some(day) = section.selector_id.strip_prefix(ACTIVITY_DAY)
+                    {
+                        section.heading = crate::kit::civil::heading(EN, day, &today);
+                    }
+                }
+            });
             let today = b.door.today();
             let mut days: Vec<(String, Vec<&reads::TxnSummary>)> = Vec::new();
             for txn in &filtered {
@@ -1549,16 +1666,17 @@ impl RoomScreen for ActivityRoom {
                         .collect::<Vec<_>>()
                         .join(" · ")
                 };
+                let id = format!("{ACTIVITY_DAY}{day}");
                 let mut section = blocks::section(
                     &mut b.sel,
-                    &format!("section/activity/{day}"),
+                    &id,
                     &crate::kit::civil::heading(EN, &day, &today),
                 )
                 .style(wire::RoomSectionStyle::Day)
                 .count_label(&total)
                 .blocks(rows);
                 if index == last && answer.next.is_some() {
-                    section = section.next_page(&mut b.sel, "section/activity/next");
+                    section = section.next_page(&mut b.sel, &format!("{id}/next"));
                 }
                 sections.push(section.into_block());
             }
@@ -1703,11 +1821,12 @@ impl RoomScreen for SpendingRoom {
             Err(refused) => return failed(b, &refused.0),
         };
         let account = self.account_filter.clone().unwrap_or_default();
-        let budgets = match b.run(
+        let budgets = match read_all_pages(
+            b,
             &reads::BUDGETS_FOR_MONTH,
-            &Args::new().text("month", ym_string(year, month)),
+            Args::new().text("month", ym_string(year, month)),
         ) {
-            Ok(answer) => answer.rows,
+            Ok(rows) => rows,
             Err(refused) => return failed(b, &refused.0),
         };
 
@@ -1869,6 +1988,22 @@ impl RoomScreen for SpendingRoom {
             );
         }
 
+        if first::holds(b, "txn") {
+            let row = blocks::row(
+                &mut b.sel,
+                "spending/report",
+                &words::report_title(EN),
+                Handler::Open(report::REPORT.to_owned()),
+            )
+            .meta(&words::report_row(EN))
+            .chevron()
+            .into_block();
+            blocks_out.push(
+                blocks::section(&mut b.sel, "section/report", "")
+                    .block(row)
+                    .into_block(),
+            );
+        }
         by_account_page(
             b,
             SPENDING,
@@ -1994,7 +2129,8 @@ fn cashflow_months(
                 .text("category_id", "")
                 .int("pending_only", 0)
                 .int("uncategorized_only", 0)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )?;
         for line in lines
             .into_iter()
@@ -2020,30 +2156,6 @@ fn cashflow_months(
     }
     Ok(by_currency)
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct BudgetMonth {
-    /// The month's budget and whether its unused money carries, if it has one.
-    budget: Option<(i64, bool)>,
-    spent: i64,
-}
-
-/// What carries into the month after `months` (oldest first): each month that carries passes on
-/// what is left of its budget and of what it was handed; a month that does not carries nothing.
-fn carried_into(months: &[BudgetMonth]) -> i64 {
-    months
-        .iter()
-        .fold(0_i64, |carried, month| match month.budget {
-            Some((amount, true)) => amount
-                .saturating_add(carried)
-                .saturating_sub(month.spent)
-                .max(0),
-            _ => 0,
-        })
-}
-
-/// How many earlier months the budget sheet averages and walks for carried money.
-const BUDGET_HISTORY: i32 = 6;
 
 #[derive(Default)]
 struct BudgetSheet {
@@ -2114,12 +2226,15 @@ impl BudgetSheet {
         });
         let budget = b
             .run(
-                &reads::BUDGETS_FOR_MONTH,
-                &Args::new().text("month", ym_string(year, month)),
+                &reads::BUDGET_STATE,
+                &Args::new()
+                    .text("category", category_id)
+                    .text("month", ym_string(year, month))
+                    .text("currency", currency),
             )?
             .rows
             .into_iter()
-            .find(|row| row.category_id == category_id && row.currency == currency)
+            .next()
             .map(|row| (row.amount_minor, row.carry));
         Ok(BudgetMonth { budget, spent })
     }
@@ -2361,9 +2476,13 @@ impl RoomScreen for BudgetSheet {
                 return Outcome::default();
             }
             "cancel" => return Outcome::pop(),
-            "budget:save" if self.edit.valid() && !self.category_id.is_empty() => {
-                (json!(self.amount.unwrap_or(0)), words::budget_saved(EN))
-            }
+            "budget:save" if self.edit.valid() && !self.category_id.is_empty() => (
+                json!(money_input::decimal(
+                    self.amount.unwrap_or(0),
+                    &self.currency
+                )),
+                words::budget_saved(EN),
+            ),
             "budget:remove" => (Value::Null, words::budget_removed(EN)),
             _ => return Outcome::default(),
         };
@@ -2371,7 +2490,7 @@ impl RoomScreen for BudgetSheet {
             "month": ym_string(ym.0, ym.1),
             "category_id": self.category_id,
             "currency": self.currency,
-            "amount_minor": amount,
+            "amount": amount,
         });
         if !amount.is_null()
             && let Some(map) = input.as_object_mut()
@@ -2432,6 +2551,29 @@ mod budget_tests {
                 "{text:?}"
             );
         }
+    }
+
+    #[test]
+    fn opening_fields_keep_the_account_currency_and_owed_direction() {
+        use super::{AccountForm, AccountType, TypedMoney, json};
+
+        let mut form = AccountForm {
+            default_currency: "KWD".to_owned(),
+            opening: TypedMoney::typed("-12.345"),
+            ..AccountForm::default()
+        };
+        form.fields.reset("opening_on", "2026-11-01");
+        assert_eq!(
+            form.opening_fields("bank"),
+            json!({"id":"bank", "opening":"-12.345", "opening_on":"2026-11-01"})
+        );
+        form.fields.reset("currency", "JPY");
+        form.account_type = AccountType::CreditCard.as_str().to_owned();
+        form.opening = TypedMoney::typed("12345");
+        assert_eq!(
+            form.opening_fields("card"),
+            json!({"id":"card", "opening":"12345", "opening_on":"2026-11-01", "opening_owed":true})
+        );
     }
 
     #[test]
@@ -2548,6 +2690,7 @@ impl RoomScreen for CashflowRoom {
                         x_label: label.clone(),
                         y_label: format!("{word} · {shown}"),
                         a11y_label: format!("{label} {word}: {shown}"),
+                        running: false,
                     });
                 }
             }
@@ -2584,7 +2727,7 @@ impl RoomScreen for CashflowRoom {
             };
             let chart = blocks::chart(wire::RoomChart {
                 selector_id: chart_sel,
-                summary: words::cashflow_chart_summary(EN),
+                summary: words::cashflow_chart_summary(EN, months().count() as u64),
                 series,
                 x_ticks: months()
                     .map(|(index, _, _, tick)| wire::RoomChartTick {
@@ -2636,7 +2779,7 @@ impl RoomScreen for CashflowRoom {
                 ))
                 .style(wire::RoomSectionStyle::Card)
                 .blocks(vec![
-                    small_note(&words::cashflow_chart_summary(EN)),
+                    small_note(&words::cashflow_chart_summary(EN, months().count() as u64)),
                     chart,
                     month,
                 ])
@@ -2703,8 +2846,8 @@ impl RoomScreen for TxnDetailRoom {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         macro_rules! required_rows {
             ($read:expr, $args:expr) => {
-                match b.run($read, &$args) {
-                    Ok(answer) => answer.rows,
+                match b.all($read, &$args) {
+                    Ok(rows) => rows,
                     Err(_) => {
                         return room(wire::RoomKind::PushedPage, &self.key())
                             .title(&words::txn_detail_title(EN))
@@ -2715,7 +2858,18 @@ impl RoomScreen for TxnDetailRoom {
                 }
             };
         }
-        let txn = match b.run(&reads::TXN_BY_ID, &Args::new().text("id", &self.id)) {
+        let id = Args::new().text("id", &self.id);
+        let revision = match b.run(&entity_reads::REVISION_HEAD, &id) {
+            Ok(answer) => answer.rows.into_iter().next(),
+            Err(_) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::txn_detail_title(EN))
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let txn = match b.run(&reads::TXN_BY_ID, &id) {
             Ok(ans) => ans.rows.into_iter().next(),
             Err(refused) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
@@ -2741,21 +2895,14 @@ impl RoomScreen for TxnDetailRoom {
         let sources = required_rows!(&reads::TXN_SOURCES, Args::new().text("txn", &self.id));
         let transfers = required_rows!(&reads::TXN_TRANSFER, Args::new().text("txn", &self.id));
         let attached = required_rows!(&entity_reads::ATTACHMENTS, Args::new().text("id", &self.id));
-        let rev_count = match b.run(&reads::REVISIONS_COUNT, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next().map_or(0, |count| count.0),
-            Err(_) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::txn_detail_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
         let (shown, tone) = flow_look(txn.amount_minor, &txn.currency);
         let amount_str = fmt_minor(txn.amount_minor, &txn.currency);
         let starred = txn.starred_at.is_some();
+        let recorded = super::location::recorded(b, &self.id);
+        let repeat = required_rows!(&REPEAT_OF_TXN, Args::new().text("txn", &self.id)).pop();
+        let sent = transfers.is_empty() || txn.amount_minor < 0;
         let page_menu = txn_menu(&mut b.sel, "menu", &self.id, starred, !transfers.is_empty())
+            .location(recorded)
             .trash(item_menu::to_trash(&self.id, true))
             .build();
 
@@ -2768,6 +2915,19 @@ impl RoomScreen for TxnDetailRoom {
             direction.push(words::pending_chip(EN));
         }
         let direction = direction.join(" · ");
+        let mut chips = Vec::new();
+        if splits.is_empty() && transfers.is_empty() {
+            chips.push(blocks::chip(
+                &words::no_category_chip(EN),
+                wire::RoomTone::Warning,
+            ));
+        }
+        if txn.expected {
+            chips.push(blocks::chip(
+                &words::expected_chip(EN),
+                wire::RoomTone::Neutral,
+            ));
+        }
         let mut blocks_out = vec![blocks::figure_block(wire::RoomFigure {
             value: format!("{shown} {direction}"),
             tone: tone as i32,
@@ -2777,14 +2937,7 @@ impl RoomScreen for TxnDetailRoom {
             ],
             mono: true,
             bare: true,
-            chips: if splits.is_empty() {
-                vec![blocks::chip(
-                    &words::no_category_chip(EN),
-                    wire::RoomTone::Warning,
-                )]
-            } else {
-                Vec::new()
-            },
+            chips,
             ..Default::default()
         })];
 
@@ -2816,13 +2969,6 @@ impl RoomScreen for TxnDetailRoom {
                 wire::RoomFactKind::Money,
             ));
         }
-        if let Some(memo) = txn.memo.as_deref().filter(|s| !s.is_empty()) {
-            facts.push(blocks::fact(
-                &words::field_memo(EN),
-                memo,
-                wire::RoomFactKind::Text,
-            ));
-        }
         if let Some(check) = txn
             .check_number
             .as_deref()
@@ -2847,7 +2993,51 @@ impl RoomScreen for TxnDetailRoom {
                 wire::RoomFactKind::Date,
             ));
         }
+        if let Some(repeat) = &repeat {
+            let mut fact = blocks::fact(
+                &words::field_repeat(EN),
+                &repeat_words(&repeat.term.rrule),
+                wire::RoomFactKind::Text,
+            );
+            fact.open_selector_id = b.sel.on(
+                "fact/repeat",
+                Handler::Open(format!("money/repeat/{}", repeat.id)),
+            );
+            facts.push(fact);
+        } else if sent && splits.len() < 2 {
+            facts.push(wire::RoomFact {
+                open_selector_id: b.sel.on(
+                    "fact/repeat",
+                    Handler::Open(format!("money/txn/{}/repeat", self.id)),
+                ),
+                ..blocks::fact(
+                    &words::field_repeat(EN),
+                    &words::repeat_never(EN),
+                    wire::RoomFactKind::Text,
+                )
+            });
+        }
+        let memo = txn.memo.as_deref().unwrap_or_default();
+        if let Some(head) = &revision {
+            facts.push(
+                super::inline::Edit::new("txn.edit", &self.id, head.seq)
+                    .hint(&words::add_memo(EN))
+                    .paragraph(b, "memo", memo, &words::field_memo(EN), MAX_TEXT),
+            );
+        } else if !memo.is_empty() {
+            facts.push(blocks::fact(
+                &words::field_memo(EN),
+                memo,
+                wire::RoomFactKind::Text,
+            ));
+        }
         blocks_out.push(blocks::inline_facts(facts));
+        if txn.expected {
+            blocks_out.push(blocks::footnote(&words::expected_fact(EN)));
+        }
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            blocks_out.push(block);
+        }
         if splits.len() <= 1 {
             let category = splits.first().map_or_else(
                 || words::no_category_chip(EN),
@@ -2967,7 +3157,7 @@ impl RoomScreen for TxnDetailRoom {
                         &words::field_amount(EN),
                         &fmt_minor(stated_minor, &txn.currency),
                         &amount_str,
-                        Handler::Tag(format!("take:amount:{stated_minor}")),
+                        Handler::Tag(format!("take:amount:{}:{stated_minor}", txn.currency)),
                     ));
                 }
                 if let Some(stated_day) = stated_json.get("posted_on").and_then(Value::as_str)
@@ -3015,6 +3205,7 @@ impl RoomScreen for TxnDetailRoom {
             around = connected.around;
         }
 
+        let rev_count = revision.map_or(0, |head| head.count);
         if rev_count > 0 {
             let count_u32 = u32::try_from(rev_count).unwrap_or(u32::MAX);
             blocks_out.push(blocks::earlier_versions(
@@ -3059,6 +3250,9 @@ impl RoomScreen for TxnDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
         if let Some(outcome) = super::person_links::refuse_with(&mut self.not_them, tag) {
             return outcome;
         }
@@ -3068,12 +3262,18 @@ impl RoomScreen for TxnDetailRoom {
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
-        if let Some(amount_str) = tag.strip_prefix("take:amount:")
+        if let Some((currency, amount_str)) = tag
+            .strip_prefix("take:amount:")
+            .and_then(|tag| tag.split_once(':'))
             && let Ok(minor) = amount_str.parse::<i64>()
         {
             return match e.door.act(&Act::new(
                 "txn.edit",
-                json!({ "id": self.id, "amount_minor": minor }),
+                json!({
+                    "id": self.id,
+                    "amount": money_input::magnitude(minor, currency),
+                    "flow": money_input::flow(minor),
+                }),
             )) {
                 Ok(done) => Outcome::done(&words::statement_taken(EN), done.undo),
                 Err(refused) => Outcome::refuse(&refused.0),
@@ -3304,9 +3504,17 @@ impl RoomScreen for CategoryPick {
 
 struct TxnCategorySheet {
     ids: Vec<String>,
+    expected_rev: Option<i64>,
 }
 
 impl TxnCategorySheet {
+    fn new(ids: Vec<String>) -> Self {
+        Self {
+            ids,
+            expected_rev: None,
+        }
+    }
+
     /// Which payment is being filed, or how many.
     fn named(&self, b: &mut Build<'_>) -> wire::RoomBlock {
         let one = match self.ids.as_slice() {
@@ -3343,23 +3551,33 @@ impl TxnCategorySheet {
         if payee.trim().is_empty() {
             return None;
         }
-        let others = reader
-            .all(&reads::PAYEE_UNFILED, &Args::new().text("payee", &payee))
-            .ok()?;
+        // The first line also consumes an Undo target. Never promise to file
+        // all payments if one Undo cannot cover the full set.
+        let mut others = Vec::new();
+        let mut args = Args::new().text("payee", &payee);
+        loop {
+            let page = reader.run(&reads::PAYEE_UNFILED, &args).ok()?;
+            others.extend(page.rows);
+            if others.len() >= centraid_vault::commands::history::RESTORE_MANY_MAX_TARGETS {
+                return None;
+            }
+            let Some(next) = page.next else { break };
+            args = args.after(next);
+        }
         if others.is_empty() {
             return None;
         }
-        let ids: Vec<&str> = std::iter::once(id.as_str())
-            .chain(others.iter().map(|line| line.id.as_str()))
-            .collect();
+        // Keep the first payment filed. Only the unfiled peers need a new write.
         Some(Offer {
             label: fill(&words::category_same_for_all(EN), &[("payee", &payee)]),
-            acts: ids
+            acts: others
                 .chunks(centraid_vault::commands::txn::CATEGORIZE_MAX)
-                .map(|ids| {
+                .map(|lines| {
+                    let ids: Vec<_> = lines.iter().map(|line| &line.id).collect();
+                    let expected: BTreeMap<_, _> = lines.iter().map(|line| (&line.id, line.revision)).collect();
                     Act::new(
                         "txn.categorize",
-                        json!({ "ids": ids, "category_id": category }),
+                        json!({ "ids": ids, "category_id": category, "expected_unfiled": expected }),
                     )
                 })
                 .collect(),
@@ -3384,8 +3602,23 @@ impl RoomScreen for TxnCategorySheet {
             let [id] = self.ids.as_slice() else {
                 return Ok((categories, None));
             };
-            b.run(&reads::TXN_SPLITS, &Args::new().text("txn", id))
-                .map(|answer| (categories, Some(answer.rows)))
+            // Read before the splits and keep the first revision across redraws.
+            // A later category choice must never flatten splits made elsewhere.
+            if self.expected_rev.is_none() {
+                let head = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))?;
+                self.expected_rev = Some(
+                    head.rows
+                        .first()
+                        .ok_or_else(|| super::door::Refused(shared::read_failed(EN)))?
+                        .seq,
+                );
+            }
+            let parts = b.run(&reads::TXN_SPLITS, &Args::new().text("txn", id))?;
+            if parts.rows.len() > 1 {
+                // The detail page no longer offers this picker for a split transaction.
+                return Err(super::door::Refused(shared::write_refused(EN)));
+            }
+            Ok((categories, Some(parts.rows)))
         });
         let (categories, splits) = match read {
             Ok(both) => both,
@@ -3423,10 +3656,11 @@ impl RoomScreen for TxnCategorySheet {
             return Outcome::default();
         };
         let category = (!category.is_empty()).then_some(category);
-        match e.door.act(&Act::new(
-            "txn.categorize",
-            json!({ "ids": self.ids, "category_id": category }),
-        )) {
+        let mut input = json!({ "ids": self.ids, "category_id": category });
+        if let Some(revision) = self.expected_rev {
+            input["expected_rev"] = json!(revision);
+        }
+        match e.door.act(&Act::new("txn.categorize", input)) {
             Ok(done) => {
                 let title = category.and_then(|id| {
                     let answer = e
@@ -3507,6 +3741,12 @@ impl SplitDraft {
     }
 }
 
+enum TxnPick {
+    Account,
+    Category,
+    Split(usize),
+}
+
 struct TxnForm {
     editing_id: Option<String>,
     expected_rev: Option<i64>,
@@ -3517,6 +3757,10 @@ struct TxnForm {
     raw_amount_minor: Option<i64>,
     edit: AmountEdit,
     is_income: bool,
+    transfer: Option<transfer::Move>,
+    repeating: bool,
+    plan: Option<Plan>,
+    sheet: Option<RepeatSheet>,
     account_id: String,
     status: String,
     splits: BTreeMap<usize, SplitDraft>,
@@ -3526,17 +3770,24 @@ struct TxnForm {
     category_id: String,
     category_chosen: bool,
     held_category: String,
+    held_memo: String,
     part_memo: String,
-    picking: Option<usize>,
+    picking: Option<TxnPick>,
     more: bool,
     dirty: bool,
     drafted: bool,
+    resumed: bool,
     error: Option<String>,
+    title_error: Option<String>,
     date_error: Option<String>,
     value_date_error: Option<String>,
 }
 
 impl TxnForm {
+    fn has_changes(&self) -> bool {
+        self.dirty || (self.editing_id.is_none() && (self.is_income || self.transfer.is_some()))
+    }
+
     fn amounts_valid(&self) -> bool {
         self.edit.valid() && self.splits.values().all(|split| split.edit.valid())
     }
@@ -3584,6 +3835,16 @@ impl TxnForm {
         }
     }
 
+    fn page_title(&self) -> String {
+        if self.editing_id.is_some() {
+            words::edit_txn_title(EN)
+        } else if self.repeating {
+            words::repeat_new(EN)
+        } else {
+            words::new_txn_title(EN)
+        }
+    }
+
     fn new_txn() -> Self {
         Self {
             editing_id: None,
@@ -3595,6 +3856,10 @@ impl TxnForm {
             raw_amount_minor: None,
             edit: AmountEdit::default(),
             is_income: false,
+            transfer: None,
+            repeating: false,
+            plan: None,
+            sheet: None,
             account_id: String::new(),
             status: "posted".to_owned(),
             splits: BTreeMap::new(),
@@ -3604,12 +3869,15 @@ impl TxnForm {
             category_id: String::new(),
             category_chosen: false,
             held_category: String::new(),
+            held_memo: String::new(),
             part_memo: String::new(),
             picking: None,
             more: false,
             dirty: false,
             drafted: false,
+            resumed: false,
             error: None,
+            title_error: None,
             date_error: None,
             value_date_error: None,
         }
@@ -3636,13 +3904,18 @@ impl TxnForm {
                 json!({
                     "category_id": s.category_id,
                     "amount_minor": s.amount_minor,
+                    "amount_edit": s.edit,
                     "memo": s.memo,
                 })
             })
             .collect();
         let mut map = Map::new();
         map.insert("amount_minor".to_owned(), json!(self.amount_minor));
+        map.insert("currency".to_owned(), json!(self.currency));
+        map.insert("amount_edit".to_owned(), json!(self.edit));
         map.insert("is_income".to_owned(), json!(self.is_income));
+        map.insert("transfer".to_owned(), json!(self.transfer));
+        map.insert("plan".to_owned(), json!(self.plan));
         map.insert("account_id".to_owned(), json!(self.account_id));
         map.insert("status".to_owned(), json!(self.status));
         map.insert(
@@ -3704,12 +3977,24 @@ impl TxnForm {
         let Some(fields) = parsed.get("fields").and_then(Value::as_object) else {
             return false;
         };
+        self.edit = AmountEdit::restored(&parsed["fields"]);
+        if let Some(currency) = fields.get("currency").and_then(Value::as_str) {
+            currency.clone_into(&mut self.currency);
+        }
         if let Some(minor) = fields.get("amount_minor").and_then(Value::as_i64) {
             self.amount_minor = minor;
         }
         if let Some(inc) = fields.get("is_income").and_then(Value::as_bool) {
             self.is_income = inc;
         }
+        self.transfer = fields
+            .get("transfer")
+            .and_then(|held| serde_json::from_value(held.clone()).ok());
+        self.plan = fields
+            .get("plan")
+            .and_then(|held| serde_json::from_value(held.clone()).ok())
+            .flatten()
+            .or(self.plan.take());
         if let Some(acc) = fields.get("account_id").and_then(Value::as_str) {
             self.account_id = acc.to_owned();
         }
@@ -3738,7 +4023,7 @@ impl TxnForm {
                         .unwrap_or(0);
                     let magnitude = raw_amount_minor.checked_abs();
                     SplitDraft {
-                        edit: AmountEdit::default(),
+                        edit: AmountEdit::restored(item),
                         category_id: item
                             .get("category_id")
                             .and_then(Value::as_str)
@@ -3767,11 +4052,15 @@ impl RoomScreen for TxnForm {
     fn key(&self) -> String {
         match &self.editing_id {
             Some(id) => format!("money/txn/{id}/edit"),
+            None if self.repeating => NEW_REPEATING.to_owned(),
             None => NEW_TXN.to_owned(),
         }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(sheet) = &self.sheet {
+            return sheet.room(b, &self.key());
+        }
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
             Ok(rows) => rows,
             Err(refused) => {
@@ -3836,8 +4125,8 @@ impl RoomScreen for TxnForm {
                 self.status = txn.status;
                 self.fields.set_str("title", &txn.title);
                 self.fields.set_str("date", &txn.posted_on);
-                self.fields
-                    .set_str("memo", txn.memo.as_deref().unwrap_or_default());
+                self.held_memo = txn.memo.unwrap_or_default();
+                self.fields.set_str("memo", &self.held_memo);
                 self.fields.set_str(
                     "check_number",
                     txn.check_number.as_deref().unwrap_or_default(),
@@ -3871,8 +4160,8 @@ impl RoomScreen for TxnForm {
                         .iter()
                         .any(|name| !self.fields.get_or(name, "").value().is_empty());
             } else {
-                let restored = self.restore_draft(b.door);
-                if !restored {
+                self.resumed = self.restore_draft(b.door);
+                if !self.resumed {
                     self.fields.set_str("date", &b.door.today());
                 }
                 if self.account_id.is_empty() {
@@ -3910,11 +4199,7 @@ impl RoomScreen for TxnForm {
             }
         }
 
-        let title = if self.editing_id.is_some() {
-            words::edit_txn_title(EN)
-        } else {
-            words::new_txn_title(EN)
-        };
+        let title = self.page_title();
 
         let currency = if let Some(currency) = accounts
             .iter()
@@ -3933,6 +4218,21 @@ impl RoomScreen for TxnForm {
                 }
             }
         };
+        let from = fmt_money::minor_units(&self.currency);
+        let to = fmt_money::minor_units(&currency);
+        if !self.currency.is_empty() && from != to {
+            self.splits_edited |= !self.splits.is_empty() || !self.category_id.is_empty();
+            self.edit
+                .change_places(&mut self.amount_minor, &mut self.raw_amount_minor, from, to);
+            for split in self.splits.values_mut() {
+                split.edit.change_places(
+                    &mut split.amount_minor,
+                    &mut split.raw_amount_minor,
+                    from,
+                    to,
+                );
+            }
+        }
         let signed_minor = self.raw_amount_minor.unwrap_or_else(|| {
             if self.is_income {
                 self.amount_minor
@@ -3942,16 +4242,22 @@ impl RoomScreen for TxnForm {
         });
         let display = if self.raw_amount_minor.is_some() {
             fmt_minor_signed(signed_minor, &currency)
+        } else if self.transfer.is_some() {
+            fmt_minor(self.amount_minor, &currency)
         } else {
             fmt_minor(signed_minor, &currency)
         };
 
         self.currency.clone_from(&currency);
+        let amount_name = self
+            .transfer
+            .as_ref()
+            .map_or_else(|| "amount".to_owned(), |held| held.named("amount"));
         let mut amount_field = self
             .edit
             .field(
                 &mut b.sel,
-                "amount",
+                &amount_name,
                 &words::field_amount(EN),
                 self.raw_amount_minor.unwrap_or(self.amount_minor),
                 &currency,
@@ -3967,12 +4273,13 @@ impl RoomScreen for TxnForm {
             "direction",
             &words::field_direction(EN),
             wire::RoomChoiceStyle::Segmented,
-            vec![
-                blocks::option("expense", &words::direction_expense(EN), !self.is_income),
-                blocks::option("income", &words::direction_income(EN), self.is_income),
-            ],
+            self.directions(),
         )
         .label_hidden();
+        if self.transfer.is_some() {
+            let fields = vec![direction_field.build(), amount_field.build()];
+            return self.transfer_page(b, &accounts, fields);
+        }
 
         let account_options: Vec<wire::RoomOption> = accounts
             .iter()
@@ -3989,20 +4296,24 @@ impl RoomScreen for TxnForm {
             .required()
         });
 
-        let title_field = form::text(
+        let (party_label, party_hint) = if self.is_income {
+            (words::field_payer(EN), words::field_payer_hint(EN))
+        } else {
+            (words::field_payee(EN), words::field_payee_hint(EN))
+        };
+        let mut title_field = form::text(
             &mut b.sel,
             &mut self.fields,
             "title",
-            &words::field_payee(EN),
+            &party_label,
             wire::RoomTextKind::Line,
             "",
             MAX_TEXT,
         )
-        .hint(&if self.is_income {
-            words::field_payer_hint(EN)
-        } else {
-            words::field_payee_hint(EN)
-        });
+        .hint(&party_hint);
+        if let Some(error) = &self.title_error {
+            title_field = title_field.error(error);
+        }
         let date_value = self
             .fields
             .get_or("date", &b.door.today())
@@ -4119,7 +4430,7 @@ impl RoomScreen for TxnForm {
         if let Some(add) = splits_repeat.add.as_mut() {
             add.quiet = true;
         }
-        if !self.splits.is_empty() {
+        if !self.splits.is_empty() && self.amounts_valid() {
             let (note, tone) = self.parts_note();
             splits_repeat.note = note;
             splits_repeat.note_tone = tone as i32;
@@ -4136,7 +4447,7 @@ impl RoomScreen for TxnForm {
                     && !self.account_id.is_empty()
                     && self.amounts_valid()
                     && self.parts_match(),
-                dirty: self.dirty,
+                dirty: self.has_changes(),
                 drafted: self.drafted,
             },
         ));
@@ -4155,20 +4466,11 @@ impl RoomScreen for TxnForm {
                 .build(),
             );
         }
-        match account_field {
-            Some(account_field) => fields.push(account_field.build()),
-            None => fields.push(
-                form::item_pick(
-                    &mut b.sel,
-                    "add_account",
-                    &words::field_account(EN),
-                    &words::add_account_row(EN),
-                    "account",
-                )
-                .build(),
-            ),
+        if let Some(account) = account_field {
+            fields.push(account.build());
         }
         fields.push(date_field.build());
+        fields.extend(self.repeat_field(&mut b.sel));
         let mut more_field = form::disclosure(
             &mut b.sel,
             "more",
@@ -4192,23 +4494,40 @@ impl RoomScreen for TxnForm {
         }
         let mut content = Vec::new();
         if accounts.is_empty() {
-            content.push(blocks::quiet(&words::add_account_to_save(EN)));
-        }
-        content.push(form::ready_to_type(
-            form::stacked(form::form(fields, repeats, save)),
-            self.editing_id.is_none(),
-        ));
-        if self.more && self.editing_id.is_none() {
+            let mut rows = vec![menu_row(
+                &mut b.sel,
+                "field/add_account",
+                &words::add_account_row(EN),
+                &fill(&words::add_account_to_save(EN), &[("currency", &currency)]),
+                "Card",
+                Handler::Tag("add_account".to_owned()),
+            )];
+            if self.editing_id.is_none() {
+                rows.push(menu_row(
+                    &mut b.sel,
+                    "new/import",
+                    &words::more_import_csv(EN),
+                    &words::more_import_meta(EN),
+                    "Download",
+                    Handler::Open(IMPORT_CSV.to_owned()),
+                ));
+            }
+            content.extend(menu_section(b, rows));
+        } else if self.editing_id.is_none() {
             let mut import = blocks::action(
                 &mut b.sel,
                 "new/import",
-                &words::import_instead(EN),
+                &words::more_import_csv(EN),
                 "",
                 Handler::Open(IMPORT_CSV.to_owned()),
             );
             import.link = true;
             content.push(blocks::action_stack(vec![import]));
         }
+        content.push(form::ready_to_type(
+            form::stacked(form::form(fields, repeats, save)),
+            self.editing_id.is_none(),
+        ));
         room(wire::RoomKind::Editor, &self.key())
             .title(&title)
             .ready(content)
@@ -4217,16 +4536,18 @@ impl RoomScreen for TxnForm {
 
     fn on_answer(&mut self, door: &dyn Door, answer: &str) {
         match self.picking.take() {
-            Some(part) => {
+            Some(TxnPick::Account) => self.take_account(answer),
+            Some(TxnPick::Split(part)) => {
                 if let Some(split) = self.splits.get_mut(&part) {
                     answer.clone_into(&mut split.category_id);
                     self.splits_edited = true;
                 }
             }
-            None => {
+            Some(TxnPick::Category) => {
                 answer.clone_into(&mut self.category_id);
                 self.category_chosen = true;
             }
+            None => return,
         }
         self.dirty = true;
         self.persist_draft(door);
@@ -4244,8 +4565,18 @@ impl RoomScreen for TxnForm {
             }
             return Outcome::default();
         }
+        if let Some(outcome) = self
+            .on_repeat(e, tag, input)
+            .or_else(|| self.on_transfer(e, tag, input))
+        {
+            return outcome;
+        }
+        let tag = transfer::field_of(tag);
         match tag {
-            "add_account" => Outcome::push(NEW_ACCOUNT),
+            "add_account" => {
+                self.picking = Some(TxnPick::Account);
+                Outcome::push(NEW_ACCOUNT)
+            }
             "more" => {
                 if let Input::Flag(on) = input {
                     self.more = *on;
@@ -4253,7 +4584,7 @@ impl RoomScreen for TxnForm {
                 Outcome::default()
             }
             "category" => {
-                self.picking = None;
+                self.picking = Some(TxnPick::Category);
                 Outcome::push(&pick_route(&self.category_id, true))
             }
             "amount" => {
@@ -4269,21 +4600,32 @@ impl RoomScreen for TxnForm {
                         only.raw_amount_minor = None;
                         self.splits_edited = true;
                     }
-                    self.dirty = true;
-                    self.persist_draft(e.door);
                 }
+                self.dirty = true;
+                self.persist_draft(e.door);
                 Outcome::default()
             }
             "direction" => {
                 if let Input::Option(opt) = input {
                     let is_income = opt == "income";
+                    if self.editing_id.is_none() && (opt == "transfer") != self.transfer.is_some() {
+                        self.transfer = (opt == "transfer").then(transfer::Move::default);
+                        if self.is_income == is_income && self.has_changes() {
+                            self.persist_draft(e.door);
+                        }
+                    }
                     if self.raw_amount_minor.is_some() && is_income != self.is_income {
                         self.edit = AmountEdit::TooLarge(String::new());
-                    } else {
+                    } else if is_income != self.is_income {
                         self.is_income = is_income;
                         self.splits_edited |= !self.splits.is_empty();
-                        self.dirty = true;
-                        self.persist_draft(e.door);
+                        if self.editing_id.is_some() {
+                            self.dirty = true;
+                        } else if self.has_changes() {
+                            self.persist_draft(e.door);
+                        } else if self.drafted {
+                            self.clear_draft(e.door);
+                        }
                     }
                 }
                 Outcome::default()
@@ -4331,6 +4673,9 @@ impl RoomScreen for TxnForm {
             }
             "title" | "memo" | "check_number" => {
                 if let Input::Text(text) = input {
+                    if tag == "title" {
+                        self.title_error = None;
+                    }
                     self.fields.set_str(tag, text);
                     self.fields.read_trigger(tag);
                     self.dirty = true;
@@ -4382,14 +4727,15 @@ impl RoomScreen for TxnForm {
                 } else if let Some(id) = key("split_cat_")
                     && let Some(split) = self.splits.get(&id)
                 {
-                    self.picking = Some(id);
+                    self.picking = Some(TxnPick::Split(id));
                     return Outcome::push(&pick_route(&split.category_id, false));
                 } else if let Some(id) = key("split_amt_")
                     && let Some(split) = self.splits.get_mut(&id)
-                    && let Some(magnitude) = split.edit.magnitude(input, &self.currency)
                 {
-                    split.amount_minor = magnitude;
-                    split.raw_amount_minor = None;
+                    if let Some(magnitude) = split.edit.magnitude(input, &self.currency) {
+                        split.amount_minor = magnitude;
+                        split.raw_amount_minor = None;
+                    }
                     self.split_typed = true;
                     self.error = None;
                 } else {
@@ -4434,6 +4780,18 @@ impl TxnForm {
             self.error = Some(words::field_account_required(EN));
             return Outcome::default();
         }
+        if self.transfer.is_some() {
+            return self.save_transfer(e);
+        }
+        if self.plan.is_some() {
+            if !self.splits.is_empty() {
+                return Outcome::refuse(&words::repeat_split(EN));
+            }
+            if self.fields.get_or("title", "").value().trim().is_empty() {
+                self.title_error = Some(words::repeat_name_needed(EN));
+                return Outcome::default();
+            }
+        }
         let signed = self.raw_amount_minor.unwrap_or_else(|| {
             if self.is_income {
                 self.amount_minor
@@ -4441,6 +4799,8 @@ impl TxnForm {
                 -self.amount_minor
             }
         });
+        let amount = money_input::magnitude(signed, &self.currency);
+        let flow = money_input::flow(signed);
         let sign_mult: i64 = if self.is_income { 1 } else { -1 };
 
         let whole = (self.splits.is_empty() && !self.category_id.is_empty()).then(|| SplitDraft {
@@ -4461,7 +4821,8 @@ impl TxnForm {
                     .unwrap_or_else(|| s.amount_minor * sign_mult);
                 let mut obj = json!({
                     "category_id": s.category_id,
-                    "amount_minor": amount_minor,
+                    "amount": money_input::magnitude(amount_minor, &self.currency),
+                    "flow": money_input::flow(amount_minor),
                 });
                 if !s.memo.is_empty()
                     && let Some(m) = obj.as_object_mut()
@@ -4492,16 +4853,21 @@ impl TxnForm {
                 "title": title,
                 "account_id": self.account_id,
                 "posted_on": date,
-                "amount_minor": signed,
+                "amount": amount,
+                "flow": flow,
                 "status": self.status,
             });
             if let Some(obj) = input.as_object_mut() {
                 if self.raw_amount_minor.is_some() {
-                    obj.remove("amount_minor");
+                    obj.remove("amount");
+                    obj.remove("flow");
                 }
                 obj.insert("mentions".to_owned(), self.fields.pins("memo"));
-                if !memo.is_empty() {
-                    obj.insert("memo".to_owned(), json!(memo));
+                if self.fields.get_or("memo", "").value() != self.held_memo {
+                    obj.insert(
+                        "memo".to_owned(),
+                        json!((!memo.is_empty()).then_some(&memo)),
+                    );
                 }
                 obj.insert(
                     "check_number".to_owned(),
@@ -4544,7 +4910,8 @@ impl TxnForm {
                 "id": id,
                 "account_id": self.account_id,
                 "posted_on": date,
-                "amount_minor": signed,
+                "amount": amount,
+                "flow": flow,
                 "status": self.status,
             });
             if let Some(obj) = input.as_object_mut() {
@@ -4565,19 +4932,31 @@ impl TxnForm {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));
                 }
             }
-            match e.door.act(&Act::new("txn.add", input)) {
+            let written = Act::new("txn.add", input);
+            if self.plan.is_some() {
+                let mut payment = json!({"title": title, "amount": amount, "flow": flow});
+                if !self.category_id.is_empty() {
+                    payment["category_id"] = json!(self.category_id);
+                }
+                if !memo.is_empty() {
+                    payment["memo"] = json!(memo);
+                }
+                return self.save_repeating(e, written, None, &payment);
+            }
+            match e.door.act(&written) {
                 Ok(done) => {
                     save_last_used_account(e.door, &self.account_id);
                     self.clear_draft(e.door);
-                    Outcome {
-                        nav: super::screen::Nav::Pop,
-                        status: Some(super::screen::Status {
-                            sentence: done.sentence,
-                            undo: done.undo,
-                            refused: false,
-                            seq: 0,
-                        }),
-                        ..Outcome::default()
+                    let mut out = Outcome::done(&done.sentence, done.undo);
+                    out.nav = super::screen::Nav::Pop;
+                    if signed < 0
+                        && date == e.door.today()
+                        && (value_date.is_empty() || value_date == date)
+                        && !self.resumed
+                    {
+                        super::location::capture(e.door, &done, out)
+                    } else {
+                        out
                     }
                 }
                 Err(refused) => Outcome::refuse(&refused.0),
@@ -4699,6 +5078,7 @@ struct CsvImportRoom {
     ofx_statement: Option<usize>,
     file_label: String,
     import_rows: Vec<ImportRow>,
+    unreadable: usize,
     import_source: String,
     import_checkpoint: Option<statement_import::Checkpoint>,
     import_layout: Option<statement_csv::SavedProfile>,
@@ -4725,6 +5105,7 @@ impl Default for CsvImportRoom {
             ofx_statement: None,
             file_label: "statement.csv".to_owned(),
             import_rows: Vec::new(),
+            unreadable: 0,
             import_source: "csv".to_owned(),
             import_checkpoint: None,
             import_layout: None,
@@ -4906,7 +5287,7 @@ impl CsvImportRoom {
             .max_by_key(|home| home.held);
         Ok(other.map(|home| {
             let whole = usize::try_from(home.held).unwrap_or_default() >= sampled(rows).len();
-            let sentence = if whole {
+            let sentence = if whole && self.unreadable == 0 {
                 words::csv_file_already_in(EN)
             } else {
                 words::csv_rows_already_in(EN)
@@ -4931,6 +5312,7 @@ impl RoomScreen for CsvImportRoom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         self.import_rows.clear();
+        self.unreadable = 0;
         self.import_checkpoint = None;
         self.import_layout = None;
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
@@ -5239,6 +5621,7 @@ impl RoomScreen for CsvImportRoom {
                     .map_or("", |account| account.title.as_str());
                 self.import_into = (account_title.to_owned(), currency.clone());
                 let rows = Self::preview_rows(&parsed);
+                self.unreadable = parsed.rows.len() - rows.len();
                 let known = match known_lines(b, &self.account_id, &rows) {
                     Ok(known) => known,
                     Err(refused) => {
@@ -5559,14 +5942,17 @@ impl RoomScreen for CsvImportRoom {
                 if self.import_rows.is_empty() || self.account_id.is_empty() {
                     return Outcome::refuse(&words::csv_no_rows(EN));
                 }
+                let currency = &self.import_into.1;
                 let rows = self
                     .import_rows
                     .iter()
                     .map(|row| {
+                        let minor = row.signed_minor();
                         json!({
                             "external_id": row.external_id,
                             "posted_on": row.posted_on,
-                            "amount_minor": row.signed_minor(),
+                            "amount": money_input::magnitude(minor, currency),
+                            "flow": money_input::flow(minor),
                             "description": row.description,
                             "memo": row.memo,
                             "check_number": row.check_number,
@@ -5577,7 +5963,10 @@ impl RoomScreen for CsvImportRoom {
                     .collect::<Vec<_>>();
                 let mut command = json!({"account_id": self.account_id, "rows": rows});
                 if let Some(checkpoint) = &self.import_checkpoint {
-                    command["checkpoint"] = json!({"as_of": checkpoint.as_of, "balance_minor": checkpoint.balance_minor});
+                    command["checkpoint"] = json!({
+                        "as_of": checkpoint.as_of,
+                        "balance": money_input::decimal(checkpoint.balance_minor, currency),
+                    });
                 }
                 if self.remember_layout
                     && let Some(layout) = &self.import_layout
@@ -5596,6 +5985,7 @@ impl RoomScreen for CsvImportRoom {
                         });
                         let changed = done.supersedes_undo;
                         self.import_result = Some(ImportDone {
+                            unreadable: self.unreadable,
                             changed,
                             tally,
                             account: self.import_into.0.clone(),
@@ -5614,6 +6004,7 @@ impl RoomScreen for CsvImportRoom {
 
 /// What the import did, as `MoneyImportDone` and `MoneyImportUnchanged` draw it.
 struct ImportDone {
+    unreadable: usize,
     changed: bool,
     tally: [u64; 4],
     account: String,
@@ -5625,13 +6016,15 @@ impl ImportDone {
     fn sentence(&self, file: &str) -> String {
         let [added, matched, updated, unchanged] = self.tally;
         let account = &self.account;
-        if added > 0 {
+        let summary = if added > 0 {
             fill(&words::csv_done_added(EN, added), &[("account", account)])
         } else if self.changed {
             fill(
                 &words::csv_done_updated(EN, matched + updated),
                 &[("account", account)],
             )
+        } else if self.unreadable > 0 {
+            fill(&words::csv_rows_already_in(EN), &[("account", account)])
         } else if unchanged > 0 {
             fill(
                 &words::csv_done_duplicate(EN),
@@ -5639,7 +6032,15 @@ impl ImportDone {
             )
         } else {
             fill(&words::csv_done_unchanged(EN), &[("account", account)])
+        };
+        if self.unreadable == 0 {
+            return summary;
         }
+        let skipped = fill(
+            &words::csv_cant_read_count(EN),
+            &[("n", &self.unreadable.to_string())],
+        );
+        format!("{summary} {skipped}.")
     }
 
     fn page(&self, b: &mut Build<'_>, file: &str) -> wire::Room {
@@ -5967,22 +6368,33 @@ impl RoomScreen for AccountsRoom {
 }
 
 struct AccountForm {
+    route: &'static str,
     editing: Option<String>,
     fields: Fields,
     account_type: String,
     default_currency: String,
+    opening: TypedMoney,
+    held: Option<reads::AccountSummary>,
+    counted: BTreeMap<String, i64>,
     loaded: bool,
     dirty: bool,
     drafted: bool,
 }
 
+/// The balance an account starts from, signed as the vault keeps it.
+type Opening = Option<(i64, String)>;
+
 impl Default for AccountForm {
     fn default() -> Self {
         Self {
+            route: NEW_ACCOUNT,
             editing: None,
             fields: Fields::default(),
             account_type: AccountType::Checking.as_str().to_owned(),
             default_currency: String::new(),
+            opening: TypedMoney::default(),
+            held: None,
+            counted: BTreeMap::new(),
             loaded: false,
             dirty: false,
             drafted: false,
@@ -5994,8 +6406,10 @@ impl AccountForm {
     fn title(&self) -> String {
         if self.editing.is_some() {
             words::edit_account_title(EN)
-        } else {
+        } else if self.route == NEW_ACCOUNT {
             words::new_account_title(EN)
+        } else {
+            words::loan_new(EN)
         }
     }
 
@@ -6014,9 +6428,136 @@ impl AccountForm {
                 .unwrap_or_default();
             self.fields.set_str("title", &account.title);
             self.fields.set_str("number", &number);
-            self.account_type = account.account_type;
+            self.account_type.clone_from(&account.account_type);
+            if let Some(minor) = account.opening_balance() {
+                let shown = if owes(&account.account_type) {
+                    minor.saturating_neg()
+                } else {
+                    minor
+                };
+                self.opening = TypedMoney::of(shown, &account.currency);
+            }
+            self.fields.set_str(
+                "opening_on",
+                &account.opening_on.clone().unwrap_or_else(|| b.door.today()),
+            );
         }
+        if self
+            .held
+            .as_ref()
+            .is_some_and(|held| held.currency != account.currency)
+        {
+            self.counted.clear();
+        }
+        self.held = Some(account);
         Ok(true)
+    }
+
+    fn currency(&self) -> String {
+        self.fields
+            .get("currency")
+            .map_or(&*self.default_currency, |held| held.value())
+            .to_owned()
+    }
+
+    fn opening_day(&self) -> String {
+        self.fields
+            .get("opening_on")
+            .map(|day| day.value().trim().to_owned())
+            .unwrap_or_default()
+    }
+
+    fn opening(&self) -> Opening {
+        let minor = self.opening.minor(&self.currency())?;
+        let minor = if owes(&self.account_type) {
+            minor.checked_neg()?
+        } else {
+            minor
+        };
+        Some((minor, self.opening_day()))
+    }
+
+    fn held_opening(&self) -> Opening {
+        let held = self.held.as_ref()?;
+        Some((held.opening_balance()?, held.opening_on.clone()?))
+    }
+
+    fn day_error(&self, today: &str) -> Option<String> {
+        if self.opening.empty() {
+            return None;
+        }
+        let day = self.opening_day();
+        if !valid_civil_day(&day) {
+            Some(shared::date_invalid(EN))
+        } else if day.as_str() > today {
+            Some(words::opening_day_ahead(EN))
+        } else {
+            None
+        }
+    }
+
+    fn ready(&self, today: &str) -> bool {
+        !self
+            .fields
+            .get("title")
+            .is_none_or(|title| title.value().trim().is_empty())
+            && self.opening.valid(&self.currency())
+            && self.day_error(today).is_none()
+    }
+
+    fn counted_after(
+        &mut self,
+        b: &mut Build<'_>,
+        account: &str,
+        opening: &Opening,
+    ) -> Result<i64, String> {
+        let (minor, day) = opening.clone().unwrap_or_default();
+        let since = match self.counted.get(&day) {
+            Some(since) => *since,
+            None => {
+                let since = posted_after(b, account, &day)?;
+                self.counted.insert(day, since);
+                since
+            }
+        };
+        minor
+            .checked_add(since)
+            .ok_or_else(|| shared::read_failed(EN))
+    }
+
+    /// What saving does to the balance the member sees now, when it changes it.
+    fn balance_change(&mut self, b: &mut Build<'_>) -> Option<String> {
+        let account = self.editing.clone()?;
+        let (now, next) = (self.held_opening(), self.opening());
+        if now == next || !self.ready(&b.door.today()) {
+            return None;
+        }
+        let currency = self.currency();
+        let before = self.counted_after(b, &account, &now).ok()?;
+        let after = self.counted_after(b, &account, &next).ok()?;
+        Some(fill(
+            &words::opening_changes(EN),
+            &[
+                ("before", &fmt_minor(before, &currency)),
+                ("after", &fmt_minor(after, &currency)),
+            ],
+        ))
+    }
+
+    fn opening_fields(&self, id: &str) -> Value {
+        let currency = self.currency();
+        match self.opening() {
+            None => json!({ "id": id, "opening": "0" }),
+            Some((minor, day)) if owes(&self.account_type) && minor <= 0 => json!({
+                "id": id,
+                "opening": money_input::magnitude(minor, &currency),
+                "opening_owed": true,
+                "opening_on": day,
+            }),
+            Some((minor, day)) => json!({
+                "id": id, "opening": money_input::decimal(minor, &currency), "opening_on": day
+            }),
+        }
     }
 
     fn persist_draft(&mut self, door: &dyn Door) {
@@ -6033,6 +6574,7 @@ impl AccountForm {
             .value()
             .to_owned();
         let meaningful = !title.is_empty()
+            || !self.opening.empty()
             || self.account_type != AccountType::Checking.as_str()
             || currency != self.default_currency;
         if !meaningful {
@@ -6048,6 +6590,8 @@ impl AccountForm {
                 "title": title,
                 "account_type": self.account_type,
                 "currency": currency,
+                "opening": self.opening.text(),
+                "opening_on": self.opening_day(),
             },
             "saved_at": door.now_ms(),
         });
@@ -6065,7 +6609,7 @@ impl AccountForm {
 impl RoomScreen for AccountForm {
     fn key(&self) -> String {
         self.editing.as_ref().map_or_else(
-            || NEW_ACCOUNT.to_owned(),
+            || self.route.to_owned(),
             |id| format!("money/account/{id}/edit"),
         )
     }
@@ -6105,6 +6649,7 @@ impl RoomScreen for AccountForm {
         }
         if !self.loaded {
             self.loaded = true;
+            self.fields.set_str("opening_on", &b.door.today());
             if let Some(key) = draft_key_for(b.door, "account")
                 && let Some(raw) = b.door.device_get(&key)
                 && let Ok(value) = serde_json::from_str::<Value>(&raw)
@@ -6125,8 +6670,15 @@ impl RoomScreen for AccountForm {
                 {
                     self.account_type = account_type.to_owned();
                 }
+                if let Some(opening) = fields.get("opening").and_then(Value::as_str) {
+                    self.opening = TypedMoney::typed(opening);
+                }
+                if let Some(day) = fields.get("opening_on").and_then(Value::as_str) {
+                    self.fields.set_str("opening_on", day);
+                }
                 self.drafted = self.fields.get("title").is_some()
                     || self.fields.get("currency").is_some()
+                    || !self.opening.empty()
                     || self.account_type != AccountType::Checking.as_str();
                 self.dirty = self.drafted;
             }
@@ -6175,6 +6727,30 @@ impl RoomScreen for AccountForm {
             64,
         )
         .hint(&words::field_account_number_hint(EN));
+        let today = b.door.today();
+        let label = if owes(&self.account_type) {
+            words::field_opening_owed(EN)
+        } else {
+            words::field_opening(EN)
+        };
+        let mut opening = self
+            .opening
+            .field(&mut b.sel, "opening", &label, &self.currency())
+            .build();
+        opening.starts_group = true;
+        let mut opening_on = form::moment(
+            &mut b.sel,
+            b.door,
+            "opening_on",
+            &words::field_opening_on(EN),
+            form::When::Day(&self.opening_day()),
+        );
+        if let Some(error) = self.day_error(&today) {
+            opening_on = opening_on.error(&error);
+        }
+        let note = self
+            .balance_change(b)
+            .unwrap_or_else(|| words::opening_note(EN));
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -6182,21 +6758,31 @@ impl RoomScreen for AccountForm {
                 save: Handler::Tag("save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("cancel".to_owned()),
-                save_enabled: !self.fields.get_or("title", "").value().trim().is_empty(),
+                save_enabled: self.ready(&today),
                 dirty: self.dirty,
                 drafted: self.drafted,
             },
         ));
         room(wire::RoomKind::Editor, &self.key())
             .title(&self.title())
-            .ready(vec![form::ready_to_type(
-                form::stacked(form::form(
-                    vec![name.build(), kind.build(), currency.build(), number.build()],
-                    Vec::new(),
-                    save,
-                )),
-                self.editing.is_none(),
-            )])
+            .ready(vec![
+                form::ready_to_type(
+                    form::stacked(form::form(
+                        vec![
+                            name.build(),
+                            kind.build(),
+                            currency.build(),
+                            number.build(),
+                            opening,
+                            opening_on.build(),
+                        ],
+                        Vec::new(),
+                        save,
+                    )),
+                    self.editing.is_none(),
+                ),
+                blocks::footnote(&note),
+            ])
             .build()
     }
 
@@ -6225,6 +6811,21 @@ impl RoomScreen for AccountForm {
                 }
                 Outcome::default()
             }
+            "opening" => {
+                let currency = self.currency();
+                self.opening.take(input, &currency);
+                self.dirty = true;
+                self.persist_draft(e.door);
+                Outcome::default()
+            }
+            "opening_on" => {
+                if let Input::Moment(day) | Input::Text(day) = input {
+                    self.fields.set_str("opening_on", day);
+                    self.dirty = true;
+                    self.persist_draft(e.door);
+                }
+                Outcome::default()
+            }
             "type" => {
                 if let Input::Option(opt) = input {
                     self.account_type = opt.clone();
@@ -6238,19 +6839,21 @@ impl RoomScreen for AccountForm {
                 Outcome::pop()
             }
             "save" => {
+                if !self.ready(&e.door.today()) {
+                    return Outcome::default();
+                }
                 let title = self.fields.get_or("title", "").value().trim().to_owned();
                 let number = self.fields.get_or("number", "").value().trim().to_owned();
                 if let Some(id) = &self.editing {
-                    let edit = Act::new(
-                        "account.edit",
-                        json!({
-                            "id": id,
-                            "title": title,
-                            "type": self.account_type,
-                            "external_ref": Some(number).filter(|number| !number.is_empty()),
-                        }),
-                    );
-                    return match e.door.act(&edit) {
+                    let mut input = if self.opening() == self.held_opening() {
+                        json!({ "id": id })
+                    } else {
+                        self.opening_fields(id)
+                    };
+                    input["title"] = json!(title);
+                    input["type"] = json!(self.account_type);
+                    input["external_ref"] = json!(Some(number).filter(|number| !number.is_empty()));
+                    return match e.door.act(&Act::new("account.edit", input)) {
                         Ok(done) => Outcome {
                             nav: super::screen::Nav::Pop,
                             ..Outcome::done(&done.sentence, done.undo)
@@ -6264,12 +6867,14 @@ impl RoomScreen for AccountForm {
                     .value()
                     .to_owned();
                 let id = mint_uuid_v7(e.door.now_ms());
-                let mut input = json!({
-                    "id": id,
-                    "title": title,
-                    "type": self.account_type,
-                    "currency": currency,
-                });
+                let mut input = if self.opening.empty() {
+                    json!({ "id": id })
+                } else {
+                    self.opening_fields(&id)
+                };
+                input["title"] = json!(title);
+                input["type"] = json!(self.account_type);
+                input["currency"] = json!(currency);
                 if !number.is_empty() {
                     input["external_ref"] = json!(number);
                 }
@@ -6293,6 +6898,7 @@ impl RoomScreen for AccountForm {
 struct AccountDetailRoom {
     id: String,
     loaded: usize,
+    extra: TypedMoney,
 }
 
 impl RoomScreen for AccountDetailRoom {
@@ -6397,7 +7003,16 @@ impl RoomScreen for AccountDetailRoom {
         } else {
             (words::menu_archive(EN), "Archive")
         };
-        let menu = ItemMenu::new(&mut b.sel, "menu", &self.id)
+        let mut menu = ItemMenu::new(&mut b.sel, "menu", &self.id);
+        if loan::is_loan(&acc.account_type) {
+            menu = menu.own(
+                "loan",
+                &words::loan_terms(EN),
+                "Card",
+                Handler::Open(format!("{page}/loan")),
+            );
+        }
+        let menu = menu
             .own(
                 "edit",
                 &words::edit_account_title(EN),
@@ -6431,12 +7046,25 @@ impl RoomScreen for AccountDetailRoom {
         }
 
         let today = b.door.today();
-        let mut blocks_out = vec![blocks::figure(
-            &words::account_balance_label(EN),
-            &fmt_minor(balance, &acc.currency),
-            &words::txn_count(EN, u64::try_from(line_count).unwrap_or(0)),
-            wire::RoomTone::Neutral,
-        )];
+        let mut blocks_out = if loan::is_loan(&acc.account_type) {
+            match loan::top(b, &self.id, &self.extra) {
+                Ok(top) => top,
+                Err(refused) => {
+                    return room(wire::RoomKind::PushedPage, &self.key())
+                        .title(&words::accounts_title(EN))
+                        .back(&mut b.sel, &words::title(EN))
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            }
+        } else {
+            vec![blocks::figure(
+                &words::account_balance_label(EN),
+                &fmt_minor(balance, &acc.currency),
+                &words::txn_count(EN, u64::try_from(line_count).unwrap_or(0)),
+                wire::RoomTone::Neutral,
+            )]
+        };
 
         if let Statement::Off(gap) = &statement {
             let row = blocks::row(
@@ -6453,6 +7081,17 @@ impl RoomScreen for AccountDetailRoom {
                     .block(row)
                     .into_block(),
             );
+        }
+
+        match goal::aside_row(b, &acc.id, balance, &acc.currency) {
+            Ok(row) => blocks_out.extend(row),
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::accounts_title(EN))
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
         }
 
         if !checkpoints.is_empty() {
@@ -6515,6 +7154,15 @@ impl RoomScreen for AccountDetailRoom {
             .ready(blocks_out)
             .build()
     }
+
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "extra"
+            && let Input::Text(typed) = input
+        {
+            self.extra = TypedMoney::typed(typed);
+        }
+        Outcome::default()
+    }
 }
 
 /// The transactions between the last statement that agrees and the one that does not.
@@ -6561,7 +7209,8 @@ impl StatementDays {
                 .text("category_id", "")
                 .int("pending_only", 0)
                 .int("uncategorized_only", 0)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )
         .map_err(|refused| refused.0)?
         .iter()
@@ -6856,6 +7505,7 @@ impl CheckpointForm {
                 "route": route,
                 "account_id": self.id,
                 "balance_minor": self.balance_minor,
+                "amount_edit": self.edit,
                 "day": day,
             },
             "saved_at": door.now_ms(),
@@ -6891,6 +7541,7 @@ impl RoomScreen for CheckpointForm {
                 if let Some(day) = fields.get("day").and_then(Value::as_str) {
                     self.fields.set_str("day", day);
                 }
+                self.edit = AmountEdit::restored(&value["fields"]);
                 if let Some(balance) = fields.get("balance_minor").and_then(Value::as_i64) {
                     self.balance_minor = balance;
                 }
@@ -6965,9 +7616,9 @@ impl RoomScreen for CheckpointForm {
             "balance" => {
                 if let Some(minor) = self.edit.read(input, &self.currency) {
                     self.balance_minor = minor;
-                    self.dirty = true;
-                    self.persist_draft(e.door);
                 }
+                self.dirty = true;
+                self.persist_draft(e.door);
                 Outcome::default()
             }
             "day" => {
@@ -6990,11 +7641,11 @@ impl RoomScreen for CheckpointForm {
                     return Outcome::default();
                 }
                 match e.door.act(&Act::new(
-                    "checkpoint.record",
+                    "checkpoint.add",
                     json!({
                         "account_id": self.id,
                         "day": day,
-                        "balance_minor": self.balance_minor,
+                        "balance": money_input::decimal(self.balance_minor, &self.currency),
                     }),
                 )) {
                     Ok(done) => {
@@ -7099,7 +7750,10 @@ impl RoomScreen for BudgetsRoom {
             .back(&mut b.sel, &words::title(EN));
         match content {
             Ok(mut content) => {
-                content.insert(0, super::money_metrics::plans_switch(&mut b.sel, false));
+                content.insert(
+                    0,
+                    super::money_metrics::plans_switch(&mut b.sel, Plans::Budgets),
+                );
                 page.key(
                     &mut b.sel,
                     "key/add",
@@ -7118,7 +7772,7 @@ impl RoomScreen for BudgetsRoom {
     }
 
     fn on(&mut self, _: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        super::money_metrics::plans_swap(tag, input, false).unwrap_or_default()
+        super::money_metrics::plans_swap(tag, input, Plans::Budgets).unwrap_or_default()
     }
 }
 
@@ -7516,8 +8170,8 @@ impl RoomScreen for RulesRoom {
                 let id = mint_uuid_v7(e.door.now_ms());
                 let mut input = json!({
                     "id": id,
-                    "match": self.match_kind,
-                    "text": text,
+                    "match_mode": self.match_kind,
+                    "match_text": text,
                     "category_id": self.category_id,
                 });
                 if !display.is_empty()
@@ -7888,8 +8542,8 @@ impl RoomScreen for CategoryDelete {
         );
         let count = |n: i64| u64::try_from(n).unwrap_or_default();
         let mut body = Vec::new();
-        if used.transactions > 0 {
-            body.push(words::category_delete_moves(EN, count(used.transactions)));
+        if used.txns > 0 {
+            body.push(words::category_delete_moves(EN, count(used.txns)));
         }
         if used.split > 0 {
             body.push(words::category_delete_split(EN, count(used.split)));
@@ -7942,8 +8596,8 @@ struct RuleEditSnapshot {
     account_id: Option<String>,
     match_mode: String,
     match_text: String,
-    min_minor: Option<i64>,
-    max_minor: Option<i64>,
+    min: Option<String>,
+    max: Option<String>,
     category_id: String,
     display_name: Option<String>,
     position: f64,
@@ -8013,7 +8667,10 @@ impl RoomScreen for RuleEditForm {
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
                     .build();
             };
-            if !centraid_vault::lookups::RuleMatchMode::CODES.contains(&rule.match_mode.as_str()) {
+            if !centraid_vault::lookups::RuleMatchMode::CODES.contains(&rule.match_mode.as_str())
+                || (rule.min_minor.is_some() || rule.max_minor.is_some())
+                    && rule.amount_currency.is_none()
+            {
                 return room(wire::RoomKind::Editor, &self.key())
                     .title(&words::rule_edit_title(EN))
                     .back(&mut b.sel, &words::rules_title(EN))
@@ -8028,12 +8685,17 @@ impl RoomScreen for RuleEditForm {
             self.match_kind.clone_from(&rule.match_mode);
             self.category_id = rule.category_id.clone().unwrap_or_default();
             self.position = rule.position;
+            let bound = |value: Option<i64>| {
+                value
+                    .zip(rule.amount_currency.as_deref())
+                    .map(|(minor, currency)| money_input::decimal(minor, currency))
+            };
             self.expected = Some(RuleEditSnapshot {
                 account_id: rule.account_id,
                 match_mode: rule.match_mode,
                 match_text: rule.match_text,
-                min_minor: rule.min_minor,
-                max_minor: rule.max_minor,
+                min: bound(rule.min_minor),
+                max: bound(rule.max_minor),
                 category_id: rule.category_id.unwrap_or_default(),
                 display_name: rule.display_name,
                 position: rule.position,
@@ -8236,17 +8898,17 @@ impl RoomScreen for RuleEditForm {
                     .to_owned();
                 let input = json!({
                     "id": self.id,
-                    "match": self.match_kind,
-                    "text": text,
+                    "match_mode": self.match_kind,
+                    "match_text": text,
                     "category_id": self.category_id,
                     "display_name": if display.is_empty() { Value::Null } else { json!(display) },
                     "position": self.position,
                     "expected_current": {
                         "match_mode": expected.match_mode,
                         "match_text": expected.match_text,
-                        "min_minor": expected.min_minor,
+                        "min": expected.min,
                         "account_id": expected.account_id,
-                        "max_minor": expected.max_minor,
+                        "max": expected.max,
                         "category_id": expected.category_id,
                         "display_name": expected.display_name,
                         "position": expected.position,
@@ -8726,36 +9388,25 @@ impl RoomScreen for CategoriesRulesRoom {
     }
 }
 
-/// Statements in, the ledger out.
-struct ImportExportRoom;
+struct ExportRoom;
 
-impl RoomScreen for ImportExportRoom {
+impl RoomScreen for ExportRoom {
     fn key(&self) -> String {
-        IMPORT_EXPORT.to_owned()
+        EXPORT.to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let rows = vec![
-            menu_row(
-                &mut b.sel,
-                "page/import",
-                &words::more_import_csv(EN),
-                &words::more_import_meta(EN),
-                "Download",
-                Handler::Open(IMPORT_CSV.to_owned()),
-            ),
-            menu_row(
-                &mut b.sel,
-                "page/export",
-                &words::more_export(EN),
-                &words::more_export_meta(EN),
-                "Upload",
-                Handler::Tag("page:export".to_owned()),
-            ),
-        ];
-        let mut content = menu_section(b, rows);
+        let row = menu_row(
+            &mut b.sel,
+            "page/export",
+            &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
+            Handler::Tag("page:export".to_owned()),
+        );
+        let mut content = menu_section(b, vec![row]);
         content.push(blocks::footnote(&words::export_open_note(EN)));
-        menu_page(b, IMPORT_EXPORT, &words::more_import_export(EN), content)
+        menu_page(b, EXPORT, &words::export_title(EN), content)
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {

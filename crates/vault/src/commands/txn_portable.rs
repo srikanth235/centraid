@@ -22,6 +22,7 @@ use serde_json::Value as Json;
 use crate::bytes::BlobStore;
 use crate::commands::csv::{self, row, text_row, words};
 use crate::commands::document_portable::clear;
+use crate::commands::money::{decimal, flow, magnitude};
 use crate::commands::note_portable::file_stem;
 use crate::commands::{CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
@@ -60,24 +61,6 @@ struct Line {
     original_minor: Option<i64>,
     original_currency: String,
     entered: String,
-}
-
-/// Minor units as a plain decimal, whole-number arithmetic only: `-1234` in two places is
-/// `-12.34`, `5` is `0.05`.
-fn decimal(minor: i64, currency: &str) -> String {
-    let places = u32::from(centraid_ontology::money::minor_units(currency));
-    let sign = if minor < 0 { "-" } else { "" };
-    let magnitude = minor.unsigned_abs();
-    if places == 0 {
-        return format!("{sign}{magnitude}");
-    }
-    let scale = 10_u64.pow(places);
-    format!(
-        "{sign}{}.{:0width$}",
-        magnitude / scale,
-        magnitude % scale,
-        width = places as usize
-    )
 }
 
 fn lines(connection: &Connection, account: Option<&str>, one: Option<&str>) -> Result<Vec<Line>> {
@@ -182,11 +165,11 @@ pub fn transactions_csv(connection: &Connection) -> Result<(String, usize)> {
 }
 
 /// `txn.export_csv`: every account's transactions, one account's (`account_id`), or one
-/// transaction (`transaction_id`, what a transaction page shares) as a spreadsheet file. `day` is
+/// transaction (`txn_id`, what a transaction page shares) as a spreadsheet file. `day` is
 /// the phone's day, for the name of the whole file. Writes nothing.
 fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let account = ctx.optional_str("account_id");
-    let one = ctx.optional_str("transaction_id");
+    let one = ctx.optional_str("txn_id");
     let rows = lines(ctx.connection(), account, one)?;
     let name = if let (Some(_), Some(first)) = (one, rows.first()) {
         format!("{} {}", file_stem(&first.payee), first.day)
@@ -239,12 +222,14 @@ struct AccountExport {
     #[serde(rename = "type")]
     account_type: String,
     currency: String,
-    opening_minor: i64,
+    opening: String,
     opening_on: Option<String>,
     on_budget: bool,
     archived_at: Option<String>,
     deleted_at: Option<String>,
     statement: Option<StatementOriginExport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    loan: Option<Json>,
 }
 
 #[derive(Serialize)]
@@ -262,7 +247,7 @@ struct BudgetExport {
     category_id: String,
     month: String,
     currency: String,
-    amount_minor: i64,
+    amount: String,
     carry: bool,
 }
 
@@ -270,7 +255,7 @@ struct BudgetExport {
 struct CheckpointExport {
     account_id: String,
     day: String,
-    balance_minor: i64,
+    balance: String,
 }
 
 #[derive(Serialize)]
@@ -280,8 +265,9 @@ struct RuleExport {
     enabled: bool,
     match_mode: String,
     match_text: String,
-    min_minor: Option<i64>,
-    max_minor: Option<i64>,
+    min: Option<String>,
+    max: Option<String>,
+    amount_currency: Option<String>,
     account_id: Option<String>,
     category_id: Option<String>,
     display_name: Option<String>,
@@ -293,7 +279,8 @@ struct RuleExport {
 struct SplitExport {
     position: f64,
     category_id: String,
-    amount_minor: i64,
+    amount: String,
+    flow: &'static str,
     memo: Option<String>,
 }
 
@@ -305,13 +292,14 @@ struct TransactionExport {
     value_date: Option<String>,
     payee: String,
     stated_description: Option<String>,
-    amount_minor: i64,
+    amount: String,
+    flow: &'static str,
     currency: String,
     status: String,
     entered: String,
     memo: Option<String>,
     check_number: Option<String>,
-    original_amount_minor: Option<i64>,
+    original_amount: Option<String>,
     original_currency: Option<String>,
     arrived_via: Option<String>,
     arrived_label: Option<String>,
@@ -322,6 +310,8 @@ struct TransactionExport {
 
 #[derive(Serialize)]
 struct TransferExport {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    made_together: bool,
     outflow_id: String,
     inflow_id: String,
 }
@@ -333,18 +323,18 @@ fn map_json(context: &'static str, error: serde_json::Error) -> VaultError {
     }
 }
 
-fn write_json_value<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<()> {
+pub(super) fn write_json_value<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<()> {
     serde_json::to_writer(&mut *writer, value).map_err(|error| map_json("txn.export_json", error))
 }
 
-fn write_array_start<W: Write>(writer: &mut W, key: &str) -> Result<()> {
+pub(super) fn write_array_start<W: Write>(writer: &mut W, key: &str) -> Result<()> {
     writer.write_all(b",\"")?;
     writer.write_all(key.as_bytes())?;
     writer.write_all(b"\":[")?;
     Ok(())
 }
 
-fn write_array_item<W: Write, T: Serialize>(
+pub(super) fn write_array_item<W: Write, T: Serialize>(
     writer: &mut W,
     first: &mut bool,
     item: &T,
@@ -374,7 +364,8 @@ fn stream_accounts<W: Write>(
     write_array_start(writer, "accounts")?;
     let mut stmt = connection.prepare_cached(
         "SELECT a.id, e.title, a.type, a.currency, a.opening_minor, a.opening_on,
-                a.on_budget, e.archived_at, e.deleted_at, o.ref, o.config
+                a.on_budget, e.archived_at, e.deleted_at, o.ref, o.config,
+                a.loan_first_minor, a.loan_rate_bps, a.loan_payment_minor, a.loan_payment_day, a.loan_paying_id
            FROM account a
            JOIN entity e ON e.id = a.id
            LEFT JOIN origin o ON o.fills = a.id AND o.system = 'statement'
@@ -398,12 +389,12 @@ fn stream_accounts<W: Write>(
             }),
             None => None,
         };
+        let currency: String = row.get(3)?;
         let item = AccountExport {
             id: crate::id::get_id(row, 0)?,
             title: row.get(1)?,
             account_type: row.get(2)?,
-            currency: row.get(3)?,
-            opening_minor: row.get(4)?,
+            opening: decimal(row.get(4)?, &currency),
             opening_on: row.get(5)?,
             on_budget: row.get::<_, i64>(6)? != 0,
             archived_at: row
@@ -413,8 +404,59 @@ fn stream_accounts<W: Write>(
                 .get::<_, Option<i64>>(8)?
                 .map(crate::clock::format_iso_ms),
             statement,
+            loan: super::loan::terms_of(row)?.map(|terms| terms.input(&currency)),
+            currency,
         };
         write_array_item(writer, &mut first, &item)?;
+    }
+    writer.write_all(b"]")?;
+    Ok(())
+}
+
+fn stream_goals<W: Write>(
+    db: &Connection,
+    account: Option<[u8; 16]>,
+    trashed: bool,
+    writer: &mut W,
+) -> Result<()> {
+    use crate::id::get_id;
+    use serde_json::json;
+    write_array_start(writer, "goals")?;
+    let mut first = true;
+    let mut stmt=db.prepare_cached(
+        "SELECT g.id, e.title, e.parent_id, a.currency, g.target_minor, g.by_day, g.starting_minor, g.monthly_minor, e.deleted_at
+          FROM goal g JOIN entity e ON e.id=g.id JOIN account a ON a.id=e.parent_id
+          WHERE (?1 IS NULL OR e.parent_id=?1) AND (?2 OR e.deleted_at IS NULL) ORDER BY g.id")?;
+    let mut rows = stmt.query(rusqlite::params![account, trashed])?;
+    while let Some(row) = rows.next()? {
+        let currency: String = row.get(3)?;
+        let mut item = json!({"id":get_id(row,0)?,"title":row.get::<_,String>(1)?,"parent_id":get_id(row,2)?,
+            "currency":currency,"target":decimal(row.get(4)?, &currency),"by_day":row.get::<_,Option<String>>(5)?,
+            "starting":decimal(row.get(6)?, &currency)});
+        if let Some(amount) = row.get::<_, Option<i64>>(7)? {
+            item["monthly"] = json!(decimal(amount, &currency));
+        }
+        if let Some(at) = row.get::<_, Option<i64>>(8)? {
+            item["deleted_at"] = json!(at);
+        }
+        write_array_item(writer, &mut first, &item)?;
+    }
+    writer.write_all(b"]")?;
+    write_array_start(writer, "goal_entries")?;
+    let mut first = true;
+    let mut stmt=db.prepare_cached(
+        "SELECT x.goal_id,x.entry_id,x.day,x.amount_minor,a.currency FROM goal_entry x JOIN entity e ON e.id=x.goal_id JOIN account a ON a.id=e.parent_id
+         WHERE (?1 IS NULL OR e.parent_id=?1) AND (?2 OR e.deleted_at IS NULL) ORDER BY x.goal_id,x.day,x.entry_id")?;
+    let mut rows = stmt.query(rusqlite::params![account, trashed])?;
+    while let Some(row) = rows.next()? {
+        let amount = row.get(3)?;
+        let code: String = row.get(4)?;
+        write_array_item(
+            writer,
+            &mut first,
+            &json!({"id":get_id(row,0)?,"entry_id":get_id(row,1)?,
+            "day":row.get::<_,String>(2)?,"amount":magnitude(amount,&code),"flow":flow(amount)}),
+        )?;
     }
     writer.write_all(b"]")?;
     Ok(())
@@ -471,11 +513,12 @@ fn stream_budgets<W: Write>(
     let mut rows = stmt.query([i64::from(include_trashed)])?;
     let mut first = true;
     while let Some(row) = rows.next()? {
+        let currency: String = row.get(2)?;
         let item = BudgetExport {
             category_id: crate::id::get_id(row, 0)?,
             month: row.get(1)?,
-            currency: row.get(2)?,
-            amount_minor: row.get(3)?,
+            amount: decimal(row.get(3)?, &currency),
+            currency,
             carry: row.get::<_, i64>(4)? != 0,
         };
         write_array_item(writer, &mut first, &item)?;
@@ -492,8 +535,8 @@ fn stream_checkpoints<W: Write>(
 ) -> Result<()> {
     write_array_start(writer, "checkpoints")?;
     let mut stmt = connection.prepare_cached(
-        "SELECT cp.account_id, cp.day, cp.balance_minor
-           FROM checkpoint cp
+        "SELECT cp.account_id, cp.day, cp.balance_minor, a.currency
+           FROM checkpoint cp JOIN account a ON a.id=cp.account_id
            JOIN entity e ON e.id = cp.account_id
           WHERE (?1 IS NULL OR cp.account_id = ?1)
             AND (?2 != 0 OR e.deleted_at IS NULL)
@@ -505,7 +548,7 @@ fn stream_checkpoints<W: Write>(
         let item = CheckpointExport {
             account_id: crate::id::get_id(row, 0)?,
             day: row.get(1)?,
-            balance_minor: row.get(2)?,
+            balance: decimal(row.get(2)?, &row.get::<_, String>(3)?),
         };
         write_array_item(writer, &mut first, &item)?;
     }
@@ -522,7 +565,7 @@ fn stream_rules<W: Write>(
     let mut stmt = connection.prepare_cached(
         "SELECT r.id, r.scope, r.enabled, r.match_mode, r.match_text,
                 r.min_minor, r.max_minor, r.account_id, r.category_id,
-                r.display_name, r.action_json, r.position
+                r.display_name, r.action_json, r.position, r.amount_currency
            FROM rule r
           WHERE r.scope = 'txn'
             AND (?1 IS NULL OR r.account_id IS NULL OR r.account_id = ?1)
@@ -532,14 +575,20 @@ fn stream_rules<W: Write>(
     let mut first = true;
     while let Some(row) = rows.next()? {
         let raw_action: Option<String> = row.get(10)?;
+        let amount_currency: Option<String> = row.get(12)?;
+        let bound = |n: Option<i64>| {
+            n.zip(amount_currency.as_deref())
+                .map(|(v, code)| decimal(v, code))
+        };
         let item = RuleExport {
             id: crate::id::get_id(row, 0)?,
             scope: row.get(1)?,
             enabled: row.get::<_, i64>(2)? != 0,
             match_mode: row.get(3)?,
             match_text: row.get(4)?,
-            min_minor: row.get(5)?,
-            max_minor: row.get(6)?,
+            min: bound(row.get(5)?),
+            max: bound(row.get(6)?),
+            amount_currency,
             account_id: crate::id::get_opt_id(row, 7)?,
             category_id: crate::id::get_opt_id(row, 8)?,
             display_name: row.get(9)?,
@@ -556,13 +605,13 @@ fn stream_rules<W: Write>(
     Ok(())
 }
 
-fn stream_transactions<W: Write>(
+fn stream_txns<W: Write>(
     connection: &Connection,
     account_bytes: Option<[u8; 16]>,
     include_trashed: bool,
     writer: &mut W,
 ) -> Result<usize> {
-    write_array_start(writer, "transactions")?;
+    write_array_start(writer, "txns")?;
     let mut txn_stmt = connection.prepare_cached(
         "SELECT t.id, t.account_id, t.posted_on, t.value_date, e.title,
                 (SELECT s.stated_title FROM source s
@@ -606,12 +655,17 @@ fn stream_transactions<W: Write>(
         let tags = tag_stmt
             .query_map([id_bytes], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
+        let amount = row.get(6)?;
+        let currency: String = row.get(7)?;
+        let original_currency: Option<String> = row.get(13)?;
         let splits = split_stmt
             .query_map([id_bytes], |r| {
+                let part = r.get(2)?;
                 Ok(SplitExport {
                     position: r.get(0)?,
                     category_id: crate::id::get_id(r, 1)?,
-                    amount_minor: r.get(2)?,
+                    amount: magnitude(part, &currency),
+                    flow: flow(part),
                     memo: r.get(3)?,
                 })
             })?
@@ -623,14 +677,18 @@ fn stream_transactions<W: Write>(
             value_date: row.get(3)?,
             payee: row.get(4)?,
             stated_description: said_opt(row, 5)?,
-            amount_minor: row.get(6)?,
-            currency: row.get(7)?,
+            amount: magnitude(amount, &currency),
+            flow: flow(amount),
+            currency,
             status: row.get(8)?,
             entered: row.get(9)?,
             memo: said_opt(row, 10)?,
             check_number: said_opt(row, 11)?,
-            original_amount_minor: row.get(12)?,
-            original_currency: row.get(13)?,
+            original_amount: row
+                .get::<_, Option<i64>>(12)?
+                .zip(original_currency.as_deref())
+                .map(|(v, code)| magnitude(v, code)),
+            original_currency,
             arrived_via: row.get(14)?,
             arrived_label: row.get(15)?,
             deleted_at: row
@@ -646,6 +704,37 @@ fn stream_transactions<W: Write>(
     Ok(count)
 }
 
+fn stream_loan_payments<W: Write>(
+    connection: &Connection,
+    account: Option<[u8; 16]>,
+    include_trashed: bool,
+    writer: &mut W,
+) -> Result<()> {
+    write_array_start(writer, "loan_payments")?;
+    let mut statement = connection.prepare_cached(
+        "SELECT p.loan_id,p.month,p.outflow_id,p.inflow_id,p.interest_id
+           FROM loan_payment p JOIN txn debit ON debit.id=p.outflow_id
+           JOIN entity borrower ON borrower.id=p.loan_id JOIN entity payer ON payer.id=debit.account_id
+           JOIN entity o ON o.id=p.outflow_id JOIN entity i ON i.id=p.inflow_id JOIN entity f ON f.id=p.interest_id
+          WHERE (?1 IS NULL OR p.loan_id=?1 OR debit.account_id=?1)
+            AND (?2 OR (borrower.deleted_at IS NULL AND payer.deleted_at IS NULL
+                 AND o.deleted_at IS NULL AND i.deleted_at IS NULL AND f.deleted_at IS NULL))
+          ORDER BY p.loan_id,p.month"
+    )?;
+    let mut rows = statement.query(rusqlite::params![account, include_trashed])?;
+    let mut first = true;
+    while let Some(row) = rows.next()? {
+        let item = serde_json::json!({
+            "id":crate::id::get_id(row,0)?,"month":row.get::<_,String>(1)?,
+            "outflow_id":crate::id::get_id(row,2)?,"inflow_id":crate::id::get_id(row,3)?,
+            "interest_id":crate::id::get_id(row,4)?
+        });
+        write_array_item(writer, &mut first, &item)?;
+    }
+    writer.write_all(b"]")?;
+    Ok(())
+}
+
 fn stream_transfers<W: Write>(
     connection: &Connection,
     account_bytes: Option<[u8; 16]>,
@@ -654,7 +743,7 @@ fn stream_transfers<W: Write>(
 ) -> Result<()> {
     write_array_start(writer, "transfers")?;
     let mut stmt = connection.prepare_cached(
-        "SELECT tr.outflow_id, tr.inflow_id
+        "SELECT tr.outflow_id, tr.inflow_id, tr.made_together
            FROM transfer tr
            JOIN txn to_out ON to_out.id = tr.outflow_id
            JOIN entity eo ON eo.id = tr.outflow_id
@@ -670,6 +759,7 @@ fn stream_transfers<W: Write>(
     let mut first = true;
     while let Some(row) = rows.next()? {
         let item = TransferExport {
+            made_together: row.get(2)?,
             outflow_id: crate::id::get_id(row, 0)?,
             inflow_id: crate::id::get_id(row, 1)?,
         };
@@ -714,13 +804,16 @@ fn write_ledger_json<W: Write>(
     writer.write_all(br#","vault_currency":"#)?;
     write_json_value(writer, &vault_currency)?;
 
+    stream_goals(connection, account_bytes, include_trashed, writer)?;
     stream_accounts(connection, account_bytes, include_trashed, writer)?;
     stream_categories(connection, include_trashed, writer)?;
     stream_budgets(connection, include_trashed, writer)?;
     stream_checkpoints(connection, account_bytes, include_trashed, writer)?;
     stream_rules(connection, account_bytes, writer)?;
-    let count = stream_transactions(connection, account_bytes, include_trashed, writer)?;
+    super::money_repeat::export(connection, account_bytes, include_trashed, writer)?;
+    let count = stream_txns(connection, account_bytes, include_trashed, writer)?;
     stream_transfers(connection, account_bytes, include_trashed, writer)?;
+    stream_loan_payments(connection, account_bytes, include_trashed, writer)?;
 
     writer.write_all(b"}")?;
     Ok(count)
@@ -791,7 +884,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "additionalProperties": false,
               "properties": {
                 "account_id": { "type": ["string", "null"] },
-                "transaction_id": { "type": ["string", "null"] },
+                "txn_id": { "type": ["string", "null"] },
                 "day": { "type": ["string", "null"], "maxLength": 10 }
               }
             }"#,
