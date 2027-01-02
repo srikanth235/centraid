@@ -963,6 +963,14 @@ impl CoreDoor {
             }
             let mut resolved_call = call.clone();
             if matches!(mode, ExecutionMode::Preview { .. }) {
+                if is_create
+                    && let Some(Value::String(title)) = input_map.get("title")
+                    && resolved_call.slots.contains_key("title")
+                {
+                    resolved_call
+                        .slots
+                        .insert("title".to_owned(), SlotValue::Text(title.clone()));
+                }
                 if let Some(section) = input_map.get("section_id").and_then(Value::as_str) {
                     resolved_call.slots.insert(
                         "section_id".to_owned(),
@@ -2325,6 +2333,16 @@ impl VaultDoor for CoreDoor {
             .map_err(|e| e.to_string())?
         })
         .ok()
+        .flatten()
+    }
+
+    fn lookup_entity(&self, id: &str) -> Option<EntityHandle> {
+        self.with(|v| {
+            v.read(|conn| Ok(super::query::trusted_entity(conn, id)))
+                .map_err(|e| e.to_string())
+        })
+        .ok()
+        .and_then(Result::ok)
         .flatten()
     }
 
@@ -9118,5 +9136,43 @@ mod tests {
             CommitOutcome::Applied { .. }
         ));
         assert_eq!(clear_commit.undo[0].action, "history.restore_many");
+    }
+
+    #[test]
+    fn preview_syncs_opening_title_into_resolved_call_slots() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let lower = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "task.add".to_owned(),
+                    slots: BTreeMap::from([(
+                        "title".to_owned(),
+                        SlotValue::Text("buy batteries".to_owned()),
+                    )]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(
+            lower.preview.proposal.calls[0].slots.get("title"),
+            Some(&SlotValue::Text("Buy batteries".to_owned()))
+        );
+        let brand = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "task.add".to_owned(),
+                    slots: BTreeMap::from([(
+                        "title".to_owned(),
+                        SlotValue::Text("iPhone case".to_owned()),
+                    )]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(
+            brand.preview.proposal.calls[0].slots.get("title"),
+            Some(&SlotValue::Text("iPhone case".to_owned()))
+        );
     }
 }

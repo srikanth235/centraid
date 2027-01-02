@@ -625,6 +625,30 @@ pub(crate) fn is_external_send_request(user_text: &str) -> bool {
                 | "reminders"
                 | "task"
                 | "todo"
+                | "push"
+                | "move"
+                | "shift"
+                | "delay"
+                | "defer"
+                | "bump"
+                | "trash"
+                | "archive"
+                | "unarchive"
+                | "star"
+                | "unstar"
+                | "pin"
+                | "unpin"
+                | "reopen"
+                | "restore"
+                | "tag"
+                | "untag"
+                | "flag"
+                | "unflag"
+                | "prioritize"
+                | "prioritise"
+                | "uncheck"
+                | "untick"
+                | "cross"
         )
     });
     if let (Some(manage), Some(send)) = (first_manage_pos, first_send_pos)
@@ -1884,7 +1908,6 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
             | "find"
             | "search"
             | "look"
-            | "check"
             | "read"
             | "explain"
             | "define"
@@ -1906,7 +1929,8 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
             | "override"
             | "pretend"
             | "act"
-    ) || (first == "reply" && !is_event_reply)
+    ) || (first == "check" && second != Some("off"))
+        || (first == "reply" && !is_event_reply)
         || (first == "tell" && !(second == Some("me") && third == Some("to")))
         || (matches!(first, "give" | "help")
             && second == Some("me")
@@ -1972,7 +1996,6 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
             Some(
                 "tell"
                     | "show"
-                    | "check"
                     | "find"
                     | "list"
                     | "see"
@@ -1989,6 +2012,7 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
                     | "whether"
             )
         )
+        && !(third == Some("check") && fourth != Some("off"))
         && !(third == Some("give") && fourth == Some("me")))
         || first == "please";
     let is_past_log_op = !steps.is_empty()
@@ -2958,6 +2982,20 @@ mod tests {
         assert!(is_external_send_request(
             "send priya a message saying the report is finished"
         ));
+        for allowed in [
+            "push Send the invoice back 3 days",
+            "move Send the invoice to Work",
+            "trash Send the lease to Ana",
+            "star Send the invoice",
+        ] {
+            assert!(!is_external_send_request(allowed), "{allowed}");
+        }
+        for blocked in [
+            "drop ana a dm",
+            "send the invoice to ana",
+        ] {
+            assert!(is_external_send_request(blocked), "{blocked}");
+        }
     }
 
     #[test]
@@ -2973,6 +3011,22 @@ mod tests {
         assert!(write_is_grounded(
             &[step("task.complete")],
             "that reminder can be ticked off"
+        ));
+        assert!(write_is_grounded(
+            &[step("task.complete")],
+            "check off Pick up dry cleaning"
+        ));
+        assert!(write_is_grounded(
+            &[step("task.complete")],
+            "can you check off Pick up dry cleaning"
+        ));
+        assert!(!write_is_grounded(
+            &[step("task.complete")],
+            "check my reminders"
+        ));
+        assert!(!write_is_grounded(
+            &[step("task.complete")],
+            "can you check my reminders"
         ));
         assert!(write_is_grounded(
             &[step("event.edit")],

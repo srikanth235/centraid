@@ -901,6 +901,87 @@ fn widen_words(
     }
 }
 
+fn widen_empty_about_person(
+    conn: &Connection,
+    pred: &Predicate,
+    tz: &str,
+    now_ms: i64,
+) -> Result<Option<Found>, String> {
+    if !matches!(pred.kind.as_str(), "task" | "note") {
+        return Ok(None);
+    }
+    let Some(at) = pred.fields.iter().position(|f| f.name == "about_person") else {
+        return Ok(None);
+    };
+    if pred
+        .fields
+        .iter()
+        .any(|f| matches!(f.name.as_str(), "query" | "text"))
+    {
+        return Ok(None);
+    }
+    let val = pred.fields[at].value.trim();
+    if val.is_empty() || matches!(val, "null" | "!null") {
+        return Ok(None);
+    }
+    if pred.fields.iter().any(|f| is_date_filter(&f.name)) {
+        let mut undated = pred.clone();
+        undated.fields.retain(|f| !is_date_filter(&f.name));
+        if find(conn, undated, tz, now_ms)?.total > 0 {
+            return Ok(None);
+        }
+    }
+    let mut terms: Vec<String> = Vec::new();
+    let mut push_term = |raw: &str| {
+        let trimmed = raw.trim();
+        if trimmed.chars().count() < 2 {
+            return;
+        }
+        if !terms.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
+            terms.push(trimmed.to_owned());
+        }
+    };
+    if centraid_vault::id::parse_uuid_bytes(val).is_some() {
+        let Some(p) = one(
+            conn,
+            &centraid_domain::apps::people::BY_ID,
+            &Args::new().text("id", val).int("now", now_ms),
+        )?
+        else {
+            return Ok(None);
+        };
+        let title = p.title.trim();
+        push_term(title);
+        if let Some(given) = p.given.as_deref() {
+            push_term(given);
+        }
+        if let Some(first) = title.split_whitespace().next() {
+            push_term(first);
+        }
+        if let Some(nick) = p.nickname.as_deref() {
+            push_term(nick);
+        }
+    } else {
+        push_term(val);
+        if let Some(first) = val.split_whitespace().next() {
+            push_term(first);
+        }
+    }
+    for term in terms {
+        let mut wider = pred.clone();
+        wider.fields[at] = Filter {
+            name: "query".to_owned(),
+            value: term,
+            zone: tz.to_owned(),
+        };
+        let found = find(conn, wider, tz, now_ms)?;
+        if found.total > 0 {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
 fn starts_of(facts: &str) -> &str {
     facts.split([' ', '–']).next().unwrap_or_default()
 }
@@ -1808,6 +1889,8 @@ fn query_rows(
             total: wider.total,
             note: wider.note,
         })
+    } else if let Some(wider) = widen_empty_about_person(conn, &pred, tz, now_ms)? {
+        Some(wider)
     } else if q.aggregate.is_none() && q.kind != "page" {
         widen_words(conn, &pred, tz, now_ms)?
     } else {

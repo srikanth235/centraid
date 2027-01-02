@@ -10,7 +10,7 @@ use crate::ast::{
 };
 use crate::escape;
 use crate::exec::{
-    ActCall, Handle, ReadPlan, SlotValue, build_proposal_fields, editor_route_for_op,
+    ActCall, Handle, ReadPlan, SlotValue, build_proposal_fields_with_titles, editor_route_for_op,
     reference_accepts,
 };
 use crate::gbnf::compile_gbnf_with_prev;
@@ -289,6 +289,10 @@ pub trait VaultDoor: Send + Sync {
     }
 
     fn screen_focus(&self, _state: &SessionState) -> Option<ScreenFocus> {
+        None
+    }
+
+    fn lookup_entity(&self, _id: &str) -> Option<EntityHandle> {
         None
     }
 
@@ -1943,7 +1947,17 @@ impl TurnEngine {
             self.preview_write(proposal.calls, door, state, tz, on_event)
         } else {
             proposal.ready = false;
-            proposal.fields = build_proposal_fields(&proposal.calls, &[], state, &self.catalog);
+            proposal.fields = build_proposal_fields_with_titles(
+                &proposal.calls,
+                &[],
+                state,
+                &self.catalog,
+                |id| {
+                    door.lookup_entity(id)
+                        .map(|e| e.title)
+                        .filter(|t| !t.is_empty())
+                },
+            );
             let next_question = proposal
                 .missing_slots
                 .first()
@@ -2039,8 +2053,17 @@ impl TurnEngine {
                     proposal.op.clone_from(&first.op);
                 }
                 if proposal.fields.is_empty() {
-                    proposal.fields =
-                        build_proposal_fields(&proposal.calls, &[], state, &self.catalog);
+                    proposal.fields = build_proposal_fields_with_titles(
+                        &proposal.calls,
+                        &[],
+                        state,
+                        &self.catalog,
+                        |id| {
+                            door.lookup_entity(id)
+                                .map(|e| e.title)
+                                .filter(|t| !t.is_empty())
+                        },
+                    );
                 }
                 if proposal.editor_route.is_none() {
                     proposal.editor_route = editor_route_for_op(&proposal.op, &self.catalog);
@@ -3711,7 +3734,14 @@ impl TurnEngine {
         if !missing_slots.is_empty() || !ambiguous_groups.is_empty() {
             ground_due(&mut calls);
             *guard_status = Some("choice_clarify".to_owned());
-            return Ok(self.offer_choice(calls, &ambiguous_groups, missing_slots, state, on_event));
+            return Ok(self.offer_choice(
+                calls,
+                &ambiguous_groups,
+                missing_slots,
+                door,
+                state,
+                on_event,
+            ));
         }
 
         if ungrounded_temporal(
@@ -4008,10 +4038,21 @@ impl TurnEngine {
         calls: Vec<ActCall>,
         ambiguous: &[AmbiguousGroup],
         missing_slots: Vec<String>,
+        door: &dyn VaultDoor,
         state: &mut SessionState,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
-        let fields = build_proposal_fields(&calls, ambiguous, state, &self.catalog);
+        let fields = build_proposal_fields_with_titles(
+            &calls,
+            ambiguous,
+            state,
+            &self.catalog,
+            |id| {
+                door.lookup_entity(id)
+                    .map(|e| e.title)
+                    .filter(|t| !t.is_empty())
+            },
+        );
         let mut choices = Vec::new();
         for f in &fields {
             for opt in &f.options {
@@ -5944,7 +5985,71 @@ fn lower_do_step(
         return Err("I can't set repeat exceptions like \"except ...\" yet — specify the exact days (for example, Monday to Saturday) or adjust the repeat in the app.".to_owned());
     }
 
-    for (k, v) in &step.args {
+    let arg_order: Vec<usize> = if step.op == "entity.move" {
+        (0..step.args.len())
+            .filter(|&i| step.args[i].0 == "id")
+            .chain(
+                (0..step.args.len())
+                    .filter(|&i| step.args[i].0 != "id" && step.args[i].0 != "parent_id"),
+            )
+            .chain((0..step.args.len()).filter(|&i| step.args[i].0 == "parent_id"))
+            .collect()
+    } else {
+        (0..step.args.len()).collect()
+    };
+    let parent_ref_op = |slots: &BTreeMap<String, SlotValue>| -> Option<String> {
+        let child_kind = match step.op.as_str() {
+            "entity.move" => step
+                .args
+                .iter()
+                .find(|(key, _)| key == "id")
+                .and_then(|(_, val)| match val {
+                    DoValue::Ref(RefTarget::Match(n)) => usize::from(*n)
+                        .checked_sub(1)
+                        .and_then(|i| ground_matches.get(i))
+                        .map(|m| m.kind.clone()),
+                    DoValue::Ref(RefTarget::Result(n)) => usize::from(*n)
+                        .checked_sub(1)
+                        .and_then(|i| state.last_results.get(i))
+                        .map(|e| e.kind.clone()),
+                    DoValue::Ref(RefTarget::It) => {
+                        state.focus_entity.as_ref().map(|e| e.kind.clone())
+                    }
+                    _ => None,
+                })
+                .or_else(|| match slots.get("id") {
+                    Some(SlotValue::Handle(Handle::Entity(eid))) => state
+                        .salience_ring
+                        .iter()
+                        .find(|e| e.entity_id == *eid)
+                        .map(|e| e.kind.clone())
+                        .or_else(|| {
+                            ground_matches
+                                .iter()
+                                .find(|m| m.entity_id == *eid)
+                                .map(|m| m.kind.clone())
+                        })
+                        .or_else(|| door.lookup_entity(eid).map(|e| e.kind)),
+                    _ => None,
+                }),
+            "container.add" => step
+                .args
+                .iter()
+                .find_map(|(key, val)| match (key.as_str(), val) {
+                    ("kind", DoValue::Str(k) | DoValue::Ident(k)) if !k.is_empty() => {
+                        Some(k.clone())
+                    }
+                    _ => None,
+                }),
+            _ => None,
+        };
+        child_kind
+            .filter(|k| !k.is_empty())
+            .map(|k| format!("{k}.move"))
+    };
+
+    for idx in arg_order {
+        let (k, v) = &step.args[idx];
         if matches!(k.as_str(), "due" | "starts")
             && let DoValue::Interval(raw) = v
         {
@@ -5968,9 +6073,15 @@ fn lower_do_step(
             }
             DoValue::Ref(target) => {
                 let held = ambiguous.len();
+                let narrowed_op = if k == "parent_id" {
+                    parent_ref_op(&slots)
+                } else {
+                    None
+                };
+                let ref_op = narrowed_op.as_deref().unwrap_or(&step.op);
                 let bound = resolve_ref_slot(
                     step_idx,
-                    &step.op,
+                    ref_op,
                     k,
                     target,
                     user_text,
@@ -11200,8 +11311,12 @@ mod tests {
             Some(&SlotValue::Text("250.50".to_owned()))
         );
         assert!(!calls[0].slots.contains_key("amount"));
-        let fields =
-            build_proposal_fields(&calls, &[], &state, crate::manifest::compiled_manifest());
+        let fields = crate::exec::build_proposal_fields(
+            &calls,
+            &[],
+            &state,
+            crate::manifest::compiled_manifest(),
+        );
         assert!(
             fields
                 .iter()
@@ -11473,5 +11588,335 @@ mod tests {
             "Set rollover"
         );
         assert_eq!(special_action_words("album.set_cover"), Some("Set cover"));
+    }
+
+    #[test]
+    fn task_about_match_uses_id_for_task_and_parent_id_for_task_list() {
+        use super::*;
+        struct EmptyDoor;
+        impl VaultDoor for EmptyDoor {
+            fn dry_run_savepoint(
+                &self,
+                _calls: &[ActCall],
+                _tz: &str,
+            ) -> Result<SavepointPreview, crate::check::CheckError> {
+                unreachable!()
+            }
+            fn commit_pending(&self, _p: &Proposal, _tz: &str) -> Result<CommitOutcome, String> {
+                unreachable!()
+            }
+            fn execute_query(&self, _q: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+                unreachable!()
+            }
+            fn ground_matches(
+                &self,
+                _user_text: &str,
+                _state: &SessionState,
+                _tz: &str,
+            ) -> Vec<crate::ground::VaultMatch> {
+                Vec::new()
+            }
+            fn resolve_mention(
+                &self,
+                _surface: &str,
+                _allowed_kinds: &[&str],
+                _state: &SessionState,
+            ) -> Vec<CeixHit> {
+                Vec::new()
+            }
+            fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+        }
+
+        let now: Zoned = "2026-12-21T08:00:00Z[UTC]".parse().unwrap();
+        let door = EmptyDoor;
+        let state = SessionState::default();
+        let table = AssistSchema::compiled().table("task").unwrap();
+        let Statement::Select(SelectStmt::Table(sel)) =
+            parse_statement("SELECT due FROM task WHERE about(@m1)").unwrap()
+        else {
+            panic!("expected table select");
+        };
+        let task_match = [crate::ground::VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "task".to_owned(),
+            entity_id: "t-1".to_owned(),
+            title: "Renew car insurance".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["renew".to_owned()],
+        }];
+        let CompiledSelect::Single(task_q, _) = compile_table_select(
+            &sel,
+            table,
+            "when is renew car insurance due",
+            &task_match,
+            &now,
+            &door,
+            &state,
+        ) else {
+            panic!("expected single compiled select");
+        };
+        assert_eq!(task_q.filters.get("id"), Some(&SlotValue::Text("t-1".to_owned())));
+        assert!(!task_q.filters.contains_key("parent_id"));
+
+        let list_match = [crate::ground::VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "task_list".to_owned(),
+            entity_id: "l-1".to_owned(),
+            title: "Errands".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["errands".to_owned()],
+        }];
+        let CompiledSelect::Single(list_q, _) = compile_table_select(
+            &sel,
+            table,
+            "show errands",
+            &list_match,
+            &now,
+            &door,
+            &state,
+        ) else {
+            panic!("expected single compiled select");
+        };
+        assert_eq!(
+            list_q.filters.get("parent_id"),
+            Some(&SlotValue::Text("l-1".to_owned()))
+        );
+        assert!(!list_q.filters.contains_key("id"));
+    }
+
+    #[test]
+    fn entity_move_narrows_parent_id_by_child_kind_regardless_of_arg_order() {
+        use super::*;
+        struct MoveDoor;
+        impl VaultDoor for MoveDoor {
+            fn dry_run_savepoint(
+                &self,
+                _calls: &[ActCall],
+                _tz: &str,
+            ) -> Result<SavepointPreview, crate::check::CheckError> {
+                unreachable!()
+            }
+            fn commit_pending(&self, _p: &Proposal, _tz: &str) -> Result<CommitOutcome, String> {
+                unreachable!()
+            }
+            fn execute_query(&self, _q: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+                unreachable!()
+            }
+            fn ground_matches(
+                &self,
+                _user_text: &str,
+                _state: &SessionState,
+                _tz: &str,
+            ) -> Vec<crate::ground::VaultMatch> {
+                Vec::new()
+            }
+            fn lookup_entity(&self, id: &str) -> Option<EntityHandle> {
+                (id == "t-eli").then(|| EntityHandle {
+                    handle: String::new(),
+                    kind: "task".to_owned(),
+                    entity_id: "t-eli".to_owned(),
+                    title: "Ask Eli about the parcel".to_owned(),
+                    exact: true,
+                    last_committed: false,
+                    deleted: false,
+                })
+            }
+            fn resolve_mention(
+                &self,
+                surface: &str,
+                allowed_kinds: &[&str],
+                _state: &SessionState,
+            ) -> Vec<CeixHit> {
+                let all = [
+                    ("task", "t-eli", "Ask Eli about the parcel"),
+                    ("notebook", "nb-work", "Work"),
+                    ("folder", "f-work", "Work"),
+                    ("task_list", "tl-work", "Work"),
+                ];
+                all.into_iter()
+                    .filter(|(k, _, title)| {
+                        allowed_kinds.contains(k)
+                            && title.to_ascii_lowercase().contains(&surface.to_ascii_lowercase())
+                    })
+                    .map(|(k, id, title)| CeixHit {
+                        kind: k.to_owned(),
+                        entity_id: id.to_owned(),
+                        title: title.to_owned(),
+                        exact: title.eq_ignore_ascii_case(surface),
+                        line: None,
+                    })
+                    .collect()
+            }
+            fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+        }
+
+        let now: Zoned = "2026-12-21T08:00:00Z[UTC]".parse().unwrap();
+        let door = MoveDoor;
+        let state = SessionState::default();
+        let task_m = [crate::ground::VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "task".to_owned(),
+            entity_id: "t-eli".to_owned(),
+            title: "Ask Eli about the parcel".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["eli".to_owned()],
+        }];
+
+        for (args, matches) in [
+            (
+                vec![
+                    ("id".to_owned(), DoValue::Ref(RefTarget::Match(1))),
+                    (
+                        "parent_id".to_owned(),
+                        DoValue::Ref(RefTarget::Name("Work".to_owned())),
+                    ),
+                ],
+                &task_m[..],
+            ),
+            (
+                vec![
+                    (
+                        "parent_id".to_owned(),
+                        DoValue::Ref(RefTarget::Name("Work".to_owned())),
+                    ),
+                    ("id".to_owned(), DoValue::Ref(RefTarget::Match(1))),
+                ],
+                &task_m[..],
+            ),
+            (
+                vec![
+                    (
+                        "parent_id".to_owned(),
+                        DoValue::Ref(RefTarget::Name("Work".to_owned())),
+                    ),
+                    (
+                        "id".to_owned(),
+                        DoValue::Ref(RefTarget::Name("Ask Eli about the parcel".to_owned())),
+                    ),
+                ],
+                &[][..],
+            ),
+        ] {
+            let mut amb = Vec::new();
+            let mut missing = Vec::new();
+            let calls = lower_do_step(
+                &DoStep {
+                    op: "entity.move".to_owned(),
+                    args,
+                },
+                0,
+                "move Ask Eli about the parcel to Work",
+                &[],
+                None,
+                matches,
+                &now,
+                &door,
+                &state,
+                &mut amb,
+                &mut missing,
+            )
+            .unwrap();
+            assert!(amb.is_empty(), "{amb:?}");
+            assert!(missing.is_empty(), "{missing:?}");
+            assert_eq!(
+                calls[0].slots.get("parent_id"),
+                Some(&SlotValue::Handle(Handle::Entity("tl-work".to_owned())))
+            );
+        }
+    }
+
+    #[test]
+    fn preview_write_populates_turn1_entity_titles_from_door() {
+        use super::*;
+        struct TitleDoor;
+        impl VaultDoor for TitleDoor {
+            fn dry_run_savepoint(
+                &self,
+                calls: &[ActCall],
+                _tz: &str,
+            ) -> Result<SavepointPreview, crate::check::CheckError> {
+                Ok(SavepointPreview {
+                    proposal: Proposal {
+                        id: "p1".to_owned(),
+                        op: calls[0].op.clone(),
+                        calls: calls.to_vec(),
+                        ready: true,
+                        destructive: false,
+                        fields: Vec::new(),
+                        missing_slots: Vec::new(),
+                        editor_route: None,
+                        summary_lines: vec!["Add Buy batteries".to_owned()],
+                        pre_images: BTreeMap::new(),
+                    },
+                    summary_lines: vec!["Add Buy batteries".to_owned()],
+                })
+            }
+            fn commit_pending(&self, _p: &Proposal, _tz: &str) -> Result<CommitOutcome, String> {
+                unreachable!()
+            }
+            fn execute_query(&self, _q: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+                unreachable!()
+            }
+            fn ground_matches(
+                &self,
+                _user_text: &str,
+                _state: &SessionState,
+                _tz: &str,
+            ) -> Vec<crate::ground::VaultMatch> {
+                Vec::new()
+            }
+            fn lookup_entity(&self, id: &str) -> Option<EntityHandle> {
+                (id == "list-errands").then(|| EntityHandle {
+                    handle: String::new(),
+                    kind: "task_list".to_owned(),
+                    entity_id: "list-errands".to_owned(),
+                    title: "Errands".to_owned(),
+                    exact: true,
+                    last_committed: false,
+                    deleted: false,
+                })
+            }
+            fn resolve_mention(
+                &self,
+                _surface: &str,
+                _allowed_kinds: &[&str],
+                _state: &SessionState,
+            ) -> Vec<CeixHit> {
+                Vec::new()
+            }
+            fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+        }
+
+        let engine = TurnEngine::compiled();
+        let mut state = SessionState::default();
+        let outcome = engine.preview_write(
+            vec![ActCall {
+                op: "task.add".to_owned(),
+                slots: BTreeMap::from([
+                    ("title".to_owned(), SlotValue::Text("Buy batteries".to_owned())),
+                    (
+                        "parent_id".to_owned(),
+                        SlotValue::Handle(Handle::Entity("list-errands".to_owned())),
+                    ),
+                ]),
+            }],
+            &TitleDoor,
+            &mut state,
+            "UTC",
+            &mut |_| {},
+        );
+        let TurnOutcome::Answered {
+            pending: Some(proposal),
+            ..
+        } = outcome
+        else {
+            panic!("expected pending proposal");
+        };
+        let parent_field = proposal
+            .fields
+            .iter()
+            .find(|f| f.name == "parent_id")
+            .expect("parent_id field");
+        assert_eq!(parent_field.display_value, "Errands");
     }
 }

@@ -265,7 +265,7 @@ impl TableDef {
     pub fn about_link(&self, target: &str) -> Option<&str> {
         self.columns
             .iter()
-            .filter(|c| c.name != "parent_id" || target != self.name || self.name == "task")
+            .filter(|c| c.name != "parent_id" || target != self.name)
             .filter(|c| matches!(c.ty, ColType::LinkRef(targets) if targets.contains(&target)))
             .min_by_key(|c| c.name == "parent_id")
             .map(|c| c.name.as_str())
@@ -433,5 +433,17 @@ pub fn vault_search_table() -> TableDef {
             ColumnDef::search("date", ColType::Date),
             ColumnDef::search("starred", ColType::Bool),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_about_link_targets_lists_not_subtasks() {
+        let task = table_from_kind(crate::views::query::kind("task").unwrap());
+        assert_eq!(task.about_link("task"), None);
+        assert_eq!(task.about_link("task_list"), Some("parent_id"));
     }
 }

@@ -587,6 +587,17 @@ fn push_eval_expr_rules(suffix: &str, regs: &[&str], rules: &mut Vec<String>) {
 
 fn field_numbers(lexed: &LexedTurn, name: &str) -> String {
     if name == "priority" {
+        let allowed: BTreeSet<&str> = lexed
+            .converted_numbers("priority")
+            .chain(lexed.numbers.iter().map(String::as_str))
+            .filter(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_digit())
+            .collect();
+        if !allowed.is_empty() {
+            return format!(
+                "({})",
+                allowed.into_iter().map(gbnf_str).collect::<Vec<_>>().join(" | ")
+            );
+        }
         return "[0-9]".to_owned();
     }
     let values: Vec<_> = lexed.converted_numbers(name).map(gbnf_str).collect();
@@ -1180,5 +1191,15 @@ mod tests {
         assert!(lines_for("task.edit").contains("interval-lit"));
         assert!(lines_for("event.edit").contains("interval-lit"));
         assert!(lines_for("budget.set").contains("-need-"));
+    }
+
+    #[test]
+    fn priority_field_numbers_restrict_to_grounded_digits() {
+        let low = LexedTurn::extract("low priority tasks", &[], None);
+        assert_eq!(field_numbers(&low, "priority"), "(\"7\")");
+        let clear = LexedTurn::extract("clear priority on dentist", &[], None);
+        assert_eq!(field_numbers(&clear, "priority"), "(\"0\")");
+        let open = LexedTurn::extract("show my open reminders", &[], None);
+        assert_eq!(field_numbers(&open, "priority"), "[0-9]");
     }
 }

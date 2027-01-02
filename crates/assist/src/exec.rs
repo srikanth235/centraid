@@ -90,6 +90,17 @@ pub fn build_proposal_fields(
     state: &SessionState,
     catalog: &CatalogManifest,
 ) -> Vec<ProposalField> {
+    build_proposal_fields_with_titles(calls, ambiguous, state, catalog, |_| None)
+}
+
+#[must_use]
+pub fn build_proposal_fields_with_titles(
+    calls: &[ActCall],
+    ambiguous: &[AmbiguousGroup],
+    state: &SessionState,
+    catalog: &CatalogManifest,
+    mut lookup_title: impl FnMut(&str) -> Option<String>,
+) -> Vec<ProposalField> {
     let mut fields = Vec::new();
     for (step_idx, call) in calls.iter().enumerate() {
         let kind = call.op.split('.').next().unwrap_or(&call.op);
@@ -178,7 +189,7 @@ pub fn build_proposal_fields(
                             (slot_prompt(kind, &fc.name).to_owned(), Vec::new())
                         };
                         (
-                            display_slot_value(bound.unwrap(), state),
+                            display_slot_value_with_titles(bound.unwrap(), state, &mut lookup_title),
                             true,
                             true,
                             q,
@@ -186,7 +197,7 @@ pub fn build_proposal_fields(
                         )
                     }
                     Some(val) => (
-                        display_slot_value(val, state),
+                        display_slot_value_with_titles(val, state, &mut lookup_title),
                         false,
                         false,
                         String::new(),
@@ -214,7 +225,7 @@ pub fn build_proposal_fields(
                 step_idx,
                 name: key.clone(),
                 label: human_field_label(kind, key),
-                display_value: display_slot_value(val, state),
+                display_value: display_slot_value_with_titles(val, state, &mut lookup_title),
                 missing: false,
                 ambiguous: false,
                 question: String::new(),
@@ -264,26 +275,35 @@ fn format_display_iso(raw: &str) -> Option<String> {
 
 #[must_use]
 pub fn display_slot_value(val: &SlotValue, state: &SessionState) -> String {
+    display_slot_value_with_titles(val, state, &mut |_| None)
+}
+
+fn display_slot_value_with_titles(
+    val: &SlotValue,
+    state: &SessionState,
+    lookup_title: &mut impl FnMut(&str) -> Option<String>,
+) -> String {
+    let entity_title = |id: &str, lookup_title: &mut dyn FnMut(&str) -> Option<String>| {
+        state
+            .salience_ring
+            .iter()
+            .find(|e| e.entity_id == *id || e.handle == *id)
+            .map(|e| e.title.clone())
+            .or_else(|| lookup_title(id))
+            .unwrap_or_else(|| id.to_owned())
+    };
     match val {
         SlotValue::Text(s) | SlotValue::Enum(s) => {
             format_display_iso(s).unwrap_or_else(|| s.clone())
         }
         SlotValue::Bool(b) => if *b { "Yes" } else { "No" }.to_owned(),
-        SlotValue::Handle(Handle::Entity(id)) => state
-            .salience_ring
-            .iter()
-            .find(|e| e.entity_id == *id || e.handle == *id)
-            .map_or_else(|| id.clone(), |e| e.title.clone()),
+        SlotValue::Handle(Handle::Entity(id)) => entity_title(id, lookup_title),
         SlotValue::Handle(Handle::Date(s)) => format_display_iso(s).unwrap_or_else(|| s.clone()),
         SlotValue::Handle(h) => h.as_str(),
         SlotValue::HandleList(list) => list
             .iter()
             .map(|h| match h {
-                Handle::Entity(id) => state
-                    .salience_ring
-                    .iter()
-                    .find(|e| e.entity_id == *id || e.handle == *id)
-                    .map_or_else(|| id.clone(), |e| e.title.clone()),
+                Handle::Entity(id) => entity_title(id, lookup_title),
                 Handle::Date(s) => format_display_iso(s).unwrap_or_else(|| s.clone()),
                 other => other.as_str(),
             })

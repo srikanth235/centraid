@@ -67,6 +67,19 @@ impl LexedTurn {
                     .insert(level.value().to_string());
             }
         }
+        if (priority
+            && words
+                .iter()
+                .any(|w| matches!(w.as_str(), "no" | "without" | "clear" | "remove" | "zero")))
+            || words
+                .iter()
+                .any(|w| matches!(w.as_str(), "unprioritized" | "unprioritised"))
+        {
+            unit_numbers
+                .entry("priority")
+                .or_default()
+                .insert(centraid_domain::apps::reminders::Priority::None.value().to_string());
+        }
 
         Self {
             numbers: nums.into_iter().collect(),
@@ -619,5 +632,22 @@ mod tests {
         let iso = LexedTurn::extract("on 2026-12-26 log 400", &[], None);
         assert!(iso.phones.is_empty(), "{iso:?}");
         assert!(iso.numbers.contains(&"400".to_owned()), "{iso:?}");
+    }
+
+    #[test]
+    fn grounds_zero_priority_for_cleared_or_unprioritized_phrases() {
+        for phrase in [
+            "no priority tasks",
+            "clear priority on call dentist",
+            "without priority",
+            "unprioritized reminders",
+            "unprioritised tasks",
+        ] {
+            let lexed = LexedTurn::extract(phrase, &[], None);
+            assert!(lexed.allows_number("priority", "0"), "{phrase}: {lexed:?}");
+        }
+        let low = LexedTurn::extract("low priority tasks", &[], None);
+        assert!(low.allows_number("priority", "7"), "{low:?}");
+        assert!(!low.allows_number("priority", "0"), "{low:?}");
     }
 }

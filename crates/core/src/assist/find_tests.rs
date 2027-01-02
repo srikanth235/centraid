@@ -908,3 +908,55 @@ fn opening_and_current_amounts_have_distinct_totals_and_rankings() {
         assert!(door.execute_query(&q, ZONE).is_err(), "{q:?}");
     }
 }
+
+#[test]
+fn empty_about_person_falls_back_to_task_and_note_title_mentions() {
+    let vault = Vaulted::new();
+    let dana = vault.made("person.add", json!({"title": "Dana Park", "given": "Dana"}));
+    let linked = vault.made(
+        "task.add",
+        json!({"title": "Prepare agenda", "due": "2026-10-20"}),
+    );
+    vault.made("edge.add", json!({"from": linked, "to": dana, "rel": "about"}));
+    let mention_only_person = vault.made("person.add", json!({"title": "Eli Vance", "given": "Eli"}));
+    let mention_task = vault.made(
+        "task.add",
+        json!({"title": "Ask Eli about the parcel", "due": "2026-10-30"}),
+    );
+    let mention_note = vault.made(
+        "note.add",
+        json!({"title": "Eli coffee notes", "body": "follow up"}),
+    );
+    let trashed_person = vault.made("person.add", json!({"title": "Ghost User"}));
+    vault.made(
+        "task.add",
+        json!({"title": "Ask Ghost User", "due": "2026-10-30"}),
+    );
+    vault.made("entity.trash", json!({"ids": [trashed_person]}));
+
+    let linked_hit = vault.ask(&read("task", &[("about_person", &dana)]));
+    assert_eq!(linked_hit.cards.len(), 1);
+    assert_eq!(linked_hit.cards[0].id, linked);
+
+    let date_emptied = vault.ask(&read(
+        "task",
+        &[("about_person", &dana), ("due_after", "2026-11-01")],
+    ));
+    assert!(date_emptied.cards.is_empty());
+
+    let fallback_task = vault.ask(&read("task", &[("about_person", &mention_only_person)]));
+    assert_eq!(fallback_task.cards.len(), 1);
+    assert_eq!(fallback_task.cards[0].id, mention_task);
+
+    let mut count_q = read("task", &[("about_person", &mention_only_person)]);
+    count_q.aggregate = Some("count".into());
+    let counted = vault.ask(&count_q);
+    assert!(counted.summary.unwrap_or_default().contains('1'));
+
+    let fallback_note = vault.ask(&read("note", &[("about_person", &mention_only_person)]));
+    assert_eq!(fallback_note.cards.len(), 1);
+    assert_eq!(fallback_note.cards[0].id, mention_note);
+
+    let trashed_hit = vault.ask(&read("task", &[("about_person", &trashed_person)]));
+    assert!(trashed_hit.cards.is_empty());
+}

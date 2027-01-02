@@ -397,8 +397,8 @@ impl Model for ReplayModel {
 }
 
 pub struct SeededDemoVault {
-    _dir: TempDir,
     core: centraid_core::Handle,
+    _dir: TempDir,
 }
 
 impl SeededDemoVault {
@@ -471,7 +471,9 @@ impl SeededDemoVault {
             .opening_existing()
             .with_clock(clock, ids);
         let core = Core::open(config).map_err(|e| format!("open seeded core: {e}"))?;
-        Ok(Self { _dir: dir, core })
+        core.open_own_bytes(dir.path().join("vault.bytes"))
+            .map_err(|e| format!("open seeded bytes: {e}"))?;
+        Ok(Self { core, _dir: dir })
     }
 
     #[must_use]
@@ -2061,5 +2063,29 @@ mod tests {
         assert!(cal.best.tau_clarify_bps <= 3000);
         assert!(cal.best.tau_write_bps >= 6000);
         assert!(!cal.pareto.is_empty());
+    }
+
+    #[test]
+    fn seeded_demo_vault_previews_inline_document_add() {
+        use centraid_assist::turn::VaultDoor as _;
+        let vault = SeededDemoVault::open(DEFAULT_ANCHOR_DATE).unwrap();
+        let door = vault.assist_door();
+        let preview = door
+            .dry_run_savepoint(
+                &[ActCall {
+                    op: "document.add".to_owned(),
+                    slots: BTreeMap::from([
+                        ("title".to_owned(), SlotValue::Text("doc".to_owned())),
+                        ("body_text".to_owned(), SlotValue::Text("Hello".to_owned())),
+                    ]),
+                }],
+                DEFAULT_ANCHOR_TZ,
+            )
+            .unwrap();
+        assert_eq!(preview.proposal.op, "document.add");
+        assert_eq!(
+            preview.proposal.calls[0].slots.get("title"),
+            Some(&SlotValue::Text("Doc".to_owned()))
+        );
     }
 }
