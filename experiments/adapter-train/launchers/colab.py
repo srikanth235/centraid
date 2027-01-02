@@ -46,7 +46,8 @@ def build_plan(config_path: Path, out_dir: Path) -> dict[str, object]:
 
     install_steps = [
         "python3 -m pip install --quiet -r experiments/adapter-train/requirements.txt",
-        "python3 -m pip install --quiet flash-linear-attention causal-conv1d",
+        "python3 -m pip install --quiet --prefer-binary --only-binary=causal-conv1d flash-linear-attention einops || true",
+        "python3 -m pip install --quiet --only-binary=causal-conv1d causal-conv1d || true",
         """python3 -c 'import sys, torch; torch.cuda.is_available() or sys.exit("Colab requires CUDA-enabled PyTorch and a GPU")'""",
     ]
 

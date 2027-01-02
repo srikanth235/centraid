@@ -209,6 +209,7 @@ class ColabLauncherTests(unittest.TestCase):
             self.assertTrue(plan["lora"]["vision_frozen"])
             self.assertIn("flash-linear-attention", plan["script"])
             self.assertIn("causal-conv1d", plan["script"])
+            self.assertIn("--only-binary=causal-conv1d", plan["script"])
             self.assertIn("adapter_train.export", plan["script"])
             self.assertNotIn("requirements-ci.txt", plan["script"])
             self.assertIn("torch.cuda.is_available()", plan["script"])

@@ -527,6 +527,53 @@ class RunTest(Base):
         self.assertEqual(len(pcache_lines), 1)
         self.assertIn("active", pcache_lines[0])
 
+    def test_epoch_batcher_and_compute_metrics_false(self):
+        n, bs, seed = 11, 4, 17
+        batcher = trainer._EpochBatcher(n, bs, seed)
+        for step in range(12):
+            self.assertEqual(batcher.for_step(step), trainer.batch_for_step(n, bs, seed, step))
+        resumed = trainer._EpochBatcher(n, bs, seed)
+        for step in (7, 8, 9, 2, 10):
+            self.assertEqual(resumed.for_step(step), trainer.batch_for_step(n, bs, seed, step))
+
+        recs = [
+            {"input_ids": [5, 6, 7, 8, 9, 10, 11, 12], "labels": [-100] * 5 + [10, 11, 12], "weights": [0.0] * 5 + [2.0, 1.0, 0.5], "head": "SELECT"},
+            {"input_ids": [5, 6, 7, 8, 9, 13, 14, 15, 16], "labels": [-100] * 6 + [14, 15, 16], "weights": [0.0] * 6 + [1.0, 1.0, 2.0], "head": "CLARIFY"},
+        ]
+        m1, _ = trainer.wrap(tiny_model(seed=3, dtype=torch.float64), self.job())
+        m1.zero_grad(set_to_none=True)
+        l1, n1, h1 = trainer.batch_text_loss(m1, recs, "cpu", compute_metrics=True)
+        l1.backward()
+        g1 = {k: p.grad.clone() for k, p in m1.named_parameters() if p.grad is not None}
+
+        m2, _ = trainer.wrap(tiny_model(seed=3, dtype=torch.float64), self.job())
+        m2.zero_grad(set_to_none=True)
+        l2, n2, h2 = trainer.batch_text_loss(m2, recs, "cpu", compute_metrics=False)
+        self.assertGreater(n1, 0)
+        self.assertEqual((n2, h2), (0, 0))
+        self.assertTrue(torch.equal(l1.detach(), l2.detach()))
+        l2.backward()
+        for k, p in m2.named_parameters():
+            if p.grad is not None:
+                self.assertTrue(torch.equal(p.grad, g1[k]), k)
+
+        m3, _ = trainer.wrap(tiny_model(seed=4, dtype=torch.float64), self.job())
+        m3.zero_grad(set_to_none=True)
+        rl1, rn1, _ = trainer.record_loss(m3, recs[0], "cpu", compute_metrics=True)
+        rl1.backward()
+        rg1 = {k: p.grad.clone() for k, p in m3.named_parameters() if p.grad is not None}
+
+        m4, _ = trainer.wrap(tiny_model(seed=4, dtype=torch.float64), self.job())
+        m4.zero_grad(set_to_none=True)
+        rl2, rn2, rh2 = trainer.record_loss(m4, recs[0], "cpu", compute_metrics=False)
+        self.assertGreater(rn1, 0)
+        self.assertEqual((rn2, rh2), (0, 0))
+        self.assertTrue(torch.equal(rl1.detach(), rl2.detach()))
+        rl2.backward()
+        for k, p in m4.named_parameters():
+            if p.grad is not None:
+                self.assertTrue(torch.equal(p.grad, rg1[k]), k)
+
 
 if __name__ == "__main__":
     unittest.main()

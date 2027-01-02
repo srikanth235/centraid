@@ -24,6 +24,39 @@ def block_q8_0(scale, qs):
     return struct.pack("<e", scale) + struct.pack("<32b", *qs)
 
 
+def block_q4_k(d, dmin, scales, mins, codes):
+    assert len(scales) == 8 and all(0 <= s < 64 for s in scales)
+    assert len(mins) == 8 and all(0 <= m < 64 for m in mins)
+    assert len(codes) == 256 and all(0 <= c < 16 for c in codes)
+    sc_bytes = bytearray(12)
+    for j in range(4):
+        sc_bytes[j] = scales[j] & 0x3F
+        sc_bytes[j + 4] = mins[j] & 0x3F
+    for j in range(4, 8):
+        sc_bytes[j + 4] = (scales[j] & 0x0F) | ((mins[j] & 0x0F) << 4)
+        sc_bytes[j - 4] |= ((scales[j] >> 4) & 0x03) << 6
+        sc_bytes[j] |= ((mins[j] >> 4) & 0x03) << 6
+    qs = bytearray(128)
+    for chunk in range(4):
+        for l in range(32):
+            low = codes[chunk * 64 + l]
+            high = codes[chunk * 64 + 32 + l]
+            qs[chunk * 32 + l] = low | (high << 4)
+    return struct.pack("<ee", d, dmin) + bytes(sc_bytes) + bytes(qs)
+
+
+def ref_dequant_q4_k(d, dmin, scales, mins, codes):
+    d32 = float(np.float32(np.float16(d)))
+    dmin32 = float(np.float32(np.float16(dmin)))
+    out = []
+    for sub in range(8):
+        sc = float(np.float32(d32) * np.float32(scales[sub]))
+        mn = float(np.float32(dmin32) * np.float32(mins[sub]))
+        for l in range(32):
+            out.append(float(np.float32(sc) * np.float32(codes[sub * 32 + l]) - np.float32(mn)))
+    return out
+
+
 class Blocks(unittest.TestCase):
     def test_a_q4_0_block_is_32_values_low_nibbles_first_then_high(self):
         codes = list(range(16)) + list(range(15, -1, -1))
@@ -58,6 +91,31 @@ class Blocks(unittest.TestCase):
         self.assertEqual(q4_0.dequantize(f16.view(np.uint8), q4_0.F16, (3,), np).tolist(), [1.5, -2.25, 0.125])
         bf = (np.array([1.5, -2.25, 3.0], dtype=np.float32).view(np.uint32) >> 16).astype(np.uint16)
         self.assertEqual(q4_0.dequantize(bf.view(np.uint8), q4_0.BF16, (3,), np).tolist(), [1.5, -2.25, 3.0])
+
+    def test_q4_k_matches_reference_and_gguf(self):
+        s0 = [1, 17, 33, 63, 18, 35, 52, 61]
+        m0 = [0, 12, 29, 48, 7, 22, 41, 63]
+        c0 = [(i * 5 + 3) % 16 for i in range(256)]
+        s1 = [63, 0, 15, 32, 47, 19, 8, 55]
+        m1 = [5, 16, 31, 49, 60, 2, 13, 38]
+        c1 = [(i * 11 + 1) % 16 for i in range(256)]
+        raw = np.frombuffer(
+            block_q4_k(0.0625, 0.03125, s0, m0, c0) + block_q4_k(0.1, 0.05, s1, m1, c1),
+            dtype=np.uint8,
+        ).reshape(2, 144)
+        got = q4_0.dequantize(raw, q4_0.Q4_K, (2, 256), np)
+        want = np.array(
+            [ref_dequant_q4_k(0.0625, 0.03125, s0, m0, c0), ref_dequant_q4_k(0.1, 0.05, s1, m1, c1)],
+            dtype=np.float32,
+        )
+        self.assertEqual(got.shape, (2, 256))
+        self.assertTrue(np.array_equal(got, want))
+        try:
+            import gguf
+        except ImportError:
+            return
+        ref = gguf.quants.dequantize(raw, gguf.GGMLQuantizationType.Q4_K)
+        self.assertTrue(np.array_equal(got, ref))
 
     def test_a_type_it_cannot_read_and_a_wrong_size_are_errors_in_words(self):
         with self.assertRaisesRegex(q4_0.Unsupported, "type 6"):
@@ -131,9 +189,18 @@ class File(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         codes = [(i * 5) % 16 for i in range(64)]
         raw = np.frombuffer(block_q4_0(0.5, codes[:32]) + block_q4_0(0.25, codes[32:]), dtype=np.uint8).reshape(2, 18)
+        emb_s = [2, 15, 28, 41, 54, 11, 33, 60]
+        emb_m = [1, 14, 27, 40, 53, 8, 22, 49]
+        emb_c0 = [(i * 3) % 16 for i in range(256)]
+        emb_c1 = [(i * 7 + 2) % 16 for i in range(256)]
+        emb_raw = np.frombuffer(
+            block_q4_k(0.0625, 0.03125, emb_s, emb_m, emb_c0) + block_q4_k(0.125, 0.0625, emb_s, emb_m, emb_c1),
+            dtype=np.uint8,
+        ).reshape(2, 144)
         path = tmp / "t.gguf"
         w = gguf.GGUFWriter(str(path), "qwen35")
         w.add_tensor("blk.0.ffn_up.weight", raw.copy(), raw_shape=raw.shape, raw_dtype=gguf.GGMLQuantizationType.Q4_0)
+        w.add_tensor("token_embd.weight", emb_raw.copy(), raw_shape=emb_raw.shape, raw_dtype=gguf.GGMLQuantizationType.Q4_K)
         w.add_tensor("blk.0.ssm_a", np.array([-1.0, -2.0], dtype=np.float32))
         w.write_header_to_file()
         w.write_kv_data_to_file()
@@ -141,8 +208,14 @@ class File(unittest.TestCase):
         w.close()
         got = q4_0.read_tensors(path)
         want = [(c - 8) * 0.5 for c in codes[:32]] + [(c - 8) * 0.25 for c in codes[32:]]
+        want_emb = np.array(
+            [ref_dequant_q4_k(0.0625, 0.03125, emb_s, emb_m, emb_c0), ref_dequant_q4_k(0.125, 0.0625, emb_s, emb_m, emb_c1)],
+            dtype=np.float32,
+        )
         self.assertEqual(got["blk.0.ffn_up.weight"].shape, (2, 32))
         self.assertEqual(got["blk.0.ffn_up.weight"].reshape(-1).tolist(), want)
+        self.assertEqual(got["token_embd.weight"].shape, (2, 256))
+        self.assertTrue(np.array_equal(got["token_embd.weight"], want_emb))
         self.assertEqual(got["blk.0.ssm_a"].tolist(), [-1.0, -2.0])
         self.assertTrue(math.isfinite(float(got["blk.0.ssm_a"][0])))
 

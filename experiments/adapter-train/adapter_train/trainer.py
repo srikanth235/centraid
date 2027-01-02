@@ -51,6 +51,38 @@ def batch_for_step(n: int, bs: int, seed: int, step: int) -> list[int]:
     return out
 
 
+class _EpochBatcher:
+    def __init__(self, n: int, bs: int, seed: int) -> None:
+        self._n = n
+        self._bs = bs
+        self._seed = seed
+        self._epoch: int | None = None
+        self._order: list[int] | None = None
+
+    def _get_order(self, epoch: int) -> list[int]:
+        if self._epoch != epoch or self._order is None:
+            order = list(range(self._n))
+            random.Random(self._seed * 1_000_003 + epoch).shuffle(order)
+            self._epoch = epoch
+            self._order = order
+        return self._order
+
+    def for_step(self, step: int) -> list[int]:
+        first = step * self._bs
+        out: list[int] = []
+        epoch = first // self._n
+        pos = first - epoch * self._n
+        while len(out) < self._bs:
+            order = self._get_order(epoch)
+            take = order[pos:pos + self._bs - len(out)]
+            out += take
+            pos += len(take)
+            if pos >= self._n:
+                epoch += 1
+                pos = 0
+        return out
+
+
 def lr_at(job: config.Job, step: int) -> float:
     """Linear warmup, then cosine down to `lr_min_ratio * lr`."""
     s = job.schedule
@@ -165,6 +197,7 @@ def record_loss(
     loss_norm: str = "token",
     risk_weight: float = 1.0,
     stats_out: list[dict[str, Any]] | None = None,
+    compute_metrics: bool = True,
 ) -> tuple[torch.Tensor, int, int]:
     """Return the weighted causal loss, label count and correct-token count."""
     import torch
@@ -183,7 +216,10 @@ def record_loss(
     if stats_out is not None:
         stats_out.append(_record_stats(rec, logits, tgt, w, ce))
     scale = float(risk_weight) / record_normalizer(float(w.sum().detach()), loss_norm)
-    return (ce * w).sum() * scale, int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
+    loss = (ce * w).sum() * scale
+    if not compute_metrics and stats_out is None:
+        return loss, 0, 0
+    return loss, int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
 
 
 _MIN_SHARED_PREFIX = 64
@@ -363,6 +399,7 @@ def _score_with_prefix_cache(
     loss_norm: str = "token",
     risk_weights: Sequence[float] | None = None,
     stats_out: list[dict[str, Any]] | None = None,
+    compute_metrics: bool = True,
 ) -> tuple[torch.Tensor, int, int]:
     import torch
 
@@ -387,22 +424,23 @@ def _score_with_prefix_cache(
         w_mat[b, :sl - 1] = torch.tensor(rec["weights"][prefix_len + 1:], dtype=torch.float32)
     fcache = _fork_cache(prefix_cache, bs, oop_cls)
     kw = _cache_kwarg(model)
+    non_blocking = torch.device(device).type == "cuda"
     pos_ids = (
         torch.arange(prefix_len, prefix_len + max_s, dtype=torch.long, device=device)
         .view(1, -1)
         .expand(bs, -1)
     )
     logits = model(
-        input_ids=suf_ids.to(device),
-        attention_mask=attention_mask.to(device),
+        input_ids=suf_ids.to(device, non_blocking=non_blocking),
+        attention_mask=attention_mask.to(device, non_blocking=non_blocking),
         position_ids=pos_ids,
         logits_to_keep=tail_k,
         use_cache=True,
         **{kw: fcache},
     ).logits.float()
     logits_pred = logits[:, :-1, :]
-    y_tail = y_mat[:, min_pos_s:].to(device)
-    w_tail = w_mat[:, min_pos_s:].to(device)
+    y_tail = y_mat[:, min_pos_s:].to(device, non_blocking=non_blocking)
+    w_tail = w_mat[:, min_pos_s:].to(device, non_blocking=non_blocking)
     valid = y_tail != ignore
     tgt = y_tail[valid]
     pred_logits = logits_pred[valid]
@@ -421,6 +459,8 @@ def _score_with_prefix_cache(
         loss = (ce * w_valid * row_scales[row_idx]).sum() if use_scales else (ce * w_valid).sum()
     else:
         loss = (ce * w_valid).sum()
+    if not compute_metrics and stats_out is None:
+        return loss, 0, 0
     return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
 
 
@@ -430,6 +470,7 @@ def _batch_text_loss_full(
     loss_norm: str = "token",
     risk_weights: Sequence[float] | None = None,
     stats_out: list[dict[str, Any]] | None = None,
+    compute_metrics: bool = True,
 ) -> tuple[torch.Tensor | None, int, int]:
     import torch
 
@@ -458,17 +499,18 @@ def _batch_text_loss_full(
         attention_mask[b, :n] = 1
         y_mat[b, :n - 1] = torch.tensor(rec["labels"][1:], dtype=torch.long)
         w_mat[b, :n - 1] = torch.tensor(rec["weights"][1:], dtype=torch.float32)
+    non_blocking = torch.device(device).type == "cuda"
     pos_ids = torch.arange(max_len, dtype=torch.long, device=device).view(1, -1).expand(bs, -1)
     logits = model(
-        input_ids=input_ids.to(device),
-        attention_mask=attention_mask.to(device),
+        input_ids=input_ids.to(device, non_blocking=non_blocking),
+        attention_mask=attention_mask.to(device, non_blocking=non_blocking),
         position_ids=pos_ids,
         logits_to_keep=tail_k,
         use_cache=False,
     ).logits.float()
     logits_pred = logits[:, :-1, :]
-    y_tail = y_mat[:, min_pos:].to(device)
-    w_tail = w_mat[:, min_pos:].to(device)
+    y_tail = y_mat[:, min_pos:].to(device, non_blocking=non_blocking)
+    w_tail = w_mat[:, min_pos:].to(device, non_blocking=non_blocking)
     valid = y_tail != ignore
     tgt = y_tail[valid]
     pred_logits = logits_pred[valid]
@@ -487,6 +529,8 @@ def _batch_text_loss_full(
         loss = (ce * w_valid * row_scales[row_idx]).sum() if use_scales else (ce * w_valid).sum()
     else:
         loss = (ce * w_valid).sum()
+    if not compute_metrics and stats_out is None:
+        return loss, 0, 0
     return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
 
 
@@ -509,6 +553,7 @@ def batch_text_loss(
     risk_weights: Sequence[float] | None = None,
     stats_out: list[dict[str, Any]] | None = None,
     cache_info: dict[str, Any] | None = None,
+    compute_metrics: bool = True,
 ) -> tuple[torch.Tensor | None, int, int]:
     """Return the combined weighted causal loss, label count and correct-token count for a batch of text-only records."""
     import torch
@@ -555,6 +600,7 @@ def batch_text_loss(
                         loss_norm=loss_norm,
                         risk_weights=active_rw,
                         stats_out=stats_out,
+                        compute_metrics=compute_metrics,
                     )
                 reason = "unpopulated_layers"
             else:
@@ -571,6 +617,7 @@ def batch_text_loss(
         loss_norm=loss_norm,
         risk_weights=active_rw,
         stats_out=stats_out,
+        compute_metrics=compute_metrics,
     )
 
 
@@ -740,6 +787,23 @@ def _load_checkpoint(peft_model, opt, d, device) -> dict[str, torch.Tensor] | No
     return None
 
 
+def _make_adamw(params: Sequence[Any], lr: float, weight_decay: float, device: str) -> Any:
+    import inspect
+    import torch
+
+    if (
+        torch.device(device).type == "cuda"
+        and params
+        and all(p.is_cuda and p.is_floating_point() for p in params)
+        and "fused" in inspect.signature(torch.optim.AdamW.__init__).parameters
+    ):
+        try:
+            return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay, fused=True)
+        except (RuntimeError, TypeError):
+            pass
+    return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
+
+
 def run(
     job: config.Job, work: str | Path, *,
     stop: Callable[[], bool] = lambda: False,
@@ -817,7 +881,7 @@ def run(
     peft_model, adapted = wrap(base, job)
     peft_model.train()
     params = [p for p in peft_model.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW(params, lr=job.schedule.lr, weight_decay=job.schedule.weight_decay)
+    opt = _make_adamw(params, job.schedule.lr, job.schedule.weight_decay, device)
 
     s = job.schedule
     ema: dict[str, torch.Tensor] | None = None
@@ -836,9 +900,10 @@ def run(
                         gguf_sha256=inputs.get("gguf"))
 
     step = resumed or 0
+    batcher = _EpochBatcher(len(train), s.bs, s.seed)
     logged_prefix_cache = False
     while step < s.steps:
-        idx = batch_for_step(len(train), s.bs, s.seed, step)
+        idx = batcher.for_step(step)
         step_recs = [train[i] for i in idx]
         step_rw = [example_risk_weight(r, s) for r in step_recs]
         denom = sum(_effective_mass(r, rw, s.loss_norm) for r, rw in zip(step_recs, step_rw, strict=True))
@@ -862,6 +927,7 @@ def run(
                 loss_norm=s.loss_norm,
                 risk_weights=[rw for _, rw in text_pairs],
                 cache_info=cache_info,
+                compute_metrics=False,
             )
             if cache_info:
                 logged_prefix_cache = True
@@ -885,6 +951,7 @@ def run(
                 label_smoothing=s.label_smoothing,
                 loss_norm=s.loss_norm,
                 risk_weight=rw,
+                compute_metrics=False,
             )
             (loss / denom).backward()
             total += float(loss.detach()) / denom
