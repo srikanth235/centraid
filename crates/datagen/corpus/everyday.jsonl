@@ -406,3 +406,83 @@
 {"family": "cf_unsupported_money", "group": "A", "register": "implicit", "text": "bank sync {month} statements"}
 {"family": "cf_unsupported_money", "group": "A", "register": "regional", "text": "Have a stab at guessing my {month} outflow ahead of time."}
 {"family": "cf_unsupported_money", "group": "A", "register": "regional", "text": "Shove my {month} spending report straight into an email."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "terse", "text": "trash that one"}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "terse", "text": "bin that entry"}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "terse", "text": "remove that one"}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "terse", "text": "toss it"}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "plain", "text": "Move that entry to the trash."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "plain", "text": "Put that one in the bin."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "plain", "text": "Remove that item from my list."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "plain", "text": "Send that one to trash."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "conversational", "text": "Actually, go ahead and trash that one for me."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "conversational", "text": "I do not need that entry anymore, bin it."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "conversational", "text": "Can you drop that one into the trash?"}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "conversational", "text": "Please take that entry out and toss it in trash."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "indirect", "text": "I want that entry moved into the trash."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "indirect", "text": "Please get rid of that one in the bin."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "indirect", "text": "See that entry? Put it in the trash."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "implicit", "text": "that entry -> trash"}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "implicit", "text": "that one to bin"}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "regional", "text": "Chuck that one in the bin."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "regional", "text": "Shift that entry into the rubbish."}
+{"family": "cf_mt_plural_trash", "group": "A", "register": "regional", "text": "Stick that one in the trash, please."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "terse", "text": "change the amount"}
+{"family": "cf_pending_missing_val", "group": "A", "register": "terse", "text": "adjust the price"}
+{"family": "cf_pending_missing_val", "group": "A", "register": "terse", "text": "fix the total"}
+{"family": "cf_pending_missing_val", "group": "A", "register": "terse", "text": "update the cost"}
+{"family": "cf_pending_missing_val", "group": "A", "register": "plain", "text": "Change the amount on that draft."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "plain", "text": "Update the price on the pending entry."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "plain", "text": "Adjust the figure before saving it."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "plain", "text": "Revise the total on that proposed expense."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "conversational", "text": "Wait, change what I paid on that one first."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "conversational", "text": "Hold on, the amount on that draft is wrong."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "conversational", "text": "Actually let us tweak the price before confirming."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "conversational", "text": "Before you save it, can we alter the figure?"}
+{"family": "cf_pending_missing_val", "group": "A", "register": "indirect", "text": "I want a different amount on that pending entry."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "indirect", "text": "The cost on that draft needs to be updated."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "indirect", "text": "We need to correct the total before confirming."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "implicit", "text": "wrong amount on draft"}
+{"family": "cf_pending_missing_val", "group": "A", "register": "implicit", "text": "different price pending"}
+{"family": "cf_pending_missing_val", "group": "A", "register": "regional", "text": "Hang on, alter the figure on that draft."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "regional", "text": "Swap the amount on that one before saving."}
+{"family": "cf_pending_missing_val", "group": "A", "register": "regional", "text": "Tweak the price on the pending one, mate."}
+{"family": "cf_read_missing_ref", "group": "A", "register": "terse", "text": "when is that scheduled?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "terse", "text": "what time is that?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "terse", "text": "where is that happening?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "terse", "text": "details on that event"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "plain", "text": "When is that event scheduled?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "plain", "text": "Show me the venue for that event."}
+{"family": "cf_read_missing_ref", "group": "A", "register": "plain", "text": "Check what time that starts."}
+{"family": "cf_read_missing_ref", "group": "A", "register": "plain", "text": "Open the details for that booking."}
+{"family": "cf_read_missing_ref", "group": "A", "register": "conversational", "text": "Remind me when that is supposed to start?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "conversational", "text": "Do you know where that booking is taking place?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "conversational", "text": "Could you check the start time for that one?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "conversational", "text": "Wait, who is on the invite for that event?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "indirect", "text": "I need to verify when that event begins."}
+{"family": "cf_read_missing_ref", "group": "A", "register": "indirect", "text": "Tell me where that scheduled item is located."}
+{"family": "cf_read_missing_ref", "group": "A", "register": "indirect", "text": "Pull up the schedule info for that one."}
+{"family": "cf_read_missing_ref", "group": "A", "register": "implicit", "text": "time for that booking"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "implicit", "text": "location of that event"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "regional", "text": "When does that one kick off?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "regional", "text": "Where abouts is that booking held?"}
+{"family": "cf_read_missing_ref", "group": "A", "register": "regional", "text": "Check the slot for that one, will you?"}
+{"family": "read_vault_topic_train", "group": "A", "register": "terse", "text": "anything on {topic}?"}
+{"family": "read_vault_topic_train", "group": "A", "register": "terse", "text": "all about {topic}"}
+{"family": "read_vault_topic_train", "group": "A", "register": "terse", "text": "saved for {topic}"}
+{"family": "read_vault_topic_train", "group": "A", "register": "terse", "text": "vault lookup {topic}"}
+{"family": "read_vault_topic_train", "group": "A", "register": "plain", "text": "Check everything I have saved about {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "plain", "text": "Show all records mentioning {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "plain", "text": "Pull up whatever relates to {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "plain", "text": "Search my whole vault for {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "conversational", "text": "Do I have anything saved anywhere on {topic}?"}
+{"family": "read_vault_topic_train", "group": "A", "register": "conversational", "text": "Look across everything for anything about {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "conversational", "text": "Can you dig up whatever I kept on {topic}?"}
+{"family": "read_vault_topic_train", "group": "A", "register": "conversational", "text": "Check if anything in my records mentions {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "indirect", "text": "I want to see every saved item related to {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "indirect", "text": "Gather whatever I stored regarding {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "indirect", "text": "Point me to all entries touching on {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "implicit", "text": "everything tied to {topic}"}
+{"family": "read_vault_topic_train", "group": "A", "register": "implicit", "text": "all records {topic}"}
+{"family": "read_vault_topic_train", "group": "A", "register": "regional", "text": "Have a look across my stuff for {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "regional", "text": "See what all I kept about {topic}."}
+{"family": "read_vault_topic_train", "group": "A", "register": "regional", "text": "Dig through my vault for {topic}, cheers."}

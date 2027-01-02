@@ -462,6 +462,71 @@ class RunTest(Base):
         for k in a:
             self.assertTrue(torch.equal(a[k], b[k]), k)
 
+    def test_vl_model_prefix_cache_and_one_time_log(self):
+        from transformers import Qwen3_5Config, Qwen3_5ForConditionalGeneration, Qwen3_5VisionConfig
+
+        def tiny_vl(seed=5, dtype=torch.float64):
+            torch.manual_seed(seed)
+            tcfg = Qwen3_5TextConfig(
+                vocab_size=VOCAB, hidden_size=32, intermediate_size=64, num_hidden_layers=LAYERS,
+                num_attention_heads=4, num_key_value_heads=2, head_dim=8,
+                linear_num_value_heads=4, linear_num_key_heads=2, linear_key_head_dim=8, linear_value_head_dim=8,
+                layer_types=["linear_attention", "linear_attention", "linear_attention", "full_attention"],
+                tie_word_embeddings=True, initializer_range=0.02,
+            )
+            vcfg = Qwen3_5VisionConfig(
+                depth=1, hidden_size=16, intermediate_size=32, num_heads=2, out_hidden_size=32,
+                num_position_embeddings=16, patch_size=16, spatial_merge_size=2, temporal_patch_size=2,
+            )
+            cfg = Qwen3_5Config(
+                text_config=tcfg, vision_config=vcfg, image_token_id=VOCAB - 4,
+                video_token_id=VOCAB - 3, vision_start_token_id=VOCAB - 2, vision_end_token_id=VOCAB - 1,
+                tie_word_embeddings=True,
+            )
+            return Qwen3_5ForConditionalGeneration(cfg).to(dtype=dtype)
+
+        rng = random.Random(23)
+        prefix = [rng.randrange(2, VOCAB - 6) for _ in range(72)]
+        recs = []
+        for sl in (10, 14, 18):
+            ids = prefix + [rng.randrange(2, VOCAB - 6) for _ in range(sl)]
+            ws = [0.0] * (len(ids) - 4) + [5.0, 2.0, 1.0, 0.5]
+            labs = [t if w > 0.0 else datagen.IGNORE for t, w in zip(ids, ws)]
+            recs.append({"input_ids": ids, "labels": labs, "weights": ws, "head": "SELECT"})
+        m, _ = trainer.wrap(tiny_vl(), self.job(steps=2))
+        with torch.no_grad():
+            for n, p in m.named_parameters():
+                if "lora_B" in n:
+                    p.normal_(0, 0.05)
+        m.train()
+        denom = sum(trainer._effective_mass(r, 1.0, "example") for r in recs)
+        m.zero_grad(set_to_none=True)
+        l_ref, n_ref, h_ref = trainer._batch_text_loss_full(m, recs, "cpu", loss_norm="example", risk_weights=[1.0] * 3)
+        (l_ref / denom).backward()
+        g_ref = {n: p.grad.clone() for n, p in m.named_parameters() if p.requires_grad}
+        m.zero_grad(set_to_none=True)
+        info = {}
+        with mock.patch.object(trainer, "_score_with_prefix_cache", wraps=trainer._score_with_prefix_cache) as spy:
+            l_fk, n_fk, h_fk = trainer.batch_text_loss(m, recs, "cpu", loss_norm="example", risk_weights=[1.0] * 3, cache_info=info)
+        spy.assert_called_once()
+        self.assertTrue(info["active"])
+        self.assertEqual(info["kwarg"], "past_key_values")
+        self.assertEqual(info["prefix_len"], 72)
+        (l_fk / denom).backward()
+        self.assertEqual((n_ref, h_ref), (n_fk, h_fk))
+        self.assertLess(abs(float(l_ref.detach()) - float(l_fk.detach())) / denom, 1e-4)
+        max_gd = max((g_ref[n] - p.grad).abs().max().item() for n, p in m.named_parameters() if p.requires_grad)
+        self.assertLess(max_gd, 1e-5)
+
+        long_rows = [{"id": f"p{i}", "render": {"input_ids": r["input_ids"], "weights": r["weights"], "text": ""}} for i, r in enumerate(recs * 2)]
+        write_jsonl(self.tmp / "train.jsonl", long_rows)
+        logs = []
+        job = self.job("pcache-log", steps=3, bs=2, max_len=256)
+        trainer.run(job, self.tmp / "w-pcache", base_loader=lambda j, d: tiny_vl(dtype=torch.float32), device="cpu", log=logs.append)
+        pcache_lines = [ln for ln in logs if ln.startswith("prefix_cache:")]
+        self.assertEqual(len(pcache_lines), 1)
+        self.assertIn("active", pcache_lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()

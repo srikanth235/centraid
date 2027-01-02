@@ -4,9 +4,9 @@ pub const SUBQUERY_ID_PREFIX: &str = "(SELECT id FROM ";
 pub const EVAL_KW: &str = "EVAL";
 pub const EVAL_PREFIX: &str = "EVAL ";
 
-pub const READS_SYNTAX_GUIDE: &str = "SELECT cols|count(*)|sum|avg|min|max(col) FROM tbl [WHERE ...] [GROUP BY col] [ORDER BY col [ASC|DESC]] [LIMIT n] | SELECT free_at|clashes_at(t); IS [NOT] NULL";
+pub const READS_SYNTAX_GUIDE: &str = "SELECT cols|count(*)|sum|avg|min|max(col) FROM kind [WHERE ...] [GROUP BY col] [ORDER BY col [ASC|DESC]] [LIMIT n] | SELECT free_at|clashes_at(t)";
 pub const SCALAR_SYNTAX_GUIDE: &str = "[$1 = SELECT agg|date_col ...; [$2 = ...;]] EVAL expr (+-*/%, n unit, expr in unit, today(), date(t), days(t), weekday(d))";
-pub const WRITES_SYNTAX_GUIDE: &str = "do(op(k=v, ...), ...) max 3 steps ($1/$2 refs, id=(SELECT id FROM ...), at(t), edit due/starts or set ends with interval 'N units').";
+pub const WRITES_SYNTAX_GUIDE: &str = "do(op(k=v, ...), ...) max 3 steps ($1/$2 refs, id=(SELECT id FROM kind WHERE ...), at(t), shift due/starts or set ends with interval 'N units')";
 
 #[must_use]
 pub fn select_cols(cols: &str, table: &str) -> String {

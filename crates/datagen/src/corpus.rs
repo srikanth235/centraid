@@ -204,8 +204,12 @@ mod tests {
             "cf_txn_complete",
             "cf_txn_missing_amount",
             "cf_unsupported_money",
+            "cf_mt_plural_trash",
+            "cf_pending_missing_val",
+            "cf_read_missing_ref",
+            "read_vault_topic_train",
         ];
-        assert_eq!(b.total(), 16_479 + 408);
+        assert_eq!(b.total(), 16_479 + 408 + 80);
         assert_eq!(b.families().len(), 372 + training_only.len());
         let expected_registers = BTreeSet::from([
             "terse",

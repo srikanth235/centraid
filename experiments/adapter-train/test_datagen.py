@@ -105,6 +105,7 @@ class DatagenLoadTest(unittest.TestCase):
             ("UNDO()", "UNDO"),
             ("CANCEL()", "CANCEL"),
             ("EVAL 1 + 1", "EVAL"),
+            ("$1 = SELECT sum(amount) FROM txn; EVAL $1 / 30", "EVAL"),
             ("unknown", "OTHER"),
         )
         for target_ir, expected in cases:

@@ -87,6 +87,7 @@ def head_of(rec: dict[str, object]) -> str:
         ("UNDO", "UNDO("),
         ("CANCEL", "CANCEL("),
         ("EVAL", "EVAL "),
+        ("EVAL", "$1 = "),
     ):
         if text.startswith(prefix):
             return head

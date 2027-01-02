@@ -329,7 +329,7 @@ mod tests {
         let prefix_tokens = static_prefix_ids().unwrap().len();
         println!("static_prefix_tokens={prefix_tokens}");
         assert!(
-            prefix_tokens < 2200,
+            prefix_tokens < 2000,
             "static prefix too large: {prefix_tokens}"
         );
 

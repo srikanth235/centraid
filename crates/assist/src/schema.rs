@@ -16,6 +16,19 @@ pub struct AssistSchema {
 
 impl AssistSchema {
     #[must_use]
+    pub fn from_catalog_unchecked(base_catalog: &CatalogManifest) -> Self {
+        let tables = kinds()
+            .iter()
+            .filter_map(|kind| kind.table.clone())
+            .collect();
+        Self {
+            tables,
+            actions: base_catalog.actions.clone(),
+            guides: base_catalog.guides.clone(),
+        }
+    }
+
+    #[must_use]
     pub fn from_domain_and_catalog(base_catalog: &CatalogManifest) -> Self {
         let tables = kinds()
             .iter()
@@ -66,22 +79,24 @@ impl AssistSchema {
     #[must_use]
     pub fn render_static_prefix(&self) -> String {
         let sel = centraid_domain::chat_dialect::SELECT_KW;
+        let vault_lookup =
+            centraid_domain::chat_dialect::select_where("*", "vault", "about('...')");
         let mut lines = vec![
             "<|im_start|>system".to_owned(),
-            "Map USER to one Centraid statement. Never invent fields, ops, or values.".to_owned(),
+            "Map USER to one Centraid statement. Never invent fields, ops, ids, or values; if target/value is missing, plural, or unsupported, emit CLARIFY().".to_owned(),
+            format!("READ: {}", centraid_domain::chat_dialect::READS_SYNTAX_GUIDE),
+            "FILTER: during(t), [NOT] about('text'|@mN), [NOT] ref('name'|@mN|@rN|it), IS [NOT] NULL".to_owned(),
+            format!("WRITE: {}", centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE),
+            format!("CALC: {}", centraid_domain::chat_dialect::SCALAR_SYNTAX_GUIDE),
+            "CONTROL: CLARIFY() | CHAT() | OPEN(\"id\") | MORE() | UNDO() | CANCEL()".to_owned(),
             "RULES:".to_owned(),
-            format!("- Lookup -> {sel} ... (use fitting @mN; ignore unrelated MATCHES)."),
-            format!("- Change -> {}", centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE),
-            format!("- Calc -> {}", centraid_domain::chat_dialect::SCALAR_SYNTAX_GUIDE),
+            "- Context: @mN=MATCHES (ignore unrelated), @rN=RESULTS, it=FOCUS. PENDING change -> updated do(...); drop -> CANCEL().".to_owned(),
+            format!("- Cross-app lookup (no single kind named) -> {vault_lookup}."),
+            "- Money: major units; spend: flow='out', income: flow='in'; excludes transfers unless transfer=true; filter with about('...').".to_owned(),
             "- Secrets (password, PIN, CVV, expiry, 2FA, passkey) -> OPEN(\"locker.wall\").".to_owned(),
             "- Chat, drafting, greetings, trivia -> CHAT().".to_owned(),
-            "- Ambiguous target, missing slot/date, unsupported -> CLARIFY().".to_owned(),
-            "- Trash: entity.trash; permanent: entity.purge; cancel event: event.cancel.".to_owned(),
-            "- Money excludes transfers by default (transfer = true if asked); spend: flow = 'out', income: 'in'; filter with about('...').".to_owned(),
-            format!("READ: {}", centraid_domain::chat_dialect::READS_SYNTAX_GUIDE),
-            "FILTER: during(t), [NOT] about('text'|@mN), [NOT] ref('name'|@mN|it), IS [NOT] NULL".to_owned(),
-            "CONTROL: MORE() | UNDO() | CANCEL() | CHAT() | CLARIFY() | OPEN(\"id\")".to_owned(),
-            format!("SCHEMA: [read,add,edit] allow {sel}, <kind>.add, <kind>.edit(id=ref,...). *=required. money=major units; id/*_id=ref; task=reminder; split={{category_id=ref, amount=money, flow=in|out, ?memo=text}}."),
+            "- Delete: reversible -> entity.trash; permanent -> entity.purge; cancel event -> event.cancel.".to_owned(),
+            format!("SCHEMA: [R,A,E] = {sel}, <kind>.add, <kind>.edit(id=ref,...). *=required on add; bare fields apply to all capabilities of that kind; id/*_id=ref; task=reminder; split={{category_id=ref,amount=money,flow=in|out,?memo}}."),
             "KINDS:".to_owned(),
         ];
         let mut ordinary = BTreeSet::new();
@@ -93,26 +108,19 @@ impl AssistSchema {
                 .edit
                 .is_some_and(|a| self.action(&a.op).is_some() && ordinary.insert(a.op.as_str()));
             if kind.table.is_some() || add || edit {
-                let gloss = if matches!(kind.id, "txn" | "touch" | "task" | "container") {
-                    kind.add
-                        .and_then(|a| self.action(&a.op))
-                        .map(|card| card.gloss.as_str())
-                } else {
-                    None
-                };
+                let gloss = (kind.id == "touch").then_some("past catch-up/call");
                 lines.push(render_kind(kind, add, edit, gloss));
             }
         }
-        let mut destructive_ops = Vec::new();
-        let mut lifecycle_ops = Vec::new();
-        let mut domain_ops = Vec::new();
+        let mut destructive_cards = Vec::new();
+        let mut lifecycle_cards = Vec::new();
+        let mut domain_cards = Vec::new();
         for card in &self.actions {
             if ordinary.contains(card.op.as_str()) {
                 continue;
             }
-            let rendered = render_explicit_op(card);
             if card.destructive {
-                destructive_ops.push(rendered);
+                destructive_cards.push(card);
             } else if card.op.starts_with("entity.")
                 || card.op.starts_with("flag.")
                 || card.op.starts_with("tag.")
@@ -121,23 +129,23 @@ impl AssistSchema {
                     "event.cancel" | "task.complete" | "task.reopen" | "task.cancel"
                 )
             {
-                lifecycle_ops.push(rendered);
+                lifecycle_cards.push(card);
             } else {
-                domain_ops.push(rendered);
+                domain_cards.push(card);
             }
         }
         lines.push("OPS:".to_owned());
-        if !destructive_ops.is_empty() {
+        if !destructive_cards.is_empty() {
             lines.push("DESTRUCTIVE (irreversible):".to_owned());
-            lines.extend(destructive_ops);
+            lines.extend(group_explicit_ops(&destructive_cards));
         }
-        if !lifecycle_ops.is_empty() {
+        if !lifecycle_cards.is_empty() {
             lines.push("LIFECYCLE:".to_owned());
-            lines.extend(lifecycle_ops);
+            lines.extend(group_explicit_ops(&lifecycle_cards));
         }
-        if !domain_ops.is_empty() {
+        if !domain_cards.is_empty() {
             lines.push("DOMAIN OPS:".to_owned());
-            lines.extend(domain_ops);
+            lines.extend(group_explicit_ops(&domain_cards));
         }
         lines.push("GUIDES (OPEN(\"<id>\")):".to_owned());
         for guide in &self.guides {
@@ -153,51 +161,74 @@ impl AssistSchema {
                     "flow = 'out' AND about('groceries') AND during('last month')",
                 )
             ),
+            format!(
+                "\"anything on Goa?\" -> {}",
+                centraid_domain::chat_dialect::select_where("*", "vault", "about('Goa')")
+            ),
             "\"paid 42 at cafe\" -> do(txn.add(title='Cafe', amount=42, flow=out))".to_owned(),
+            "\"move @m1 to 5pm\" -> do(event.edit(id=ref(@m1), starts=at('today 17:00')))"
+                .to_owned(),
             "\"18% of 2450\" -> EVAL 18% * 2450".to_owned(),
             "\"card pin\" -> OPEN(\"locker.wall\")".to_owned(),
-            "\"delete it\" (no focus) -> CLARIFY()".to_owned(),
+            "\"trash that\" (no focus or plural results) -> CLARIFY()".to_owned(),
             "<|im_end|>".to_owned(),
         ]);
         lines.join("\n")
     }
 }
 
-fn render_explicit_op(card: &ActionCard) -> String {
-    let fields: Vec<_> = card
-        .fields
-        .iter()
-        .map(|f| render_field(&f.name, &f.field_type, f.required))
-        .collect();
-    let mut line = format!("{}({})", card.op, fields.join(","));
-    if let ArgumentRule::AtLeastOne(keys) = argument_rule(&card.op) {
-        line.push_str(" needs ");
-        line.push_str(&keys.join(" or "));
+fn render_op_field(op: &str, f: &crate::manifest::FieldCard) -> String {
+    if op == "measurement.clear" && f.name == "metric" {
+        return if f.required {
+            "*metric[daily]".to_owned()
+        } else {
+            "metric[daily]".to_owned()
+        };
     }
-    if matches!(
-        card.op.as_str(),
-        "entity.move" | "entity.trash" | "entity.purge" | "note.append"
-    ) {
-        line.push_str(" // ");
-        line.push_str(&card.gloss);
-    }
-    line
+    render_field(&f.name, &f.field_type, f.required)
 }
 
-fn format_cap_label(tags: &str, all_caps: &str) -> String {
-    if all_caps.len() > 1 && tags == all_caps {
-        return "all".to_owned();
+fn group_explicit_ops(cards: &[&ActionCard]) -> Vec<String> {
+    let mut groups: Vec<(String, String, Option<&str>, Vec<&str>)> = Vec::new();
+    for card in cards {
+        let fields: Vec<_> = card
+            .fields
+            .iter()
+            .map(|f| render_op_field(&card.op, f))
+            .collect();
+        let sig = fields.join(",");
+        let suffix = if let ArgumentRule::AtLeastOne(keys) = argument_rule(&card.op) {
+            format!(" needs {}", keys.join(" or "))
+        } else {
+            String::new()
+        };
+        let gloss = match card.op.as_str() {
+            "entity.move" => Some(card.gloss.as_str()),
+            "note.append" | "note.remove_item" | "note.toggle_item" => {
+                Some("edit note or checklist items")
+            }
+            _ => None,
+        };
+        if let Some((_, _, _, names)) = groups
+            .iter_mut()
+            .find(|(s, sfx, g, _)| *s == sig && *sfx == suffix && *g == gloss)
+        {
+            names.push(card.op.as_str());
+        } else {
+            groups.push((sig, suffix, gloss, vec![card.op.as_str()]));
+        }
     }
-    let mut names = Vec::with_capacity(tags.len());
-    for ch in tags.chars() {
-        names.push(match ch {
-            'R' => "read",
-            'A' => "add",
-            'E' => "edit",
-            _ => continue,
-        });
-    }
-    names.join("+")
+    groups
+        .into_iter()
+        .map(|(sig, suffix, gloss, names)| {
+            let mut line = format!("{}({sig}){suffix}", names.join("|"));
+            if let Some(g) = gloss {
+                line.push_str(" // ");
+                line.push_str(g);
+            }
+            line
+        })
+        .collect()
 }
 
 fn render_kind(kind: &KindSchema, add: bool, edit: bool, gloss: Option<&str>) -> String {
@@ -205,15 +236,15 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool, gloss: Option<&str>) ->
     let mut cap_names = Vec::new();
     if kind.table.is_some() {
         cap_tags.push('R');
-        cap_names.push("read");
+        cap_names.push("R");
     }
     if add {
         cap_tags.push('A');
-        cap_names.push("add");
+        cap_names.push("A");
     }
     if edit {
         cap_tags.push('E');
-        cap_names.push("edit");
+        cap_names.push("E");
     }
     let mut line = format!("{} [{}]", kind.id, cap_names.join(","));
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
@@ -221,13 +252,9 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool, gloss: Option<&str>) ->
         if field.name == "id" {
             continue;
         }
-        let mut types: Vec<(String, FieldType, &[&str])> = Vec::new();
+        let mut types: Vec<(String, FieldType)> = Vec::new();
         if let Some(c) = field.read {
-            let targets = match c.ty {
-                ColType::LinkRef(targets) if field.name == "parent_id" => targets,
-                _ => &[][..],
-            };
-            types.push(("R".to_owned(), FieldType::from(c.ty), targets));
+            types.push(("R".to_owned(), FieldType::from(c.ty)));
         }
         for (tag, slot) in [
             ('A', field.add.filter(|_| add)),
@@ -235,28 +262,16 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool, gloss: Option<&str>) ->
         ] {
             if let Some(slot) = slot {
                 let ty = FieldType::from(slot.ty);
-                let targets = if matches!(field.name, "parent_id" | "section_id") {
-                    centraid_domain::action::reference(kind.id, field.name)
-                        .map_or(&[][..], |reference| reference.targets)
-                } else {
-                    &[][..]
-                };
-                if let Some((tags, _, _)) = types
-                    .iter_mut()
-                    .find(|(_, t, kinds)| *t == ty && *kinds == targets)
-                {
+                if let Some((tags, _)) = types.iter_mut().find(|(_, t)| *t == ty) {
                     tags.push(tag);
                 } else {
-                    types.push((tag.to_string(), ty, targets));
+                    types.push((tag.to_string(), ty));
                 }
             }
         }
-        for (tags, ty, targets) in types {
+        for (tags, ty) in types {
             let required = tags.contains('A') && field.required_on_add();
             let mut slot = render_field(field.name, &ty, required);
-            if !targets.is_empty() {
-                slot.push_str(&format!(":ref[{}]", targets.join("|")));
-            }
             if ty == FieldType::Number
                 && let Some(unit) = field
                     .read
@@ -274,20 +289,27 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool, gloss: Option<&str>) ->
             }
         }
     }
+    groups.sort_by_key(|(tags, _)| *tags != cap_tags);
     for (tags, names) in groups {
         line.push(' ');
-        line.push_str(&format_cap_label(&tags, &cap_tags));
-        line.push(':');
+        if tags != cap_tags {
+            line.push_str(&tags);
+            line.push(':');
+        }
         line.push_str(&names.join(","));
     }
     if kind.id == "measurement" {
-        line.push_str(" (weight_kg takes at, daily figures take day. Use ORDER BY day DESC LIMIT 1 for latest. No sum for kg or bpm.)");
+        line.push_str(
+            " (weight_kg uses at, daily uses day; latest: ORDER BY day DESC LIMIT 1; no sum on kg/bpm)",
+        );
     }
     match kind.table.as_ref().map(|t| &t.scope) {
-        Some(ReadScope::Search(_)) => line.push_str(
-            " (Search by about('text') or ref('name'), optionally AND kind = 'note'. Use during(t) alone for a summary.)",
-        ),
-        Some(ReadScope::TxnRules) => line.push_str(" (Money rules with a category only.)"),
+        Some(ReadScope::Search(_)) => {
+            line.push_str(
+                " (about('text')|ref('name') [+ kind='note']; during(t) alone summarizes)",
+            );
+        }
+        Some(ReadScope::TxnRules) => line.push_str(" (money category rules)"),
         _ => {}
     }
     if add
@@ -777,24 +799,27 @@ mod tests {
         let prefix = schema.render_static_prefix();
         assert!(prefix.contains("<kind>.add"));
         assert!(prefix.contains("<kind>.edit(id="));
-        assert!(prefix.contains("Use during(t) alone for a summary."));
-        assert!(prefix.contains("Money rules with a category only."));
+        assert!(prefix.contains("during(t) alone summarizes"));
+        assert!(prefix.contains("money category rules"));
+        assert!(prefix.contains("@rN=RESULTS"));
+        assert!(prefix.contains("it=FOCUS"));
+        assert!(prefix.contains("PENDING"));
+        assert!(prefix.contains("event.edit(id=ref(@m1)"));
         let (_, body) = prefix.split_once("\nKINDS:\n").unwrap();
         let (kinds_sec, rest) = body.split_once("\nOPS:\n").unwrap();
         let (ops_sec, rest) = rest.split_once("\nGUIDES (OPEN(\"<id>\")):\n").unwrap();
         let (guides_sec, _) = rest.split_once("\nEXAMPLES:\n").unwrap();
         let (destructive_sec, non_destructive_sec) = ops_sec.split_once("\nLIFECYCLE:\n").unwrap();
-        assert!(destructive_sec.contains("entity.purge("));
-        assert!(!destructive_sec.contains("entity.trash("));
-        assert!(non_destructive_sec.contains("entity.trash("));
+        let has_op = |sec: &str, target: &str| {
+            sec.lines()
+                .filter_map(|line| line.split_once('('))
+                .any(|(names, _)| names.split('|').any(|n| n == target))
+        };
+        assert!(has_op(destructive_sec, "entity.purge"));
+        assert!(!has_op(destructive_sec, "entity.trash"));
+        assert!(has_op(non_destructive_sec, "entity.trash"));
         for kind in kinds() {
-            let gloss = if matches!(kind.id, "txn" | "touch" | "task" | "container") {
-                kind.add
-                    .and_then(|a| schema.action(&a.op))
-                    .map(|card| card.gloss.as_str())
-            } else {
-                None
-            };
+            let gloss = (kind.id == "touch").then_some("past catch-up/call");
             let signature = render_kind(kind, kind.add.is_some(), kind.edit.is_some(), gloss);
             assert_eq!(
                 kinds_sec.lines().filter(|s| *s == signature).count(),
@@ -804,7 +829,7 @@ mod tests {
             );
             for action in [kind.add, kind.edit].into_iter().flatten() {
                 assert!(!kinds_sec.contains(&format!("{}(", action.op)));
-                assert!(!ops_sec.contains(&format!("{}(", action.op)));
+                assert!(!has_op(ops_sec, &action.op));
             }
         }
         let document = kinds().iter().find(|k| k.id == "document").unwrap();
@@ -817,6 +842,7 @@ mod tests {
             "budget.set",
             "entity.trash",
             "event.cancel",
+            "measurement.clear",
             "note.append",
             "person.merge",
             "txn.split",
@@ -825,14 +851,14 @@ mod tests {
             let matching: Vec<_> = ops_sec
                 .lines()
                 .filter_map(|line| line.split_once('('))
-                .filter(|(name, _)| *name == op)
+                .filter(|(names, _)| names.split('|').any(|n| n == op))
                 .collect();
             assert_eq!(matching.len(), 1, "{op}");
             let action = schema.action(op).unwrap();
             let expected: Vec<_> = action
                 .fields
                 .iter()
-                .map(|f| render_field(&f.name, &f.field_type, f.required))
+                .map(|f| render_op_field(op, f))
                 .collect();
             assert_eq!(
                 matching[0].1.split_once(')').unwrap().0,
@@ -840,7 +866,7 @@ mod tests {
                 "{op}"
             );
         }
-        assert!(prefix.contains("money=major units"));
+        assert!(prefix.contains("Money: major units"));
         assert!(prefix.contains("priority:num[0-9]"));
         assert!(prefix.contains("flow[in|out]"));
         assert!(!prefix.contains("_minor"));

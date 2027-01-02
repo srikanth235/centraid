@@ -508,6 +508,7 @@ def batch_text_loss(
     loss_norm: str = "token",
     risk_weights: Sequence[float] | None = None,
     stats_out: list[dict[str, Any]] | None = None,
+    cache_info: dict[str, Any] | None = None,
 ) -> tuple[torch.Tensor | None, int, int]:
     """Return the combined weighted causal loss, label count and correct-token count for a batch of text-only records."""
     import torch
@@ -522,6 +523,8 @@ def batch_text_loss(
         return None, 0, 0
     active = [r for r, _ in pairs]
     active_rw = [rw for _, rw in pairs] if risk_weights is not None else None
+    reason = "single_record"
+    prefix_len = 0
     if len(active) >= 2:
         prefix_len = _common_prefix_len(active)
         if prefix_len >= min_prefix:
@@ -539,6 +542,8 @@ def batch_text_loss(
                     **{kw: pcache},
                 )
                 if all(_layer_populated(layer) for layer in pcache.layers):
+                    if cache_info is not None:
+                        cache_info.update({"active": True, "kwarg": kw, "prefix_len": prefix_len, "batch": len(active)})
                     return _score_with_prefix_cache(
                         model,
                         active,
@@ -551,6 +556,13 @@ def batch_text_loss(
                         risk_weights=active_rw,
                         stats_out=stats_out,
                     )
+                reason = "unpopulated_layers"
+            else:
+                reason = "no_forkable_cache"
+        else:
+            reason = "short_prefix"
+    if cache_info is not None:
+        cache_info.update({"active": False, "reason": reason, "prefix_len": prefix_len, "batch": len(active)})
     return _batch_text_loss_full(
         model,
         active,
@@ -824,6 +836,7 @@ def run(
                         gguf_sha256=inputs.get("gguf"))
 
     step = resumed or 0
+    logged_prefix_cache = False
     while step < s.steps:
         idx = batch_for_step(len(train), s.bs, s.seed, step)
         step_recs = [train[i] for i in idx]
@@ -840,6 +853,7 @@ def run(
             (r, rw) for r, rw in zip(step_recs, step_rw, strict=True) if r.get("image_png") or r.get("image_path")
         ]
         if text_pairs:
+            cache_info: dict[str, Any] | None = {} if (not logged_prefix_cache and len(text_pairs) >= 2) else None
             loss, _, _ = batch_text_loss(
                 peft_model,
                 [r for r, _ in text_pairs],
@@ -847,7 +861,18 @@ def run(
                 label_smoothing=s.label_smoothing,
                 loss_norm=s.loss_norm,
                 risk_weights=[rw for _, rw in text_pairs],
+                cache_info=cache_info,
             )
+            if cache_info:
+                logged_prefix_cache = True
+                if cache_info["active"]:
+                    log("prefix_cache: active (kwarg=%s prefix_len=%d text_batch=%d)" % (
+                        cache_info["kwarg"], cache_info["prefix_len"], cache_info["batch"]
+                    ))
+                else:
+                    log("prefix_cache: fallback (%s prefix_len=%d text_batch=%d)" % (
+                        cache_info["reason"], cache_info["prefix_len"], cache_info["batch"]
+                    ))
             if loss is not None:
                 (loss / denom).backward()
                 total += float(loss.detach()) / denom

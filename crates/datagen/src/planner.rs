@@ -13008,12 +13008,21 @@ pub fn generate_split(
         );
     }
 
+    const SEEDED_DAILY: &[&str] = &[
+        "steps",
+        "sleep_min",
+        "active_energy_kcal",
+        "exercise_min",
+        "resting_hr_bpm",
+    ];
+    let clear_metrics: Vec<_> = metric_words
+        .iter()
+        .copied()
+        .filter(|(_, key)| SEEDED_DAILY.contains(key))
+        .collect();
     for _ in 0..rc(70, 6) {
         let wi = pick_w(&mut rng);
-        let (m_word, m_key) = *pick(metric_words, &mut rng);
-        if !centraid_vault::lookups::DAILY_HEALTH_METRICS.contains(&m_key) {
-            continue;
-        }
+        let (m_word, m_key) = *pick(&clear_metrics, &mut rng);
         let (when_txt, when_ir, anchor) = match rng.gen_range(4) {
             0 => {
                 let d = 18 + rng.gen_range(13) as i8;
@@ -13032,12 +13041,12 @@ pub fn generate_split(
                 )
             }
             2 => {
-                let day_n = 1 + rng.gen_range(20);
+                let day_n = 1 + rng.gen_range(15);
                 let (md_disp, md_ir) = month_day_surface("June", "june", day_n, &mut rng);
                 (md_disp, md_ir, Date::constant(2026, 6, 15))
             }
             _ => {
-                let day_n = 18 + rng.gen_range(14);
+                let day_n = 18 + rng.gen_range(11);
                 let (md_disp, md_ir) = month_day_surface("December", "december", day_n, &mut rng);
                 (md_disp, md_ir, Date::constant(2026, 12, 28))
             }
@@ -14095,11 +14104,7 @@ pub fn generate_split(
             pick_tmpl(bank, "eval_fraction_percent", split, &mut rng),
             &[("a", &a.to_string()), ("b", &b.to_string())],
         );
-        let expr = if rng.gen_range(2) == 0 {
-            format!("EVAL {a} / {b} in %")
-        } else {
-            format!("EVAL {a} / {b} * 100")
-        };
+        let expr = format!("EVAL ({a} / {b}) in %");
         push_s(
             &mut candidates,
             &mut rng,
@@ -15066,6 +15071,7 @@ pub fn generate_split(
     let engine = TurnEngine::compiled();
     let prefix = render_static_prefix();
     let mut records: Vec<DatasetRecord> = Vec::new();
+    let mut record_tags: Vec<&'static str> = Vec::new();
     let mut seen_norm: BTreeSet<String> = BTreeSet::new();
     let mut seen_stems: BTreeSet<String> = BTreeSet::new();
     let mut seen_jaccard: Vec<BTreeSet<String>> = Vec::new();
@@ -15286,6 +15292,7 @@ pub fn generate_split(
             );
             *accepted.entry(cand.tag).or_default() += 1;
             records.push(rec);
+            record_tags.push(cand.tag);
             smoke_seen.insert(k);
         }
     } else {
@@ -15509,9 +15516,38 @@ pub fn generate_split(
                 );
                 *accepted.entry(candidates[item.cand_idx].tag).or_default() += 1;
                 records.push(rec);
+                record_tags.push(candidates[item.cand_idx].tag);
             }
         }
     }
+
+    let mut pair_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for pair_id in records
+        .iter()
+        .filter_map(|r| r.pair.as_deref().filter(|p| !p.is_empty()))
+    {
+        *pair_counts.entry(pair_id.to_owned()).or_default() += 1;
+    }
+    let mut kept_records = Vec::with_capacity(records.len());
+    for (rec, tag) in records.into_iter().zip(record_tags) {
+        let keep = rec
+            .pair
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .is_none_or(|p| pair_counts.get(p).copied() == Some(2));
+        if keep {
+            kept_records.push(rec);
+        } else {
+            if let Some(count) = accepted.get_mut(tag) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    accepted.remove(tag);
+                }
+            }
+            *rejects.entry("incomplete_pair".to_owned()).or_insert(0) += 1;
+        }
+    }
+    let mut records = kept_records;
 
     rng.shuffle(&mut records);
     for (idx, rec) in records.iter_mut().enumerate() {

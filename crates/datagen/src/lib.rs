@@ -147,6 +147,7 @@ fn verify_rows(
     let mut invalid_stmt_count = 0usize;
     let mut gbnf_invalid_count = 0usize;
     let mut seen_ids: BTreeMap<String, Split> = BTreeMap::new();
+    let mut train_pairs: BTreeMap<String, usize> = BTreeMap::new();
     let mut split_texts: BTreeMap<Split, BTreeSet<String>> = BTreeMap::new();
     let mut no_ctx_targets: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     let mut standalone_repeats: BTreeMap<String, usize> = BTreeMap::new();
@@ -193,6 +194,11 @@ fn verify_rows(
             if exclusions.contains(&norm) {
                 forbidden_overlap_count += 1;
                 errors.insert(format!("forbidden prompt overlap in {split:?}"));
+            }
+            if split == Split::Train
+                && let Some(pair_id) = rec.pair.as_deref().filter(|p| !p.is_empty())
+            {
+                *train_pairs.entry(pair_id.to_owned()).or_default() += 1;
             }
             if split == Split::Train && is_context_free_prompt(&rec.prompt, rec.image_png.is_some())
             {
@@ -307,6 +313,11 @@ fn verify_rows(
     }
     let field_gaps = training.field_gaps();
 
+    for (pair_id, count) in &train_pairs {
+        if *count != 2 {
+            errors.insert(format!("incomplete pair {pair_id} in train: count={count}"));
+        }
+    }
     for name in training.gaps() {
         errors.insert(format!("missing training targets for {name}"));
     }

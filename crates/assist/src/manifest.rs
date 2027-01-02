@@ -159,7 +159,17 @@ impl CatalogManifest {
 
     #[must_use]
     pub fn compute_catalog_hash(&self) -> String {
-        let public_schema = (&self.actions, &self.reads, &self.guides);
+        let static_prefix =
+            crate::schema::AssistSchema::from_catalog_unchecked(self).render_static_prefix();
+        let dynamic_frame =
+            crate::prompt::render_dynamic_prompt(&crate::prompt::PromptContext::default());
+        let public_schema = (
+            &self.actions,
+            &self.reads,
+            &self.guides,
+            &static_prefix,
+            &dynamic_frame,
+        );
         let bytes = serde_json::to_vec(&public_schema)
             .expect("a manifest contains only serializable words, lists and flags");
         blake3::hash(&bytes).to_hex().to_string()
@@ -253,7 +263,7 @@ mod tests {
                     })
             });
             if let Some((kind, tag)) = capability {
-                let want = if tag == 'A' { "add" } else { "edit" };
+                let want = if tag == 'A' { "A" } else { "E" };
                 assert!(
                     kinds_sec.lines().any(|line| {
                         let mut parts = line.split_whitespace();
@@ -269,7 +279,7 @@ mod tests {
                 assert!(
                     ops_sec.lines().any(|line| line
                         .split_once('(')
-                        .is_some_and(|(name, _)| name == action.op)),
+                        .is_some_and(|(names, _)| names.split('|').any(|n| n == action.op))),
                     "missing {}",
                     action.op
                 );
@@ -314,5 +324,22 @@ mod tests {
         });
         assert!(delta.starts_with("<|im_start|>user\nEXTRA_ACTIONS:\n"));
         assert!(delta.contains("habit.check_in(habit:text)"));
+    }
+
+    #[test]
+    fn catalog_hash_tracks_rendered_prompt_changes() {
+        let base = CatalogManifest::compiled();
+        assert_eq!(
+            base.compute_catalog_hash(),
+            compiled_manifest().catalog_hash
+        );
+
+        let mut guide_changed = base.clone();
+        guide_changed.guides[0].gloss.push('!');
+        assert_ne!(guide_changed.compute_catalog_hash(), base.catalog_hash);
+
+        let mut field_changed = base.clone();
+        field_changed.actions[0].fields[0].name.push_str("_x");
+        assert_ne!(field_changed.compute_catalog_hash(), base.catalog_hash);
     }
 }

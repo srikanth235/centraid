@@ -1439,7 +1439,21 @@ fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, tod
         },
         TemporalSpec::Overdue => !has_contradictory_future_date(words, spaced, today),
         TemporalSpec::Since(inner) => {
-            has(" since ") && temporal_is_grounded(inner, words, spaced, today)
+            (has(" since ")
+                || has(" starting ")
+                || has(" beginning ")
+                || has(" onward ")
+                || has(" onwards ")
+                || has(" to now ")
+                || has(" till now ")
+                || has(" until now ")
+                || has(" through now ")
+                || has(" to today ")
+                || has(" till today ")
+                || has(" until today ")
+                || has(" through today ")
+                || (has(" between ") && (has(" and today ") || has(" and now "))))
+                && temporal_is_grounded(inner, words, spaced, today)
         }
     }
 }
@@ -3358,5 +3372,40 @@ mod tests {
             &[step("rule.add")],
             "the rule categorize uber"
         ));
+    }
+
+    #[test]
+    fn since_temporal_grounding_accepts_open_ended_ranges_and_rejects_bare_day() {
+        let now = jiff::civil::date(2026, 12, 17)
+            .at(9, 0, 0, 0)
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .unwrap();
+        let stmt = crate::parse::parse_statement(&centraid_domain::chat_dialect::select_where(
+            "sum(amount)",
+            "txn",
+            "flow = 'out' AND during('since monday')",
+        ))
+        .unwrap();
+        assert!(
+            ungrounded_temporal(
+                &stmt,
+                "Add up my spending from Monday till now",
+                &[],
+                None,
+                &now
+            )
+            .is_none()
+        );
+        assert!(
+            ungrounded_temporal(&stmt, "What did I spend starting Monday?", &[], None, &now)
+                .is_none()
+        );
+        assert!(
+            ungrounded_temporal(&stmt, "Spending between Monday and today", &[], None, &now)
+                .is_none()
+        );
+        assert!(
+            ungrounded_temporal(&stmt, "What did I spend on Monday", &[], None, &now).is_some()
+        );
     }
 }

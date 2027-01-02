@@ -255,13 +255,31 @@ fn compact_prompt_declares_exactly_the_read_add_edit_and_operation_fields() {
             .unwrap()
             .trim_matches(['[', ']'])
             .split(',')
+            .map(|c| match c {
+                "R" => "read",
+                "A" => "add",
+                "E" => "edit",
+                _ => panic!("{line}"),
+            })
             .collect();
         for group in parts {
-            let (label, fields) = group.split_once(':').unwrap();
-            let caps: Vec<&str> = if label == "all" {
-                all_caps.clone()
-            } else {
-                label.split('+').collect()
+            let (caps, fields): (Vec<&str>, &str) = match group.split_once(':') {
+                Some((label, fields))
+                    if !label.is_empty()
+                        && label.bytes().all(|b| matches!(b, b'R' | b'A' | b'E')) =>
+                {
+                    let caps = label
+                        .chars()
+                        .map(|c| match c {
+                            'R' => "read",
+                            'A' => "add",
+                            'E' => "edit",
+                            _ => unreachable!(),
+                        })
+                        .collect();
+                    (caps, fields)
+                }
+                _ => (all_caps.clone(), group),
             };
             for cap in caps {
                 let name = match cap {
@@ -285,14 +303,15 @@ fn compact_prompt_declares_exactly_the_read_add_edit_and_operation_fields() {
             continue;
         }
         let line = line.split(" // ").next().unwrap();
-        let (op, rest) = line.split_once('(').unwrap();
+        let (ops, rest) = line.split_once('(').unwrap();
         let (signature, _) = rest.split_once(')').unwrap();
-        assert!(
-            advertised
-                .insert(op.into(), unpack(signature).collect())
-                .is_none(),
-            "{op}"
-        );
+        let unpacked: BTreeSet<_> = unpack(signature).collect();
+        for op in ops.split('|') {
+            assert!(
+                advertised.insert(op.into(), unpacked.clone()).is_none(),
+                "{op}"
+            );
+        }
     }
     assert_eq!(advertised, expected);
 }
